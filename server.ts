@@ -286,6 +286,44 @@ async function startServer() {
     res.json({ ok: true });
   });
 
+  // Verify passphrase before revealing stored profile text in Settings
+  app.post('/api/vault/verify-passphrase', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const username = req.authUsername;
+      const { passphrase } = req.body ?? {};
+      if (!username) {
+        res.status(401).json({ error: 'Authentication required.' });
+        return;
+      }
+      if (typeof passphrase !== 'string' || !passphrase.trim()) {
+        res.status(400).json({ error: 'Please enter your passphrase.' });
+        return;
+      }
+
+      const filePath = resolveVaultFile(username);
+      if (!fs.existsSync(filePath)) {
+        res.status(404).json({ error: 'Encrypted vault file not found.' });
+        return;
+      }
+
+      const raw = fs.readFileSync(filePath, 'utf8');
+      const record = JSON.parse(raw) as StoredVaultRecord;
+
+      const trimmedPassphrase = passphrase.trim();
+      const matches1 = verifySecret(trimmedPassphrase, record.passphrase1Salt, record.passphrase1Hash);
+      const matches2 = verifySecret(trimmedPassphrase, record.passphrase2Salt, record.passphrase2Hash);
+
+      if (!matches1 && !matches2) {
+        res.status(401).json({ error: 'Invalid passphrase.' });
+        return;
+      }
+
+      res.json({ verified: true });
+    } catch {
+      res.status(500).json({ error: 'Failed to verify passphrase.' });
+    }
+  });
+
   // Permanently delete the user's profile and encrypted vault file after verifying passphrase
   app.delete('/api/vault', requireAuth, (req: AuthenticatedRequest, res: Response) => {
     try {

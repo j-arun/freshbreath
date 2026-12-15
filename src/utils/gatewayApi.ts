@@ -120,6 +120,21 @@ export async function deleteVaultOnServer(token: string, passphrase: string): Pr
   }
 }
 
+export async function verifyPassphraseOnServer(token: string, passphrase: string): Promise<void> {
+  const res = await fetch('/api/vault/verify-passphrase', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({ passphrase }),
+  });
+  const data = (await res.json()) as { error?: string; verified?: boolean };
+  if (!res.ok || !data.verified) {
+    throw new Error(data.error || 'Invalid passphrase.');
+  }
+}
+
 export async function escalateToSuperiorThought(
   token: string,
   params: {
