@@ -14,6 +14,7 @@ import {
   FileText,
   GitBranch,
   Lock,
+  LogOut,
   Plus,
   RefreshCw,
   Server,
@@ -644,8 +645,8 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
             </button>
           </nav>
 
-          {/* Corner Profile Update Button */}
-          <div className="shrink-0">
+          {/* Corner Profile Update & Log Out Buttons */}
+          <div className="shrink-0 flex items-center gap-2">
             <button
               type="button"
               onClick={() => setShowProfileUpdateModal(true)}
@@ -653,6 +654,15 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
             >
               <UserCog className="w-3.5 h-3.5" aria-hidden="true" />
               <span>Profile Update</span>
+            </button>
+            <button
+              type="button"
+              onClick={onLockVault}
+              title="Lock Vault & Log Out"
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 hover:text-slate-900 bg-slate-100 hover:bg-slate-200/80 border border-slate-200 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Log Out</span>
             </button>
           </div>
         </div>

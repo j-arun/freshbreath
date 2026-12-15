@@ -116,6 +116,7 @@ export default function App() {
         saving={savingVault}
         error={setupError}
         onCompleteAndEncrypt={handleCompleteOneTimeProfile}
+        onLogout={handleLockVault}
       />
     );
   }
