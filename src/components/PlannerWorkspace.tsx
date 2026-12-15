@@ -11,6 +11,7 @@ import {
   Edit3,
   Eye,
   EyeOff,
+  FileText,
   GitBranch,
   Lock,
   Plus,
@@ -22,6 +23,7 @@ import {
   Trash2,
   UserCog,
 } from 'lucide-react';
+import type { PayloadUpdater } from '../App';
 import { PROFILE_QUESTIONS } from '../data/profileQuestions';
 import {
   ActionTask,
@@ -36,13 +38,16 @@ import {
 import { ProfileDraftState } from '../types/profile';
 import { verifyPassphraseOnServer } from '../utils/gatewayApi';
 import {
+  buildStructuredThreadSummary,
   buildTaskBlueprintForPath,
   consolidateSuperiorResponseLocally,
   generateNextReasoningBubble,
+  generateThreadSummaryLocally,
   proposeSolutionPaths,
   testLocalLlmConnection,
 } from '../utils/localLlm';
 import { formatAnswerValue } from '../utils/profileContext';
+import { formatElapsedDuration, useElapsedSeconds } from '../utils/useElapsedTimer';
 import { WrappedVaultBlob } from '../utils/vaultCrypto';
 import { EscalationGateModal } from './EscalationGateModal';
 import { ProfileUpdateModal } from './ProfileUpdateModal';
@@ -53,7 +58,7 @@ interface PlannerWorkspaceProps {
   payload: EncryptedVaultPayload;
   vaultBlob: WrappedVaultBlob;
   savingVault: boolean;
-  onUpdatePayload: (next: EncryptedVaultPayload) => Promise<void>;
+  onUpdatePayload: (next: PayloadUpdater) => Promise<void>;
   onLockVault: () => void;
   onDeleteVault: (passphrase: string) => Promise<void>;
 }
@@ -71,12 +76,19 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
   onDeleteVault,
 }) => {
   const [view, setView] = useState<WorkspaceView>('challenges');
-  const [activeChallengeId, setActiveChallengeId] = useState<string | null>(
-    payload.challenges[0]?.id ?? null,
+  // Pre-existing/stored threads start locked behind passphrase so nobody can see old discussions without unlocking
+  const [lockedThreadIds, setLockedThreadIds] = useState<string[]>(() =>
+    payload.challenges.map((c) => c.id),
   );
+  const [activeChallengeId, setActiveChallengeId] = useState<string | null>(null);
   const [creatingNew, setCreatingNew] = useState(payload.challenges.length === 0);
 
-  // New Challenge intake form
+  // Passphrase prompt state for unlocking an old encrypted thread
+  const [threadUnlockPassphrase, setThreadUnlockPassphrase] = useState('');
+  const [unlockingThread, setUnlockingThread] = useState(false);
+  const [threadUnlockError, setThreadUnlockError] = useState<string | null>(null);
+
+  // New Thread intake form
   const [newTitle, setNewTitle] = useState('');
   const [newContext, setNewContext] = useState('');
   const [newKind, setNewKind] = useState<ChallengeKind>('project');
@@ -92,6 +104,12 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
   const [editTaskStepsText, setEditTaskStepsText] = useState('');
   const [customTaskTitle, setCustomTaskTitle] = useState('');
   const [customTaskHowTo, setCustomTaskHowTo] = useState('');
+
+  // Thread summary state
+  const [summarizingThread, setSummarizingThread] = useState(false);
+  const [summaryNotice, setSummaryNotice] = useState<string | null>(null);
+  const [copiedSummary, setCopiedSummary] = useState(false);
+  const [backgroundReadyTitle, setBackgroundReadyTitle] = useState<string | null>(null);
 
   // Modals
   const [showProfileUpdateModal, setShowProfileUpdateModal] = useState(false);
@@ -121,25 +139,30 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const [thinking, setThinking] = useState(false);
+  const anyThinking = thinking || summarizingThread;
+  const thinkingSeconds = useElapsedSeconds(anyThinking);
+  const formattedThinkingTime = formatElapsedDuration(thinkingSeconds);
+  const thinkingLabel = `Private LLM thinking... (${formattedThinkingTime})`;
   const [error, setError] = useState<string | null>(null);
 
   const activeChallenge =
     payload.challenges.find((c) => c.id === activeChallengeId) ?? null;
-
-  const saveChallenges = async (nextChallenges: ChallengeItem[]) => {
-    await onUpdatePayload({
-      ...payload,
-      challenges: nextChallenges,
-      updatedAt: new Date().toISOString(),
-    });
-  };
+  const isActiveThreadLocked = activeChallenge
+    ? lockedThreadIds.includes(activeChallenge.id)
+    : false;
 
   const replaceChallenge = async (updated: ChallengeItem) => {
-    const exists = payload.challenges.some((c) => c.id === updated.id);
-    const next = exists
-      ? payload.challenges.map((c) => (c.id === updated.id ? updated : c))
-      : [updated, ...payload.challenges];
-    await saveChallenges(next);
+    await onUpdatePayload((prev) => {
+      const exists = prev.challenges.some((c) => c.id === updated.id);
+      const next = exists
+        ? prev.challenges.map((c) => (c.id === updated.id ? updated : c))
+        : [updated, ...prev.challenges];
+      return {
+        ...prev,
+        challenges: next,
+        updatedAt: new Date().toISOString(),
+      };
+    });
   };
 
   const handleCreateChallenge = async (e: React.FormEvent) => {
@@ -180,8 +203,9 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
       setNewContext('');
       setBubbleAnswer('');
       setChosenWorkaround('');
+      setBackgroundReadyTitle(saved.title);
     } catch (err) {
-      // Still save the challenge locally so user can open Settings or Escalate
+      // Still save the thread locally so user can open Settings or Escalate
       await replaceChallenge(draftChallenge);
       setActiveChallengeId(draftChallenge.id);
       setCreatingNew(false);
@@ -243,6 +267,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
         bubbles: [...resolvedBubbles, nextBubble],
         updatedAt: new Date().toISOString(),
       });
+      setBackgroundReadyTitle(updatedChallenge.title);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Local Private LLM could not generate next bubble.');
     } finally {
@@ -466,12 +491,12 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
 
   const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
-    await onUpdatePayload({
-      ...payload,
+    await onUpdatePayload((prev) => ({
+      ...prev,
       localLlmConfig: llmDraft,
       fableConfig: fableDraft,
       updatedAt: new Date().toISOString(),
-    });
+    }));
   };
 
   const handleTestConnection = async () => {
@@ -482,11 +507,70 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
   };
 
   const handleApplyProfileUpgrade = async (updatedProfile: ProfileDraftState) => {
-    await onUpdatePayload({
-      ...payload,
+    await onUpdatePayload((prev) => ({
+      ...prev,
       profile: updatedProfile,
       updatedAt: new Date().toISOString(),
-    });
+    }));
+  };
+
+  const handleUnlockThread = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeChallenge) return;
+    if (!threadUnlockPassphrase.trim()) {
+      setThreadUnlockError('Enter your passphrase to unlock and view this encrypted thread.');
+      return;
+    }
+    setThreadUnlockError(null);
+    setUnlockingThread(true);
+    try {
+      await verifyPassphraseOnServer(token, threadUnlockPassphrase.trim());
+      setLockedThreadIds((prev) => prev.filter((id) => id !== activeChallenge.id));
+      setThreadUnlockPassphrase('');
+    } catch (err) {
+      setThreadUnlockError(err instanceof Error ? err.message : 'Invalid passphrase.');
+    } finally {
+      setUnlockingThread(false);
+    }
+  };
+
+  const handleLockThread = (threadId: string) => {
+    setLockedThreadIds((prev) => (prev.includes(threadId) ? prev : [...prev, threadId]));
+    setThreadUnlockPassphrase('');
+    setThreadUnlockError(null);
+  };
+
+  const handleGenerateThreadSummary = async () => {
+    if (!activeChallenge) return;
+    setSummaryNotice(null);
+    setSummarizingThread(true);
+    try {
+      const summary = await generateThreadSummaryLocally(
+        payload.localLlmConfig,
+        payload.profile,
+        activeChallenge,
+      );
+      await replaceChallenge({
+        ...activeChallenge,
+        threadSummary: summary,
+        updatedAt: new Date().toISOString(),
+      });
+    } catch (err) {
+      const fallback = buildStructuredThreadSummary(activeChallenge);
+      await replaceChallenge({
+        ...activeChallenge,
+        threadSummary: fallback,
+        updatedAt: new Date().toISOString(),
+      });
+      setSummaryNotice(
+        `${err instanceof Error ? err.message : 'Local Private LLM unavailable.'} Built an itemized summary directly from every item in this thread.`,
+      );
+    } finally {
+      setSummarizingThread(false);
+      document
+        .getElementById('thread-summary-section')
+        ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
   };
 
   const toggleExpandTask = (taskId: string) => {
@@ -498,9 +582,11 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
   const activeBubble = activeChallenge?.bubbles.find((b) => !b.resolved) ?? null;
   const resolvedBubbles = activeChallenge?.bubbles.filter((b) => b.resolved) ?? [];
 
-  const allDailyTasks = payload.challenges.flatMap((ch) =>
-    ch.tasks.filter((t) => t.dailyFocus).map((task) => ({ challenge: ch, task })),
-  );
+  const allDailyTasks = payload.challenges
+    .filter((ch) => !lockedThreadIds.includes(ch.id))
+    .flatMap((ch) =>
+      ch.tasks.filter((t) => t.dailyFocus).map((task) => ({ challenge: ch, task })),
+    );
 
   return (
     <div className="min-h-screen flex flex-col bg-[#F8FAFC] text-[#0F172A]">
@@ -516,6 +602,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
               type="button"
               onClick={() => {
                 setView('challenges');
+                setBackgroundReadyTitle(null);
                 setProfileViewUnlocked(false);
                 setProfileViewPromptOpen(false);
                 setConfirmDeleteOpen(false);
@@ -526,7 +613,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                   : 'hover:text-slate-900 border-b-2 border-transparent'
               }`}
             >
-              Challenges
+              Threads
             </button>
             <button
               type="button"
@@ -578,7 +665,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
             <div className="bg-white border border-slate-200 rounded-xl p-4 flex flex-col gap-3">
               <div className="flex items-center justify-between gap-2">
                 <div className="text-xs font-semibold text-slate-800">
-                  Vault · {username}
+                  Profile Vault · {username}
                 </div>
                 <span className="text-[11px] font-mono text-teal-800">
                   {savingVault ? 'Encrypting...' : 'Encrypted'}
@@ -591,26 +678,43 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                   setView('challenges');
                   setCreatingNew(true);
                   setError(null);
+                  setBackgroundReadyTitle(null);
                 }}
                 className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>New Challenge</span>
+                <span>New Thread</span>
               </button>
             </div>
 
-            {/* Challenges List */}
+            {/* Encrypted Working Threads Stored as Part of Profile */}
             <div className="bg-white border border-slate-200 rounded-xl p-3 flex flex-col gap-1">
-              <div className="px-2 py-1 text-xs font-semibold text-slate-500">
-                Your Challenges ({payload.challenges.length})
+              <div className="px-2 py-1 flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-slate-500">
+                  Working Threads ({payload.challenges.length})
+                </span>
+                {payload.challenges.some((c) => !lockedThreadIds.includes(c.id)) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLockedThreadIds(payload.challenges.map((c) => c.id));
+                      setThreadUnlockPassphrase('');
+                      setThreadUnlockError(null);
+                    }}
+                    className="text-[11px] font-medium text-slate-500 hover:text-slate-800 cursor-pointer"
+                  >
+                    Lock all
+                  </button>
+                )}
               </div>
               {payload.challenges.length === 0 ? (
                 <div className="px-2 py-3 text-xs text-slate-400">
-                  No challenges yet. Start one to open your first reasoning bubble.
+                  No threads yet. Start one to open your first reasoning bubble.
                 </div>
               ) : (
-                payload.challenges.map((ch) => {
+                payload.challenges.map((ch, idx) => {
                   const selected = view === 'challenges' && !creatingNew && activeChallengeId === ch.id;
+                  const isLocked = lockedThreadIds.includes(ch.id);
                   return (
                     <button
                       key={ch.id}
@@ -619,20 +723,35 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                         setView('challenges');
                         setCreatingNew(false);
                         setActiveChallengeId(ch.id);
+                        setThreadUnlockPassphrase('');
+                        setThreadUnlockError(null);
                         setError(null);
+                        setBackgroundReadyTitle(null);
                       }}
                       className={`w-full text-left px-2.5 py-2 rounded-lg text-xs transition-colors cursor-pointer ${
                         selected ? 'bg-teal-50 text-teal-950 font-semibold' : 'text-slate-700 hover:bg-slate-50'
                       }`}
                     >
-                      <div className="truncate">{ch.title}</div>
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        {isLocked && (
+                          <Lock className="w-3 h-3 text-amber-700 shrink-0" aria-hidden="true" />
+                        )}
+                        <span className="truncate">
+                          {isLocked
+                            ? `Encrypted Thread #${String(idx + 1).padStart(2, '0')}`
+                            : ch.title}
+                        </span>
+                      </div>
                       <div className="text-[11px] text-slate-500 mt-0.5">
-                        {ch.kind === 'daily' ? 'Daily' : 'Project'} ·{' '}
-                        {ch.stage === 'discovering'
-                          ? `${ch.bubbles.filter((b) => b.resolved).length} bubbles`
-                          : ch.stage === 'choosing_path'
-                            ? `${ch.proposedPaths.length} paths`
-                            : `${ch.tasks.filter((t) => t.completed).length}/${ch.tasks.length} tasks`}
+                        {isLocked
+                          ? `Passphrase required · ${new Date(ch.updatedAt).toLocaleDateString()}`
+                          : `${ch.kind === 'daily' ? 'Daily' : 'Project'} · ${
+                              ch.stage === 'discovering'
+                                ? `${ch.bubbles.filter((b) => b.resolved).length} bubbles`
+                                : ch.stage === 'choosing_path'
+                                  ? `${ch.proposedPaths.length} paths`
+                                  : `${ch.tasks.filter((t) => t.completed).length}/${ch.tasks.length} tasks`
+                            }`}
                       </div>
                     </button>
                   );
@@ -693,24 +812,76 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
               </div>
             )}
 
-            {view === 'challenges' && (creatingNew || !activeChallenge) && (
+            {anyThinking && (
+              <div
+                role="status"
+                aria-live="polite"
+                className="rounded-xl bg-teal-50 border border-teal-200 px-4 py-3 text-xs text-teal-950 flex items-center justify-between gap-3 max-w-4xl"
+              >
+                <div className="flex items-center gap-2.5">
+                  <RefreshCw className="w-3.5 h-3.5 text-teal-700 animate-spin shrink-0" aria-hidden="true" />
+                  <span className="font-medium">
+                    Private LLM is thinking...{' '}
+                    <span className="font-mono tabular-nums font-semibold">({formattedThinkingTime})</span>
+                  </span>
+                </div>
+                {view !== 'challenges' && (
+                  <button
+                    type="button"
+                    onClick={() => setView('challenges')}
+                    className="text-xs font-semibold text-teal-800 hover:underline whitespace-nowrap cursor-pointer"
+                  >
+                    Return to Thread
+                  </button>
+                )}
+              </div>
+            )}
+
+            {!anyThinking && backgroundReadyTitle && view !== 'challenges' && (
+              <div className="rounded-xl bg-teal-50 border border-teal-200 px-4 py-3 text-xs text-teal-950 flex items-center justify-between gap-3 max-w-4xl">
+                <span>
+                  Thread updated: <span className="font-semibold">{backgroundReadyTitle}</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setView('challenges');
+                    setBackgroundReadyTitle(null);
+                  }}
+                  className="font-semibold text-teal-800 hover:underline whitespace-nowrap cursor-pointer"
+                >
+                  Open Thread
+                </button>
+              </div>
+            )}
+
+            {view === 'challenges' && creatingNew && (
               <div className="bg-white border border-slate-200 rounded-xl p-6 max-w-3xl">
                 <div className="flex flex-wrap items-center justify-between gap-3 mb-2">
                   <div className="text-xs font-medium text-slate-500">
                     Tier 1 · Local Private LLM First Contact
                   </div>
-                  <button
-                    type="button"
-                    onClick={handleLoadVaranasiChallengeSample}
-                    className="inline-flex items-center gap-1.5 text-xs font-medium text-teal-800 hover:underline cursor-pointer"
-                  >
-                    <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>Try Varanasi → Kumudipundi Example</span>
-                  </button>
+                  {newTitle.trim() ? (
+                    <div
+                      className="text-xs font-semibold text-teal-800 truncate max-w-sm"
+                      title={newTitle.trim()}
+                    >
+                      {newTitle.trim()}
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={handleLoadVaranasiChallengeSample}
+                      className="inline-flex items-center gap-1.5 text-xs font-medium text-teal-800 hover:underline cursor-pointer"
+                    >
+                      <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Try Varanasi → Kumudipundi Example</span>
+                    </button>
+                  )}
                 </div>
 
                 <h1 className="text-2xl font-bold text-slate-900 text-balance mb-1.5">
-                  What challenge or plan are you working through?
+                  What thread or goal are you working through?
                 </h1>
                 <p className="text-sm text-slate-600 mb-5">
                   Your Local Private LLM already knows your decrypted profile and will begin asking conversational bubble questions to map dependencies and workarounds.
@@ -720,7 +891,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <div className="sm:col-span-2">
                       <label htmlFor="ch-title" className="block text-xs font-semibold text-slate-700 mb-1.5">
-                        Challenge or Goal Title
+                        Goal or Thread Title
                       </label>
                       <input
                         id="ch-title"
@@ -742,8 +913,8 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                         onChange={(e) => setNewKind(e.target.value as ChallengeKind)}
                         className="w-full rounded-lg border border-slate-200 bg-slate-50/50 px-3 py-2.5 text-sm text-slate-900 focus:bg-white focus:border-teal-700 focus:outline-none"
                       >
-                        <option value="project">Life / Project Plan</option>
-                        <option value="daily">Daily Challenge</option>
+                        <option value="project">Life / Project Thread</option>
+                        <option value="daily">Daily Thread</option>
                       </select>
                     </div>
                   </div>
@@ -778,7 +949,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                       disabled={thinking}
                       className="inline-flex items-center gap-2 px-5 py-2.5 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-50 rounded-lg transition-colors cursor-pointer"
                     >
-                      <span>{thinking ? 'Private LLM Thinking...' : 'Start Private Bubble Reasoning'}</span>
+                      <span className="tabular-nums">{thinking ? thinkingLabel : 'Start Private Bubble Reasoning'}</span>
                       <ArrowRight className="w-4 h-4" aria-hidden="true" />
                     </button>
                   </div>
@@ -786,14 +957,91 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
               </div>
             )}
 
-            {view === 'challenges' && !creatingNew && activeChallenge && (
+            {view === 'challenges' && !creatingNew && !activeChallenge && (
+              <div className="bg-white border border-slate-200 rounded-xl p-8 max-w-3xl text-center flex flex-col items-center gap-3">
+                <Lock className="w-6 h-6 text-teal-800" aria-hidden="true" />
+                <h1 className="text-lg font-bold text-slate-900">
+                  Encrypted Working Threads
+                </h1>
+                <p className="text-xs text-slate-600 max-w-md leading-relaxed">
+                  Your saved threads are stored encrypted inside your profile vault on the left. Click any encrypted thread and enter your passphrase to view what was discussed, or start a new thread.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setCreatingNew(true)}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-lg cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>New Thread</span>
+                </button>
+              </div>
+            )}
+
+            {view === 'challenges' && !creatingNew && activeChallenge && isActiveThreadLocked && (
+              <div className="bg-white border border-slate-200 rounded-xl p-6 max-w-xl flex flex-col gap-4">
+                <div className="flex items-start gap-3">
+                  <Lock className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" aria-hidden="true" />
+                  <div>
+                    <h1 className="text-lg font-bold text-slate-900">
+                      Passphrase Required to Open Stored Thread
+                    </h1>
+                    <p className="text-xs text-slate-600 mt-1 leading-relaxed">
+                      Old threads are kept encrypted inside your profile vault so nobody else can view their topics, discussions, or agreed summaries. Enter your passphrase to unlock this thread.
+                    </p>
+                  </div>
+                </div>
+
+                <form onSubmit={handleUnlockThread} className="flex flex-col gap-3">
+                  <div>
+                    <label htmlFor="thread-unlock-passphrase" className="block text-xs font-semibold text-slate-700 mb-1.5">
+                      Generated Passphrase
+                    </label>
+                    <input
+                      id="thread-unlock-passphrase"
+                      type="password"
+                      required
+                      value={threadUnlockPassphrase}
+                      onChange={(e) => setThreadUnlockPassphrase(e.target.value)}
+                      placeholder="word-word-word-word-word-word"
+                      className="w-full rounded-lg border border-slate-200 bg-slate-50/60 px-3.5 py-2.5 text-sm font-mono text-slate-900 focus:bg-white focus:border-teal-700 focus:outline-none"
+                    />
+                  </div>
+
+                  {threadUnlockError && (
+                    <div className="rounded-lg bg-red-50 border border-red-200 px-3.5 py-2 text-xs text-red-800">
+                      {threadUnlockError}
+                    </div>
+                  )}
+
+                  <div className="flex items-center justify-end gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => setActiveChallengeId(null)}
+                      className="px-3.5 py-2 text-xs font-medium text-slate-600 hover:text-slate-900 cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={unlockingThread || !threadUnlockPassphrase.trim()}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-50 rounded-lg cursor-pointer"
+                    >
+                      <Lock className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>{unlockingThread ? 'Unlocking...' : 'Unlock & Open Thread'}</span>
+                    </button>
+                  </div>
+                </form>
+              </div>
+            )}
+
+            {view === 'challenges' && !creatingNew && activeChallenge && !isActiveThreadLocked && (
               <div className="flex flex-col gap-5 max-w-4xl">
-                {/* Active Challenge Header */}
+                {/* Active Thread Header */}
                 <div className="bg-white border border-slate-200 rounded-xl p-6">
                   <div className="flex flex-wrap items-start justify-between gap-4">
                     <div>
                       <div className="text-xs font-medium text-slate-500 mb-1">
-                        {activeChallenge.kind === 'daily' ? 'Daily Challenge' : 'Life / Project Plan'} ·{' '}
+                        {activeChallenge.kind === 'daily' ? 'Daily Thread' : 'Life / Project Thread'} ·{' '}
                         {resolvedBubbles.length} resolved bubble(s) ·{' '}
                         {activeChallenge.escalationHistory.length} escalation(s)
                       </div>
@@ -822,6 +1070,28 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                       >
                         <GitBranch className="w-3.5 h-3.5" aria-hidden="true" />
                         <span>Propose 2/3-Way Paths</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={summarizingThread}
+                        onClick={handleGenerateThreadSummary}
+                        className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-800 bg-slate-100 hover:bg-slate-200/80 border border-slate-200 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+                      >
+                        <FileText className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>
+                          {summarizingThread
+                            ? `Summarizing... (${formattedThinkingTime})`
+                            : 'Thread Summary'}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleLockThread(activeChallenge.id)}
+                        title="Lock thread behind passphrase"
+                        className="inline-flex items-center gap-1 px-2.5 py-2 text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-lg cursor-pointer"
+                      >
+                        <Lock className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>Lock</span>
                       </button>
                     </div>
                   </div>
@@ -983,7 +1253,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                           onClick={handleResolveBubbleAndThinkNext}
                           className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-50 rounded-lg transition-colors cursor-pointer"
                         >
-                          <span>{thinking ? 'Thinking Locally...' : 'Resolve Bubble & Think Next'}</span>
+                          <span>{thinking ? thinkingLabel : 'Resolve Bubble & Think Next'}</span>
                           <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
                         </button>
                       </div>
@@ -1006,7 +1276,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                       onClick={handleTriggerFirstBubble}
                       className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-lg cursor-pointer"
                     >
-                      <span>{thinking ? 'Thinking Locally...' : 'Generate Reasoning Bubble'}</span>
+                      <span>{thinking ? thinkingLabel : 'Generate Reasoning Bubble'}</span>
                     </button>
                   </div>
                 )}
@@ -1080,7 +1350,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                             onClick={() => handleSelectPathAndBuildTasks(path)}
                             className="w-full px-3.5 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-50 rounded-lg transition-colors cursor-pointer"
                           >
-                            {thinking ? 'Building Tasks...' : 'Select Path & Build How-To Tasks'}
+                            {thinking ? thinkingLabel : 'Select Path & Build How-To Tasks'}
                           </button>
                         </div>
                       ))}
@@ -1279,6 +1549,139 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                     </form>
                   </div>
                 )}
+
+                {/* Bottom Thread Summary — What We Discussed & Agreed Upon */}
+                <div
+                  id="thread-summary-section"
+                  className="bg-white border border-slate-200 rounded-xl p-6 flex flex-col gap-4"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                        <FileText className="w-4 h-4 text-teal-800" aria-hidden="true" />
+                        <span>Thread Summary · What We Discussed &amp; Agreed</span>
+                      </h2>
+                      <p className="text-xs text-slate-500 mt-0.5">
+                        Complete summary of everything discussed and agreed upon for each item in this thread.
+                      </p>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      {activeChallenge.threadSummary && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            if (!activeChallenge.threadSummary) return;
+                            const text = [
+                              `THREAD SUMMARY: ${activeChallenge.title}`,
+                              `Agreed Upon: ${activeChallenge.threadSummary.overallAgreement}`,
+                              '',
+                              ...activeChallenge.threadSummary.items.map(
+                                (item, i) =>
+                                  `${String(i + 1).padStart(2, '0')}. ${item.topic}\n   Discussed: ${item.discussed}\n   Agreed: ${item.agreedOutcome}`,
+                              ),
+                            ].join('\n');
+                            try {
+                              await navigator.clipboard.writeText(text);
+                              setCopiedSummary(true);
+                              setTimeout(() => setCopiedSummary(false), 1800);
+                            } catch {
+                              // Ignore clipboard errors
+                            }
+                          }}
+                          className="inline-flex items-center gap-1 px-3 py-2 text-xs font-medium text-slate-700 border border-slate-200 hover:bg-slate-50 rounded-lg cursor-pointer"
+                        >
+                          {copiedSummary ? (
+                            <>
+                              <Check className="w-3.5 h-3.5 text-teal-700" aria-hidden="true" />
+                              <span>Copied</span>
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+                              <span>Copy Summary</span>
+                            </>
+                          )}
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        disabled={summarizingThread}
+                        onClick={handleGenerateThreadSummary}
+                        className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-50 rounded-lg transition-colors cursor-pointer"
+                      >
+                        <RefreshCw
+                          className={`w-3.5 h-3.5 ${summarizingThread ? 'animate-spin' : ''}`}
+                          aria-hidden="true"
+                        />
+                        <span>
+                          {summarizingThread
+                            ? `Private LLM thinking... (${formattedThinkingTime})`
+                            : activeChallenge.threadSummary
+                              ? 'Refresh Thread Summary'
+                              : 'Thread Summary'}
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {summaryNotice && (
+                    <div className="rounded-lg bg-slate-50 border border-slate-200 px-3.5 py-2.5 text-xs text-slate-700">
+                      {summaryNotice}
+                    </div>
+                  )}
+
+                  {activeChallenge.threadSummary ? (
+                    <div className="flex flex-col gap-4">
+                      <div className="rounded-lg bg-teal-50/70 border border-teal-200/80 p-4">
+                        <div className="text-xs font-semibold text-teal-900 mb-1">
+                          Summary We Agreed Upon
+                        </div>
+                        <p className="text-sm text-slate-800 leading-relaxed">
+                          {activeChallenge.threadSummary.overallAgreement}
+                        </p>
+                      </div>
+
+                      <div className="divide-y divide-slate-200 border border-slate-200 rounded-xl">
+                        {activeChallenge.threadSummary.items.map((item, idx) => (
+                          <div key={idx} className="p-4 flex flex-col gap-1.5 text-xs">
+                            <div className="font-semibold text-slate-900">
+                              <span className="font-mono text-slate-500 mr-1.5">
+                                {String(idx + 1).padStart(2, '0')}.
+                              </span>
+                              {item.topic}
+                            </div>
+                            {item.discussed && (
+                              <div className="text-slate-600 leading-relaxed">
+                                <span className="font-medium text-slate-700">Discussed: </span>
+                                {item.discussed}
+                              </div>
+                            )}
+                            {item.agreedOutcome && (
+                              <div className="text-teal-900 leading-relaxed">
+                                <span className="font-semibold">Agreed / Outcome: </span>
+                                {item.agreedOutcome}
+                              </div>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+
+                      <div className="text-[11px] font-mono text-slate-400">
+                        Generated via{' '}
+                        {activeChallenge.threadSummary.generatedBy === 'local-llm'
+                          ? 'Local Private LLM'
+                          : 'Thread Record'}{' '}
+                        · {new Date(activeChallenge.threadSummary.updatedAt).toLocaleString()}
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="rounded-lg border border-dashed border-slate-200 bg-slate-50/60 px-4 py-5 text-center text-xs text-slate-500">
+                      Click <span className="font-semibold text-slate-700">Thread Summary</span> to generate a complete item-by-item summary of everything discussed and agreed upon in this thread.
+                    </div>
+                  )}
+                </div>
               </div>
             )}
 
@@ -1287,13 +1690,13 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                 <div>
                   <h1 className="text-xl font-bold text-slate-900">Daily Focus Checklist</h1>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    Pinned tasks across all your active challenges, each with expandable how-to steps.
+                    Pinned tasks across all your active threads, each with expandable how-to steps.
                   </p>
                 </div>
 
                 {allDailyTasks.length === 0 ? (
                   <div className="py-10 text-center text-sm text-slate-500">
-                    No tasks pinned to Daily Focus yet. Create a challenge and generate an execution blueprint, or star any task to pin it here.
+                    No tasks pinned to Daily Focus yet. Create a thread and generate an execution blueprint, or star any task to pin it here.
                   </div>
                 ) : (
                   <div className="divide-y divide-slate-200 border border-slate-200 rounded-xl">
@@ -1386,7 +1789,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                         Account <span className="font-mono text-slate-700">{username}</span> ·{' '}
                         {Object.keys(payload.profile.answers).length} profile answers ·{' '}
                         {payload.profile.customFacts.length} custom facts ·{' '}
-                        {payload.challenges.length} challenge(s) stored in your encrypted vault.
+                        {payload.challenges.length} thread(s) stored in your encrypted vault.
                       </p>
                     </div>
                     <button
@@ -1554,7 +1957,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                           Delete Profile & Vault
                         </h2>
                         <p className="text-xs text-slate-600 mt-0.5">
-                          Permanently erase all captured profile answers, challenges, bubbles, and your encrypted vault file. Requires your generated passphrase.
+                          Permanently erase all captured profile answers, threads, bubbles, and your encrypted vault file. Requires your generated passphrase.
                         </p>
                       </div>
                       {!confirmDeleteOpen && (

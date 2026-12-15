@@ -1,10 +1,12 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
   ExternalLink,
   Globe,
   Lock,
+  MapPin,
+  RefreshCw,
   Send,
   ShieldCheck,
   X,
@@ -17,9 +19,13 @@ import {
   LocalLlmConfig,
 } from '../types/planner';
 import { ProfileDraftState } from '../types/profile';
-import { draftSanitizedEscalationLocally } from '../utils/localLlm';
+import {
+  buildFullThreadContextSummary,
+  draftSanitizedEscalationLocally,
+} from '../utils/localLlm';
 import { escalateToSuperiorThought } from '../utils/gatewayApi';
 import { buildScrubbedEscalationDraft } from '../utils/profileContext';
+import { formatElapsedDuration, useElapsedSeconds } from '../utils/useElapsedTimer';
 
 interface EscalationGateModalProps {
   token: string;
@@ -42,11 +48,11 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
   onClose,
   onConsolidate,
 }) => {
-  const [step, setStep] = useState<'draft' | 'review' | 'response'>('draft');
-  const [goalNote, setGoalNote] = useState(
-    initialGoalNote ||
-      `Find live practical details, rules, and 2-way or 3-way recommendations for: ${challenge.title}`,
-  );
+  const [step, setStep] = useState<'preparing' | 'review' | 'response'>('preparing');
+  const [goalNote, setGoalNote] = useState(initialGoalNote);
+  const [whyEscalate, setWhyEscalate] = useState('');
+  const [includeLiveLocations, setIncludeLiveLocations] = useState(true);
+
   const [provider, setProvider] = useState<'gemini' | 'fable'>('gemini');
   const [useLiveSearch, setUseLiveSearch] = useState(true);
   const [fableApiKey, setFableApiKey] = useState('');
@@ -56,36 +62,69 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
   const [responseText, setResponseText] = useState('');
   const [groundingLinks, setGroundingLinks] = useState<GroundingLink[]>([]);
 
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState(true);
+  const thinkingSeconds = useElapsedSeconds(busy);
+  const formattedThinkingTime = formatElapsedDuration(thinkingSeconds);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
 
-  const handlePrepareWithLocalLlm = async () => {
-    setError(null);
-    setBusy(true);
-    try {
-      const drafted = await draftSanitizedEscalationLocally(
-        localLlmConfig,
-        profile,
-        challenge,
-        goalNote,
-      );
-      setLiteralPrompt(drafted.sanitizedPrompt);
-      setRedactedFields(drafted.redactedFields);
-      setStep('review');
-    } catch (err) {
-      // Offer deterministic local scrubber preview as explicit editable fallback if local LLM is offline
-      const fallback = buildScrubbedEscalationDraft(profile);
-      setLiteralPrompt(`${goalNote.trim()}\n\n${fallback.promptText}`);
-      setRedactedFields(
-        fallback.redactions.map((r) => `${r.field}: ${r.action}`),
-      );
-      setError(
-        `${err instanceof Error ? err.message : 'Local LLM unavailable.'} Loaded the deterministic PII-scrubbed template below so you can inspect and edit every word before sending.`,
-      );
-      setStep('review');
-    } finally {
-      setBusy(false);
-    }
+  const runContextDraft = useCallback(
+    async (steerNote: string, keepLocations: boolean) => {
+      setError(null);
+      setNotice(null);
+      setBusy(true);
+      setStep('preparing');
+
+      const threadSummary = buildFullThreadContextSummary(challenge);
+
+      try {
+        const drafted = await draftSanitizedEscalationLocally(
+          localLlmConfig,
+          profile,
+          challenge,
+          steerNote,
+          { includeLiveLocations: keepLocations },
+        );
+        setWhyEscalate(drafted.whyEscalate);
+        setLiteralPrompt(drafted.sanitizedPrompt);
+        setRedactedFields(drafted.redactedFields);
+        setStep('review');
+      } catch (err) {
+        const fallback = buildScrubbedEscalationDraft(profile, {
+          includeLiveLocations: keepLocations,
+          threadSummary,
+        });
+        const steerPrefix = steerNote.trim() ? `Question / Focus: ${steerNote.trim()}\n\n` : '';
+        setWhyEscalate(
+          keepLocations
+            ? 'Synthesized the full thread context while keeping public city/location names so Gemini or Fable can run live web search for current routes, rules, and local options.'
+            : 'Synthesized the full thread context with city names generalized into broad regional tiers.',
+        );
+        setLiteralPrompt(`${steerPrefix}${fallback.promptText}`);
+        setRedactedFields(
+          fallback.redactions.map((r) => `${r.field}: ${r.action}`),
+        );
+        setNotice(
+          `${err instanceof Error ? err.message : 'Local Private LLM is offline.'} Built the PII-scrubbed prompt from your full thread locally so you can review, edit, and post it right away.`,
+        );
+        setStep('review');
+      } finally {
+        setBusy(false);
+      }
+    },
+    [challenge, localLlmConfig, profile],
+  );
+
+  const initializedRef = useRef(false);
+  useEffect(() => {
+    if (initializedRef.current) return;
+    initializedRef.current = true;
+    void runContextDraft(initialGoalNote, true);
+  }, [initialGoalNote, runContextDraft]);
+
+  const handleToggleLocations = (checked: boolean) => {
+    setIncludeLiveLocations(checked);
+    void runContextDraft(goalNote, checked);
   };
 
   const handleSubmitLiteralPrompt = async () => {
@@ -153,7 +192,7 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
                 Superior Thought Process · Outbound Inspection Gate
               </h2>
               <p className="text-xs text-amber-900">
-                Nothing leaves your Local Private LLM without your literal prompt review and approval.
+                Inspects your full thread context, strips PII, keeps live search locations, and shows the exact prompt before posting.
               </p>
             </div>
           </div>
@@ -168,66 +207,91 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
         </div>
 
         <div className="p-6 overflow-y-auto flex flex-col gap-5">
-          {step === 'draft' && (
-            <>
-              <div>
-                <label htmlFor="escalation-goal" className="block text-sm font-semibold text-slate-900 mb-1">
-                  What live information or broader thinking do you want from Superior Thought Process?
-                </label>
-                <p className="text-xs text-slate-500 mb-3">
-                  Your Local Private LLM will rewrite this into an anonymous, PII-free prompt first and show it to you before sending.
-                </p>
-                <textarea
-                  id="escalation-goal"
-                  rows={3}
-                  value={goalNote}
-                  onChange={(e) => setGoalNote(e.target.value)}
-                  className="w-full rounded-lg border border-slate-200 bg-slate-50/50 px-3.5 py-2.5 text-sm text-slate-900 focus:bg-white focus:border-amber-600 focus:outline-none"
-                />
+          {step === 'preparing' && (
+            <div className="py-10 flex flex-col items-center text-center gap-3">
+              <RefreshCw className="w-6 h-6 text-teal-700 animate-spin" aria-hidden="true" />
+              <div className="text-sm font-semibold text-slate-900 tabular-nums">
+                Private LLM is reading the entire thread &amp; preparing your outbound prompt... ({formattedThinkingTime})
               </div>
-
-              {error && (
-                <div className="rounded-lg bg-red-50 border border-red-200 px-3.5 py-2.5 text-xs text-red-800">
-                  {error}
-                </div>
-              )}
-
-              <div className="flex items-center justify-end gap-3">
-                <button
-                  type="button"
-                  onClick={onClose}
-                  className="px-4 py-2 text-xs font-medium text-slate-600 hover:text-slate-900 cursor-pointer"
-                >
-                  Stay Local
-                </button>
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={handlePrepareWithLocalLlm}
-                  className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-amber-700 hover:bg-amber-800 disabled:opacity-50 rounded-lg transition-colors cursor-pointer"
-                >
-                  <ShieldCheck className="w-4 h-4" aria-hidden="true" />
-                  <span>{busy ? 'Scrubbing PII Locally...' : 'Draft PII-Free Outbound Prompt'}</span>
-                </button>
-              </div>
-            </>
+              <p className="text-xs text-slate-500 max-w-md">
+                Analyzing your thread, resolved bubbles, workarounds, and paths while stripping personal PII before showing you what to post to Gemini or Fable.
+              </p>
+            </div>
           )}
 
           {step === 'review' && (
             <>
-              {redactedFields.length > 0 && (
-                <div className="rounded-lg border border-slate-200 bg-slate-50 p-3.5">
-                  <div className="text-xs font-semibold text-slate-800 mb-1.5 flex items-center gap-1.5">
-                    <Lock className="w-3.5 h-3.5 text-teal-800" aria-hidden="true" />
-                    <span>Personal Data Stripped / Protected</span>
+              {/* Why escalate + optional steering */}
+              <div className="rounded-lg border border-amber-200 bg-amber-50/50 p-3.5 flex flex-col gap-2.5">
+                <div>
+                  <div className="text-xs font-semibold text-amber-950 flex items-center gap-1.5">
+                    <ShieldCheck className="w-4 h-4 text-amber-800 shrink-0" aria-hidden="true" />
+                    <span>Why Escalate This Thread</span>
                   </div>
-                  <ul className="text-xs text-slate-600 space-y-1">
-                    {redactedFields.map((item, idx) => (
-                      <li key={idx}>· {item}</li>
-                    ))}
-                  </ul>
+                  <p className="text-xs text-slate-700 mt-1 leading-relaxed">
+                    {whyEscalate}
+                  </p>
+                </div>
+
+                <div className="pt-2 border-t border-amber-200/70 flex flex-col gap-1.5">
+                  <label htmlFor="escalation-steer" className="text-[11px] font-semibold text-slate-700">
+                    Adjust what you want to ask Gemini / Fable (optional)
+                  </label>
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <input
+                      id="escalation-steer"
+                      type="text"
+                      value={goalNote}
+                      onChange={(e) => setGoalNote(e.target.value)}
+                      placeholder="e.g., Check live train bike parcel rules, current moving costs, or local KYC sequence"
+                      className="flex-1 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-900 focus:border-amber-700 focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void runContextDraft(goalNote, includeLiveLocations)}
+                      className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-amber-950 bg-white border border-amber-300 hover:bg-amber-50 rounded-lg cursor-pointer whitespace-nowrap"
+                    >
+                      <RefreshCw className="w-3 h-3" aria-hidden="true" />
+                      <span>Re-draft from Thread</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {notice && (
+                <div className="rounded-lg bg-slate-50 border border-slate-200 px-3.5 py-2.5 text-xs text-slate-700">
+                  {notice}
                 </div>
               )}
+
+              {/* Location & PII Wall Summary */}
+              <div className="rounded-lg border border-slate-200 bg-slate-50 p-3.5 flex flex-col gap-2.5">
+                <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-800 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={includeLiveLocations}
+                    onChange={(e) => handleToggleLocations(e.target.checked)}
+                    className="rounded border-slate-300 text-teal-700"
+                  />
+                  <MapPin className="w-3.5 h-3.5 text-teal-700 shrink-0" aria-hidden="true" />
+                  <span>Keep public city/location names so Gemini / Fable can search live locations</span>
+                </label>
+
+                {redactedFields.length > 0 && (
+                  <div className="pt-2 border-t border-slate-200/80">
+                    <div className="text-xs font-semibold text-slate-800 mb-1 flex items-center gap-1.5">
+                      <Lock className="w-3.5 h-3.5 text-teal-800" aria-hidden="true" />
+                      <span>Personal Data Stripped / Protected</span>
+                    </div>
+                    <ul className="text-xs text-slate-600 space-y-1">
+                      {redactedFields.map((item, idx) => (
+                        <li key={idx}>· {item}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+              </div>
 
               {/* Provider Selector */}
               <div className="flex flex-col gap-2">
@@ -246,7 +310,7 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
                   >
                     <div className="text-sm font-semibold text-slate-900">Gemini (Superior Gateway)</div>
                     <div className="text-xs text-slate-500 mt-0.5">
-                      Server-side Gemini with optional live Google Search grounding.
+                      Server-side Gemini with live Google Search grounding for real locations &amp; rules.
                     </div>
                   </button>
 
@@ -277,7 +341,7 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
                       className="rounded border-slate-300 text-amber-700"
                     />
                     <Globe className="w-3.5 h-3.5 text-slate-500" aria-hidden="true" />
-                    <span>Enable Live Web Search Grounding for current real-world info</span>
+                    <span>Enable Live Web Search Grounding for current location &amp; real-world info</span>
                   </label>
                 )}
 
@@ -302,7 +366,7 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
               <div>
                 <div className="flex items-center justify-between gap-2 mb-1.5">
                   <label htmlFor="literal-outbound-prompt" className="text-xs font-semibold text-slate-900">
-                    Exact Literal Prompt Leaving Your Wall (Inspect & Edit Freely)
+                    What Will Be Posted to {provider === 'gemini' ? 'Gemini' : 'Fable'} (Inspect &amp; Edit Freely)
                   </label>
                   <span className="font-mono text-[11px] tabular-nums text-slate-500">
                     {literalPrompt.length} chars
@@ -310,18 +374,18 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
                 </div>
                 <textarea
                   id="literal-outbound-prompt"
-                  rows={7}
+                  rows={8}
                   value={literalPrompt}
                   onChange={(e) => setLiteralPrompt(e.target.value)}
                   className="w-full rounded-lg border border-amber-300 bg-amber-50/20 px-3.5 py-2.5 text-xs font-mono leading-relaxed text-slate-900 focus:bg-white focus:border-amber-700 focus:outline-none"
                 />
                 <p className="text-[11px] text-slate-500 mt-1.5">
-                  Zero hidden additions: the gateway transmits strictly the characters shown inside this box and nothing else from your profile.
+                  Zero hidden additions: the gateway transmits strictly the text shown inside this box and nothing else from your private profile.
                 </p>
               </div>
 
               {error && (
-                <div className="rounded-lg bg-amber-50 border border-amber-200 px-3.5 py-2.5 text-xs text-amber-900">
+                <div className="rounded-lg bg-red-50 border border-red-200 px-3.5 py-2.5 text-xs text-red-800">
                   {error}
                 </div>
               )}
@@ -329,10 +393,10 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
               <div className="flex items-center justify-between gap-3">
                 <button
                   type="button"
-                  onClick={() => setStep('draft')}
+                  onClick={onClose}
                   className="px-3 py-2 text-xs font-medium text-slate-600 hover:text-slate-900 cursor-pointer"
                 >
-                  Back to Goal
+                  Stay Local
                 </button>
                 <button
                   type="button"
@@ -341,7 +405,11 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
                   className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold text-white bg-amber-700 hover:bg-amber-800 disabled:opacity-50 rounded-lg transition-colors cursor-pointer"
                 >
                   <Send className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>{busy ? 'Sending Approved Prompt...' : 'Approve & Submit Exactly This'}</span>
+                  <span>
+                    {busy
+                      ? `Posting to ${provider === 'gemini' ? 'Gemini' : 'Fable'}... (${formattedThinkingTime})`
+                      : `Post to ${provider === 'gemini' ? 'Gemini' : 'Fable'} & Get Live Output`}
+                  </span>
                 </button>
               </div>
             </>
@@ -353,7 +421,7 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
                 <div className="text-xs font-semibold text-slate-700">
                   Response from {provider === 'gemini' ? 'Gemini Superior Gateway' : 'Fable Endpoint'}
                 </div>
-                <div className="text-sm text-slate-800 whitespace-pre-wrap leading-relaxed max-h-[280px] overflow-y-auto">
+                <div className="text-sm text-slate-800 whitespace-pre-wrap leading-relaxed max-h-[300px] overflow-y-auto">
                   {responseText}
                 </div>
 
@@ -384,27 +452,36 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
                 </div>
               )}
 
-              <div className="flex items-center justify-end gap-3">
+              <div className="flex items-center justify-between gap-3">
                 <button
                   type="button"
-                  onClick={onClose}
+                  onClick={() => setStep('review')}
                   className="px-3 py-2 text-xs font-medium text-slate-600 hover:text-slate-900 cursor-pointer"
                 >
-                  Discard
+                  Edit &amp; Ask Again
                 </button>
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={handleFinishConsolidation}
-                  className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-50 rounded-lg transition-colors cursor-pointer"
-                >
-                  <span>
-                    {busy
-                      ? 'Consolidating Privately...'
-                      : 'Consolidate Privately with Local LLM'}
-                  </span>
-                  <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
-                </button>
+                <div className="flex items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    className="px-3 py-2 text-xs font-medium text-slate-600 hover:text-slate-900 cursor-pointer"
+                  >
+                    Close
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={handleFinishConsolidation}
+                    className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-50 rounded-lg transition-colors cursor-pointer"
+                  >
+                    <span>
+                      {busy
+                        ? `Private LLM thinking... (${formattedThinkingTime})`
+                        : 'Consolidate Privately with Local LLM'}
+                    </span>
+                    <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+                  </button>
+                </div>
               </div>
             </>
           )}

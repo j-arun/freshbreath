@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { AuthVaultScreen } from './components/AuthVaultScreen';
 import { OneTimeProfileSetup } from './components/OneTimeProfileSetup';
 import { PlannerWorkspace } from './components/PlannerWorkspace';
@@ -15,73 +15,97 @@ interface ActiveSession {
   payload: EncryptedVaultPayload;
 }
 
+export type PayloadUpdater =
+  | EncryptedVaultPayload
+  | ((prev: EncryptedVaultPayload) => EncryptedVaultPayload);
+
 export default function App() {
   const [session, setSession] = useState<ActiveSession | null>(null);
+  const sessionRef = useRef<ActiveSession | null>(null);
+  sessionRef.current = session;
+
+  const writeQueueRef = useRef<Promise<void>>(Promise.resolve());
   const [savingVault, setSavingVault] = useState(false);
   const [setupError, setSetupError] = useState<string | null>(null);
 
-  const persistEncryptedPayload = async (nextPayload: EncryptedVaultPayload) => {
-    if (!session) return;
-    setSavingVault(true);
-    try {
-      const nextBlob = await reencryptVaultBlobWithMasterKey(
-        session.vaultBlob,
-        session.masterKey,
-        nextPayload,
-      );
-      await saveVaultToServer(session.token, nextBlob);
-      setSession((prev) =>
-        prev
-          ? {
-              ...prev,
-              vaultBlob: nextBlob,
-              payload: nextPayload,
-            }
-          : null,
-      );
-    } finally {
-      setSavingVault(false);
-    }
+  const persistEncryptedPayload = (nextOrUpdater: PayloadUpdater): Promise<void> => {
+    const task = writeQueueRef.current.then(async () => {
+      const current = sessionRef.current;
+      if (!current) return;
+      setSavingVault(true);
+      try {
+        const nextPayload =
+          typeof nextOrUpdater === 'function' ? nextOrUpdater(current.payload) : nextOrUpdater;
+        const nextBlob = await reencryptVaultBlobWithMasterKey(
+          current.vaultBlob,
+          current.masterKey,
+          nextPayload,
+        );
+        await saveVaultToServer(current.token, nextBlob);
+        const updatedSession: ActiveSession = {
+          ...current,
+          vaultBlob: nextBlob,
+          payload: nextPayload,
+        };
+        sessionRef.current = updatedSession;
+        setSession(updatedSession);
+      } finally {
+        setSavingVault(false);
+      }
+    });
+
+    writeQueueRef.current = task.catch(() => {});
+    return task;
   };
 
   const handleCompleteOneTimeProfile = async (profile: ProfileDraftState) => {
-    if (!session) return;
+    if (!sessionRef.current) return;
     setSetupError(null);
     try {
-      await persistEncryptedPayload({
-        ...session.payload,
+      await persistEncryptedPayload((prev) => ({
+        ...prev,
         profileCompleted: true,
         profile,
         updatedAt: new Date().toISOString(),
-      });
+      }));
     } catch (err) {
       setSetupError(err instanceof Error ? err.message : 'Failed to encrypt and save profile.');
     }
   };
 
   const handleLockVault = () => {
-    if (session) {
-      void logoutVaultOnServer(session.token);
+    if (sessionRef.current) {
+      void logoutVaultOnServer(sessionRef.current.token);
     }
+    sessionRef.current = null;
     setSession(null);
     setSetupError(null);
   };
 
   const handleDeleteVault = async (passphrase: string) => {
-    if (!session) return;
-    await deleteVaultOnServer(session.token, passphrase);
+    const current = sessionRef.current;
+    if (!current) return;
+    await deleteVaultOnServer(current.token, passphrase);
     try {
       localStorage.removeItem('fresh_breath_profile_prototype_v1');
       localStorage.removeItem('fresh_breath_profile_prototype_v2');
     } catch {
       // Ignore storage access issues
     }
+    sessionRef.current = null;
     setSession(null);
     setSetupError(null);
   };
 
   if (!session) {
-    return <AuthVaultScreen onAuthenticated={(nextSession) => setSession(nextSession)} />;
+    return (
+      <AuthVaultScreen
+        onAuthenticated={(nextSession) => {
+          sessionRef.current = nextSession;
+          setSession(nextSession);
+        }}
+      />
+    );
   }
 
   if (!session.payload.profileCompleted) {

@@ -55,6 +55,19 @@ export interface EscalationRecord {
   createdAt: string;
 }
 
+export interface ThreadSummaryItem {
+  topic: string;
+  discussed: string;
+  agreedOutcome: string;
+}
+
+export interface ThreadSummaryRecord {
+  overallAgreement: string;
+  items: ThreadSummaryItem[];
+  generatedBy: 'local-llm' | 'structured';
+  updatedAt: string;
+}
+
 export interface ChallengeItem {
   id: string;
   title: string;
@@ -66,6 +79,7 @@ export interface ChallengeItem {
   proposedPaths: SolutionPathOption[];
   selectedPathId?: string;
   tasks: ActionTask[];
+  threadSummary?: ThreadSummaryRecord;
   createdAt: string;
   updatedAt: string;
 }

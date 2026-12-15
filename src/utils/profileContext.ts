@@ -100,10 +100,19 @@ function generalizeLocation(raw: string, fallback: string): string {
   return 'another Indian city/region (exact locality withheld)';
 }
 
-export function buildScrubbedEscalationDraft(draft: ProfileDraftState): {
+export interface ScrubbedDraftOptions {
+  includeLiveLocations?: boolean;
+  threadSummary?: string;
+}
+
+export function buildScrubbedEscalationDraft(
+  draft: ProfileDraftState,
+  options: ScrubbedDraftOptions = {},
+): {
   promptText: string;
   redactions: Array<{ field: string; originalStatus: string; action: string }>;
 } {
+  const { includeLiveLocations = false, threadSummary } = options;
   const redactions: Array<{ field: string; originalStatus: string; action: string }> = [];
 
   const name = formatAnswerValue(draft.answers.preferred_name);
@@ -163,19 +172,27 @@ export function buildScrubbedEscalationDraft(draft: ProfileDraftState): {
     redactions.push({
       field: 'Current City',
       originalStatus: originRaw,
-      action: 'Generalized to regional tier (editable before send)',
+      action: includeLiveLocations
+        ? 'Kept public city name for live search (editable before send)'
+        : 'Generalized to regional tier (editable before send)',
     });
   }
   if (destRaw) {
     redactions.push({
       field: 'Birthplace / Base Location',
       originalStatus: destRaw,
-      action: 'Generalized to regional tier (editable before send)',
+      action: includeLiveLocations
+        ? 'Kept public city name for live search (editable before send)'
+        : 'Generalized to regional tier (editable before send)',
     });
   }
 
-  const originSafe = generalizeLocation(originRaw, 'an inland North Indian city');
-  const destSafe = generalizeLocation(destRaw, 'a southern coastal town');
+  const originSafe = includeLiveLocations && originRaw
+    ? originRaw
+    : generalizeLocation(originRaw, 'an inland North Indian city');
+  const destSafe = includeLiveLocations && destRaw
+    ? destRaw
+    : generalizeLocation(destRaw, 'a southern coastal town');
 
   const employment = formatAnswerValue(draft.answers.employment_status);
   const budget = formatAnswerValue(draft.answers.budget_comfort);
@@ -210,15 +227,16 @@ export function buildScrubbedEscalationDraft(draft: ProfileDraftState): {
     });
   }
 
-  const promptText = [
-    `Compare 2 to 3 practical approaches for relocating household essentials from ${originSafe} to ${destSafe}.`,
+  const promptSections = [
+    threadSummary ? `Context summary: ${threadSummary}` : '',
+    `Locations & scope: ${originSafe} to ${destSafe}.`,
     constraints.length > 0
       ? `Relevant constraints: ${constraints.join('; ')}.`
-      : 'Focus on typical rental exit notice, interstate vehicle/appliance logistics, utility disconnection, and Aadhaar/Bank/PAN address KYC sequence.',
-    'Return step-by-step checklists, key regulatory or transit watch-outs, and realistic timeline trade-offs. Do not assume any personal details beyond what is written above.',
-  ].join('\n\n');
+      : 'Focus on practical logistics, live local options, current regulations/fees, and step-by-step execution.',
+    'Use live, up-to-date information where helpful. Return clear, actionable options, key watch-outs, and realistic trade-offs without assuming unstated personal details.',
+  ].filter(Boolean);
 
-  return { promptText, redactions };
+  return { promptText: promptSections.join('\n\n'), redactions };
 }
 
 export async function buildSimulatedEncryptedVaultPreview(draft: ProfileDraftState): Promise<string> {

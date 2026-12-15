@@ -6,6 +6,8 @@ import {
   LocalLlmConfig,
   ReasoningBubble,
   SolutionPathOption,
+  ThreadSummaryItem,
+  ThreadSummaryRecord,
 } from '../types/planner';
 import { AnswerValue, CustomProfileFact, ProfileDraftState } from '../types/profile';
 import { buildPrivateLocalPromptContext, formatAnswerValue } from './profileContext';
@@ -360,48 +362,128 @@ Generate 5 to 9 actionable tasks with clear "howToSteps" for every single task.`
   }));
 }
 
+export function buildFullThreadContextSummary(challenge: ChallengeItem): string {
+  const parts: string[] = [
+    `Goal / Challenge: ${challenge.title} (${challenge.kind})`,
+    `Initial Situation: ${challenge.initialContext}`,
+  ];
+
+  const resolved = challenge.bubbles.filter((b) => b.resolved);
+  if (resolved.length > 0) {
+    parts.push(
+      'Resolved Reasoning Bubbles:\n' +
+        resolved
+          .map(
+            (b, i) =>
+              `- Bubble ${i + 1}: Q: "${b.question}" | Answer: "${b.answer}"${
+                b.chosenWorkaround ? ` | Workaround: "${b.chosenWorkaround}"` : ''
+              }`,
+          )
+          .join('\n'),
+    );
+  }
+
+  const openBubbles = challenge.bubbles.filter((b) => !b.resolved);
+  if (openBubbles.length > 0) {
+    parts.push(
+      'Current Open Question:\n' +
+        openBubbles
+          .map((b) => `- "${b.question}" (Why: ${b.rationale})`)
+          .join('\n'),
+    );
+  }
+
+  if (challenge.proposedPaths.length > 0) {
+    const selected = challenge.proposedPaths.find((p) => p.id === challenge.selectedPathId);
+    parts.push(
+      'Solution Paths:\n' +
+        challenge.proposedPaths
+          .map(
+            (p) =>
+              `- ${p.label} (${p.timeline}, ${p.effortLevel})${
+                selected?.id === p.id ? ' [SELECTED]' : ''
+              }: ${p.summary}`,
+          )
+          .join('\n'),
+    );
+  }
+
+  if (challenge.tasks.length > 0) {
+    parts.push(
+      'Current Tasks:\n' +
+        challenge.tasks
+          .slice(0, 10)
+          .map((t) => `- [${t.completed ? 'x' : ' '}] ${t.title}`)
+          .join('\n'),
+    );
+  }
+
+  if (challenge.escalationHistory.length > 0) {
+    parts.push(
+      'Prior External Escalations:\n' +
+        challenge.escalationHistory
+          .map(
+            (e, idx) =>
+              `- Escalation ${idx + 1} (${e.provider}): ${e.consolidatedSummary ?? e.literalPrompt.slice(0, 200)}`,
+          )
+          .join('\n'),
+    );
+  }
+
+  return parts.join('\n\n');
+}
+
 export async function draftSanitizedEscalationLocally(
   config: LocalLlmConfig,
   profile: ProfileDraftState,
   challenge: ChallengeItem,
   specificQuestion: string,
-): Promise<{ sanitizedPrompt: string; redactedFields: string[] }> {
+  options: { includeLiveLocations?: boolean } = {},
+): Promise<{
+  whyEscalate: string;
+  sanitizedPrompt: string;
+  redactedFields: string[];
+}> {
+  const { includeLiveLocations = true } = options;
   const profileContext = buildPrivateLocalPromptContext(profile);
-  const resolvedHistory = challenge.bubbles
-    .filter((b) => b.resolved)
-    .map((b) => `Q: ${b.question} | A: ${b.answer}`)
-    .join('\n');
+  const fullThreadContext = buildFullThreadContextSummary(challenge);
 
-  const systemPrompt = `You are Fresh Breath's Privacy Wall & Prompt Sanitizer running inside the user's Local Private LLM.
-Your mission is to prepare an outbound prompt for a public Superior Thought Process (like Gemini or Fable) WITHOUT leaking ANY PII or sensitive personal details.
+  const locationRule = includeLiveLocations
+    ? '- KEEP public city, town, state, and route/place names (e.g., Varanasi, Kumudipundi, Chennai) because Gemini/Fable will use live Web Search against those locations to return accurate real-world options.'
+    : '- Generalize city/town names into broad regional descriptions without naming exact cities.';
+
+  const systemPrompt = `You are Fresh Breath's Privacy Wall & Escalation Architect running inside the user's Local Private LLM.
+Your job is to inspect the ENTIRE thread context and the user's private profile, explain clearly WHY escalating to Gemini (with live Google Search) or Fable is useful right now, and draft a complete, ready-to-post outbound prompt that contains ZERO sensitive PII.
 STRICTLY REMOVE or GENERALIZE:
-- Names, aliases, exact salary, exact rent/deposit figures, sibling/family counts, employer names, health notes, exact residential history.
-- Generalize specific localities only to safe regional descriptions unless the user's question specifically asks about a public city route/regulation.
+- Names, aliases, exact salary, exact rent/deposit figures, sibling/family counts, employer names, health notes, exact street addresses, and personal document numbers.
+${locationRule}
 Respond ONLY with valid JSON:
 {
-  "sanitizedPrompt": "The clean, complete, anonymous prompt ready for user inspection before submission",
+  "whyEscalate": "1-2 sentences explaining what live search/external info or broader synthesis this escalation will fetch based on the entire thread",
+  "sanitizedPrompt": "The clean, complete, anonymous outbound prompt ready to send to Gemini or Fable (grounded in the full thread and live locations if allowed)",
   "redactedFields": ["List of personal/sensitive items stripped or generalized"]
 }`;
 
   const userPrompt = `${profileContext}
 
-[CHALLENGE]
-${challenge.title}: ${challenge.initialContext}
+[ENTIRE ACTIVE THREAD CONTEXT]
+${fullThreadContext}
 
-[RESOLVED CONTEXT]
-${resolvedHistory || 'None'}
+[USER STEERING / QUESTION FOR ESCALATION]
+${specificQuestion.trim() || 'Synthesize the entire thread above and ask for live, current location-specific rules, logistics, routes, options, and actionable output.'}
 
-[WHAT THE USER WANTS TO ASK SUPERIOR THOUGHT PROCESS]
-${specificQuestion || 'Find practical live/current logistics options, regulatory rules, and 2-way or 3-way recommendations for this situation.'}
-
-Draft the cleanest, zero-PII outbound prompt.`;
+Explain why to escalate and draft the cleanest zero-PII outbound prompt.`;
 
   const parsed = await callLocalChatJson<{
+    whyEscalate?: string;
     sanitizedPrompt: string;
     redactedFields?: string[];
   }>(config, systemPrompt, userPrompt);
 
   return {
+    whyEscalate:
+      parsed.whyEscalate?.trim() ||
+      'Use live web search across the relevant locations and current real-world constraints in this thread to get concrete, up-to-date options.',
     sanitizedPrompt: parsed.sanitizedPrompt || specificQuestion,
     redactedFields: Array.isArray(parsed.redactedFields) ? parsed.redactedFields : [],
   };
@@ -550,5 +632,131 @@ ${schemaSummary}
     summary: parsed.summary || 'Parsed profile changes from your update.',
     answerUpdates: cleanUpdates,
     newCustomFacts: cleanCustom,
+  };
+}
+
+export function buildStructuredThreadSummary(challenge: ChallengeItem): ThreadSummaryRecord {
+  const items: ThreadSummaryItem[] = [];
+
+  items.push({
+    topic: 'Thread Goal & Starting Context',
+    discussed: challenge.initialContext,
+    agreedOutcome: `Goal: ${challenge.title} (${challenge.kind === 'daily' ? 'Daily Thread' : 'Project Thread'}).`,
+  });
+
+  challenge.bubbles.forEach((b, idx) => {
+    items.push({
+      topic: `Discussion Bubble ${String(idx + 1).padStart(2, '0')}`,
+      discussed: b.question,
+      agreedOutcome: b.resolved
+        ? `${b.answer}${b.chosenWorkaround ? ` · Workaround: ${b.chosenWorkaround}` : ''}`
+        : 'Pending answer / open question.',
+    });
+  });
+
+  challenge.escalationHistory.forEach((esc, idx) => {
+    items.push({
+      topic: `External Lookup #${idx + 1} (${esc.provider === 'gemini' ? 'Gemini' : 'Fable'})`,
+      discussed: esc.literalPrompt.slice(0, 260),
+      agreedOutcome: esc.consolidatedSummary ?? esc.responseText.slice(0, 320),
+    });
+  });
+
+  const selectedPath = challenge.proposedPaths.find((p) => p.id === challenge.selectedPathId);
+  if (selectedPath) {
+    items.push({
+      topic: `Agreed Solution Path: ${selectedPath.label}`,
+      discussed: `${selectedPath.summary} (${selectedPath.timeline}, ${selectedPath.effortLevel} effort)`,
+      agreedOutcome:
+        selectedPath.tradeOffs.length > 0
+          ? `Key considerations: ${selectedPath.tradeOffs.join('; ')}`
+          : 'Selected as the active execution path.',
+    });
+  } else if (challenge.proposedPaths.length > 0) {
+    items.push({
+      topic: 'Proposed Solution Paths',
+      discussed: challenge.proposedPaths.map((p) => `${p.label} (${p.timeline})`).join(' | '),
+      agreedOutcome: 'Paths proposed; awaiting final path selection.',
+    });
+  }
+
+  challenge.tasks.forEach((t, idx) => {
+    items.push({
+      topic: `Action Item ${String(idx + 1).padStart(2, '0')}: ${t.title}`,
+      discussed: `${t.phase} · ${t.estimatedTime} · ${t.howToSteps.join(' -> ')}`,
+      agreedOutcome: t.completed
+        ? 'Completed.'
+        : t.workaroundNote
+          ? `Pending · Fallback: ${t.workaroundNote}`
+          : 'Pending execution.',
+    });
+  });
+
+  const overallAgreement = selectedPath
+    ? `Agreed on "${selectedPath.label}" (${selectedPath.timeline}) for "${challenge.title}" with ${challenge.tasks.length} action item(s) (${challenge.tasks.filter((t) => t.completed).length} completed) across ${challenge.bubbles.filter((b) => b.resolved).length} resolved discussion bubble(s).`
+    : `Discussed "${challenge.title}" across ${challenge.bubbles.filter((b) => b.resolved).length} resolved bubble(s) and ${challenge.escalationHistory.length} external escalation(s).`;
+
+  return {
+    overallAgreement,
+    items,
+    generatedBy: 'structured',
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+export async function generateThreadSummaryLocally(
+  config: LocalLlmConfig,
+  profile: ProfileDraftState,
+  challenge: ChallengeItem,
+): Promise<ThreadSummaryRecord> {
+  const profileContext = buildPrivateLocalPromptContext(profile);
+  const fullThreadContext = buildFullThreadContextSummary(challenge);
+
+  const systemPrompt = `You are Fresh Breath's Local Private Thread Summarizer.
+Inspect the ENTIRE encrypted thread discussion (goal, every bubble Q&A and workaround, every external escalation, proposed/selected paths, and every action task) together with the user's private profile.
+Produce a complete, crystal-clear Thread Summary covering:
+1. "overallAgreement": What was the final summary and plan we agreed upon? (2-4 sentences)
+2. "items": An item-by-item breakdown covering EVERY single item discussed, decision made, workaround chosen, escalation insight, and agreed action task so nothing discussed is left out.
+
+Respond ONLY with valid JSON:
+{
+  "overallAgreement": "string",
+  "items": [
+    {
+      "topic": "Short clear topic name",
+      "discussed": "What was discussed or asked on this point",
+      "agreedOutcome": "What was decided, resolved, or agreed to do"
+    }
+  ]
+}`;
+
+  const userPrompt = `${profileContext}
+
+[COMPLETE THREAD DISCUSSION TO SUMMARIZE]
+${fullThreadContext}
+
+Summarize what was discussed and agreed upon for each and every item.`;
+
+  const parsed = await callLocalChatJson<{
+    overallAgreement?: string;
+    items?: Array<Partial<ThreadSummaryItem>>;
+  }>(config, systemPrompt, userPrompt);
+
+  const fallback = buildStructuredThreadSummary(challenge);
+  const cleanItems: ThreadSummaryItem[] = Array.isArray(parsed.items)
+    ? parsed.items
+        .filter((item) => item && (item.topic || item.discussed || item.agreedOutcome))
+        .map((item, idx) => ({
+          topic: (item.topic || `Item ${idx + 1}`).trim(),
+          discussed: (item.discussed || '').trim(),
+          agreedOutcome: (item.agreedOutcome || '').trim(),
+        }))
+    : [];
+
+  return {
+    overallAgreement: parsed.overallAgreement?.trim() || fallback.overallAgreement,
+    items: cleanItems.length > 0 ? cleanItems : fallback.items,
+    generatedBy: 'local-llm',
+    updatedAt: new Date().toISOString(),
   };
 }

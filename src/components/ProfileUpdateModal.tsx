@@ -5,6 +5,7 @@ import { LocalLlmConfig } from '../types/planner';
 import { AnswerValue, ProfileDraftState } from '../types/profile';
 import { ParsedProfileUpgrade, parseProfileUpgradeWithLocalLlm } from '../utils/localLlm';
 import { formatAnswerValue } from '../utils/profileContext';
+import { formatElapsedDuration, useElapsedSeconds } from '../utils/useElapsedTimer';
 
 interface ProfileUpdateModalProps {
   profile: ProfileDraftState;
@@ -23,6 +24,7 @@ export const ProfileUpdateModal: React.FC<ProfileUpdateModalProps> = ({
 }) => {
   const [upgradeInput, setUpgradeInput] = useState('');
   const [analyzing, setAnalyzing] = useState(false);
+  const thinkingSeconds = useElapsedSeconds(analyzing);
   const [parsedDiff, setParsedDiff] = useState<ParsedProfileUpgrade | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -125,7 +127,11 @@ export const ProfileUpdateModal: React.FC<ProfileUpdateModalProps> = ({
                 className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-50 rounded-lg transition-colors cursor-pointer"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${analyzing ? 'animate-spin' : ''}`} aria-hidden="true" />
-                <span>{analyzing ? 'Private LLM Parsing...' : 'Parse Update Locally'}</span>
+                <span>
+                  {analyzing
+                    ? `Private LLM thinking... (${formatElapsedDuration(thinkingSeconds)})`
+                    : 'Parse Update Locally'}
+                </span>
               </button>
             </div>
           </form>
