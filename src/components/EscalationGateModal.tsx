@@ -22,15 +22,12 @@ import {
   FableConfig,
   GroundingLink,
   LocalLlmConfig,
+  PreparedEscalationDraft,
 } from '../types/planner';
 import { ProfileDraftState } from '../types/profile';
-import {
-  buildFullThreadContextSummary,
-  draftSanitizedEscalationLocally,
-} from '../utils/localLlm';
+import { prepareEscalationDraftLocally } from '../utils/localLlm';
 import { escalateToSuperiorThought } from '../utils/gatewayApi';
 import {
-  buildScrubbedEscalationDraft,
   detectPrivateProfileLeaks,
   redactDetectedProfileLeaks,
 } from '../utils/profileContext';
@@ -43,6 +40,7 @@ interface EscalationGateModalProps {
   localLlmConfig: LocalLlmConfig;
   fableConfig: FableConfig;
   initialGoalNote?: string;
+  initialPreparedDraft?: PreparedEscalationDraft | null;
   onClose: () => void;
   onConsolidate: (record: EscalationRecord) => Promise<void>;
 }
@@ -54,30 +52,42 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
   localLlmConfig,
   fableConfig,
   initialGoalNote = '',
+  initialPreparedDraft = null,
   onClose,
   onConsolidate,
 }) => {
-  const [step, setStep] = useState<'preparing' | 'review' | 'response'>('preparing');
+  const [step, setStep] = useState<'preparing' | 'review' | 'response'>(
+    initialPreparedDraft ? 'review' : 'preparing',
+  );
   const [goalNote, setGoalNote] = useState(initialGoalNote);
-  const [whyEscalate, setWhyEscalate] = useState('');
-  const [includeLiveLocations, setIncludeLiveLocations] = useState(true);
+  const [whyEscalate, setWhyEscalate] = useState(initialPreparedDraft?.whyEscalate ?? '');
+  const [includeLiveLocations, setIncludeLiveLocations] = useState(
+    initialPreparedDraft?.includeLiveLocations ?? true,
+  );
 
   const [provider, setProvider] = useState<'gemini' | 'fable'>('gemini');
   const [useLiveSearch, setUseLiveSearch] = useState(true);
   const [fableApiKey, setFableApiKey] = useState('');
 
-  const [redactedFields, setRedactedFields] = useState<string[]>([]);
-  const [literalPrompt, setLiteralPrompt] = useState('');
+  const [redactedFields, setRedactedFields] = useState<string[]>(
+    initialPreparedDraft?.redactedFields ?? [],
+  );
+  const [literalPrompt, setLiteralPrompt] = useState(
+    initialPreparedDraft?.sanitizedPrompt ?? '',
+  );
+  const [draftDurationSeconds, setDraftDurationSeconds] = useState<number | undefined>(
+    initialPreparedDraft?.durationSeconds,
+  );
   const [mitmApproved, setMitmApproved] = useState(false);
   const [showRawPayload, setShowRawPayload] = useState(false);
   const [responseText, setResponseText] = useState('');
   const [groundingLinks, setGroundingLinks] = useState<GroundingLink[]>([]);
 
-  const [busy, setBusy] = useState(true);
+  const [busy, setBusy] = useState(!initialPreparedDraft);
   const thinkingSeconds = useElapsedSeconds(busy);
   const formattedThinkingTime = formatElapsedDuration(thinkingSeconds);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(initialPreparedDraft?.notice ?? null);
 
   const detectedLeaks = useMemo(
     () => detectPrivateProfileLeaks(literalPrompt, profile),
@@ -92,38 +102,20 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
       setBusy(true);
       setStep('preparing');
 
-      const threadSummary = buildFullThreadContextSummary(challenge);
-
       try {
-        const drafted = await draftSanitizedEscalationLocally(
+        const prepared = await prepareEscalationDraftLocally(
           localLlmConfig,
           profile,
           challenge,
           steerNote,
+          `modal-${Date.now()}`,
           { includeLiveLocations: keepLocations },
         );
-        setWhyEscalate(drafted.whyEscalate);
-        setLiteralPrompt(drafted.sanitizedPrompt);
-        setRedactedFields(drafted.redactedFields);
-        setStep('review');
-      } catch (err) {
-        const fallback = buildScrubbedEscalationDraft(profile, {
-          includeLiveLocations: keepLocations,
-          threadSummary,
-        });
-        const steerPrefix = steerNote.trim() ? `Question / Focus:\n${steerNote.trim()}\n\n` : '';
-        setWhyEscalate(
-          keepLocations
-            ? 'Synthesized the full thread context while keeping public city/location names so Gemini or Fable can run live web search for current routes, rules, and local options.'
-            : 'Synthesized the full thread context with city names generalized into broad regional tiers.',
-        );
-        setLiteralPrompt(`${steerPrefix}${fallback.promptText}`);
-        setRedactedFields(
-          fallback.redactions.map((r) => `${r.field}: ${r.action}`),
-        );
-        setNotice(
-          `${err instanceof Error ? err.message : 'Local Private LLM is offline.'} Built the PII-scrubbed prompt from your full thread locally so you can review, edit, and approve it in the Man-in-the-Middle gate below.`,
-        );
+        setWhyEscalate(prepared.whyEscalate);
+        setLiteralPrompt(prepared.sanitizedPrompt);
+        setRedactedFields(prepared.redactedFields);
+        setNotice(prepared.notice ?? null);
+        setDraftDurationSeconds(prepared.durationSeconds);
         setStep('review');
       } finally {
         setBusy(false);
@@ -136,8 +128,11 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
   useEffect(() => {
     if (initializedRef.current) return;
     initializedRef.current = true;
+    if (initialPreparedDraft) {
+      return;
+    }
     void runContextDraft(initialGoalNote, true);
-  }, [initialGoalNote, runContextDraft]);
+  }, [initialGoalNote, initialPreparedDraft, runContextDraft]);
 
   const handleToggleLocations = (checked: boolean) => {
     setIncludeLiveLocations(checked);
@@ -258,8 +253,20 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
 
         {/* 4-Stage Man-in-the-Middle Pipeline Strip */}
         <div className="px-6 py-2.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center gap-2 text-[11px] font-medium text-slate-500">
-          <span className={step === 'preparing' ? 'text-teal-800 font-semibold' : 'text-slate-700'}>
-            1. Local Prompt Draft
+          <span
+            className={
+              step === 'preparing'
+                ? 'text-teal-800 font-semibold'
+                : 'text-teal-800 font-semibold'
+            }
+          >
+            {step === 'preparing'
+              ? '1. Local Prompt Draft'
+              : `✓ 1. Local Prompt Draft Ready${
+                  draftDurationSeconds !== undefined
+                    ? ` (${formatElapsedDuration(draftDurationSeconds)})`
+                    : ''
+                }`}
           </span>
           <span aria-hidden="true">→</span>
           <span className={step === 'review' ? 'text-amber-900 font-bold underline underline-offset-4' : 'text-slate-700'}>

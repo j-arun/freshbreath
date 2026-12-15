@@ -21,6 +21,8 @@ export interface ReasoningBubble {
   suggestEscalation?: boolean;
   escalationReason?: string;
   capabilityAssessment?: CapabilityAssessment;
+  thinkingDurationSeconds?: number;
+  resolvedDurationSeconds?: number;
   source: 'local' | 'consolidated';
   createdAt: string;
 }
@@ -41,6 +43,10 @@ export interface ActionTask {
   phase: string;
   priority: 'high' | 'medium' | 'low';
   estimatedTime: string;
+  eventWhen?: string;
+  takeCareOf?: string[];
+  dos?: string[];
+  donts?: string[];
   howToSteps: string[];
   workaroundNote: string;
   completed: boolean;
@@ -60,6 +66,16 @@ export interface EscalationRecord {
   groundingLinks: GroundingLink[];
   consolidatedSummary?: string;
   createdAt: string;
+}
+
+export interface PreparedEscalationDraft {
+  cacheKey: string;
+  whyEscalate: string;
+  sanitizedPrompt: string;
+  redactedFields: string[];
+  includeLiveLocations: boolean;
+  notice?: string | null;
+  durationSeconds?: number;
 }
 
 export interface ThreadSummaryItem {

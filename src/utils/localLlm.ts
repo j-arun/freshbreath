@@ -4,13 +4,18 @@ import {
   ChallengeItem,
   EscalationRecord,
   LocalLlmConfig,
+  PreparedEscalationDraft,
   ReasoningBubble,
   SolutionPathOption,
   ThreadSummaryItem,
   ThreadSummaryRecord,
 } from '../types/planner';
 import { AnswerValue, CustomProfileFact, ProfileDraftState } from '../types/profile';
-import { buildPrivateLocalPromptContext, formatAnswerValue } from './profileContext';
+import {
+  buildPrivateLocalPromptContext,
+  buildScrubbedEscalationDraft,
+  formatAnswerValue,
+} from './profileContext';
 
 function normalizeBaseUrl(raw: string): string {
   return raw.trim().replace(/\/+$/, '');
@@ -221,6 +226,7 @@ Do you have the capability to analyze this problem statement completely by yours
 
 Return your capability assessment and next conversational reasoning bubble.`;
 
+  const startedAt = Date.now();
   const parsed = await callLocalChatJson<{
     canHandleLocally?: boolean;
     capabilityReasoning?: string;
@@ -233,6 +239,7 @@ Return your capability assessment and next conversational reasoning bubble.`;
     escalationReason?: string;
     escalationItems?: string[];
   }>(config, systemPrompt, userPrompt);
+  const thinkingDurationSeconds = Math.max(1, Math.round((Date.now() - startedAt) / 1000));
 
   const escalationItems = Array.isArray(parsed.escalationItems)
     ? parsed.escalationItems.filter((item) => typeof item === 'string' && item.trim()).map((s) => s.trim())
@@ -260,6 +267,7 @@ Return your capability assessment and next conversational reasoning bubble.`;
           : 'I can analyze this problem statement locally using your encrypted profile context.'),
       escalationItems,
     },
+    thinkingDurationSeconds,
     source: 'local',
     createdAt: new Date().toISOString(),
   };
@@ -343,15 +351,23 @@ export async function buildTaskBlueprintForPath(
     .join('\n');
 
   const systemPrompt = `You are Fresh Breath's Private Execution Architect.
-Break the chosen solution path into concrete, sequential tasks. Crucially, for EACH AND EVERY task, provide explicit "howToSteps" explaining exactly how the user can complete that task given their real-world profile (rent, vehicles, Aadhaar/Bank/PAN anchors, family support, schedule).
+Break the chosen solution path into concrete, sequential Daily Focus events/tasks. Crucially, for EACH AND EVERY task, provide:
+- "takeCareOf": what needs to be taken care of (documents, dependencies, checks)
+- "dos": clear Do's
+- "donts": clear Don'ts / pitfalls to avoid
+- "howToSteps": explicit step-by-step instructions grounded in their real-world profile (rent, vehicles, Aadhaar/Bank/PAN anchors, family support, schedule).
 Respond ONLY with valid JSON:
 {
   "tasks": [
     {
-      "title": "Actionable task title",
+      "title": "Actionable event/task title",
       "phase": "e.g. Phase 1 · Preparation",
+      "eventWhen": "e.g. Today · Morning or This Week",
       "priority": "high" | "medium" | "low",
       "estimatedTime": "e.g. 45 mins",
+      "takeCareOf": ["Thing to check or prepare 1", "Thing 2"],
+      "dos": ["Do 1", "Do 2"],
+      "donts": ["Don't 1", "Don't 2"],
       "howToSteps": ["Step 1...", "Step 2...", "Step 3..."],
       "workaroundNote": "Practical fallback if blocked",
       "dailyFocus": boolean
@@ -370,7 +386,7 @@ ${resolvedHistory || 'None'}
 [CHOSEN PATH]
 ${chosenPath.label} (${chosenPath.timeline}): ${chosenPath.summary}
 
-Generate 5 to 9 actionable tasks with clear "howToSteps" for every single task.`;
+Generate 5 to 9 actionable events/tasks with "takeCareOf", "dos", "donts", and clear "howToSteps" for every single task.`;
 
   const parsed = await callLocalChatJson<{ tasks: Array<Partial<ActionTask>> }>(
     config,
@@ -378,12 +394,19 @@ Generate 5 to 9 actionable tasks with clear "howToSteps" for every single task.`
     userPrompt,
   );
 
+  const cleanList = (arr: unknown) =>
+    Array.isArray(arr) ? arr.filter((x): x is string => typeof x === 'string' && x.trim().length > 0).map((s) => s.trim()) : [];
+
   return (parsed.tasks ?? []).map((t, idx) => ({
     id: `task-${Date.now()}-${idx}`,
     title: t.title || `Task ${idx + 1}`,
     phase: t.phase || 'Execution',
+    eventWhen: typeof t.eventWhen === 'string' && t.eventWhen.trim() ? t.eventWhen.trim() : 'Upcoming Focus',
     priority: t.priority === 'high' || t.priority === 'low' ? t.priority : 'medium',
     estimatedTime: t.estimatedTime || '30 mins',
+    takeCareOf: cleanList(t.takeCareOf),
+    dos: cleanList(t.dos),
+    donts: cleanList(t.donts),
     howToSteps: Array.isArray(t.howToSteps) && t.howToSteps.length > 0 ? t.howToSteps : ['Review task details and execute step-by-step.'],
     workaroundNote: t.workaroundNote || '',
     completed: false,
@@ -518,6 +541,55 @@ Explain why to escalate and draft the cleanest zero-PII outbound prompt.`;
   };
 }
 
+export async function prepareEscalationDraftLocally(
+  config: LocalLlmConfig,
+  profile: ProfileDraftState,
+  challenge: ChallengeItem,
+  steerNote: string,
+  cacheKey: string,
+  options: { includeLiveLocations?: boolean } = {},
+): Promise<PreparedEscalationDraft> {
+  const { includeLiveLocations = true } = options;
+  const startedAt = Date.now();
+  const threadSummary = buildFullThreadContextSummary(challenge);
+
+  try {
+    const drafted = await draftSanitizedEscalationLocally(
+      config,
+      profile,
+      challenge,
+      steerNote,
+      { includeLiveLocations },
+    );
+    return {
+      cacheKey,
+      whyEscalate: drafted.whyEscalate,
+      sanitizedPrompt: drafted.sanitizedPrompt,
+      redactedFields: drafted.redactedFields,
+      includeLiveLocations,
+      notice: null,
+      durationSeconds: Math.max(1, Math.round((Date.now() - startedAt) / 1000)),
+    };
+  } catch (err) {
+    const fallback = buildScrubbedEscalationDraft(profile, {
+      includeLiveLocations,
+      threadSummary,
+    });
+    const steerPrefix = steerNote.trim() ? `Question / Focus:\n${steerNote.trim()}\n\n` : '';
+    return {
+      cacheKey,
+      whyEscalate: includeLiveLocations
+        ? 'Synthesized the full thread context while keeping public city/location names so Gemini or Fable can run live web search for current routes, rules, and local options.'
+        : 'Synthesized the full thread context with city names generalized into broad regional tiers.',
+      sanitizedPrompt: `${steerPrefix}${fallback.promptText}`,
+      redactedFields: fallback.redactions.map((r) => `${r.field}: ${r.action}`),
+      includeLiveLocations,
+      notice: `${err instanceof Error ? err.message : 'Local Private LLM is offline.'} Built the PII-scrubbed prompt from your full thread locally so you can review, edit, and approve it in the Man-in-the-Middle gate below.`,
+      durationSeconds: Math.max(1, Math.round((Date.now() - startedAt) / 1000)),
+    };
+  }
+}
+
 export async function consolidateSuperiorResponseLocally(
   config: LocalLlmConfig,
   profile: ProfileDraftState,
@@ -556,6 +628,7 @@ ${escalation.responseText}
 
 Consolidate privately with the user's profile and return the next bubble.`;
 
+  const startedAt = Date.now();
   const parsed = await callLocalChatJson<{
     consolidatedSummary: string;
     question: string;
@@ -564,6 +637,7 @@ Consolidate privately with the user's profile and return the next bubble.`;
     workarounds?: string[];
     clarityReady?: boolean;
   }>(config, systemPrompt, userPrompt);
+  const thinkingDurationSeconds = Math.max(1, Math.round((Date.now() - startedAt) / 1000));
 
   return {
     consolidatedSummary: parsed.consolidatedSummary || 'Merged external guidance with your private profile constraints.',
@@ -580,6 +654,7 @@ Consolidate privately with the user's profile and return the next bubble.`;
         reasoning: 'External Superior Thought insights have been consolidated locally with your private profile.',
         escalationItems: [],
       },
+      thinkingDurationSeconds,
       source: 'consolidated',
       createdAt: new Date().toISOString(),
     },
@@ -793,4 +868,148 @@ Summarize what was discussed and agreed upon for each and every item.`;
     generatedBy: 'local-llm',
     updatedAt: new Date().toISOString(),
   };
+}
+
+export function buildFallbackDailyFocusEventsFromThread(challenge: ChallengeItem): ActionTask[] {
+  const resolved = challenge.bubbles.filter((b) => b.resolved);
+  const events: ActionTask[] = [];
+
+  if (resolved.length > 0) {
+    resolved.slice(0, 4).forEach((b, idx) => {
+      events.push({
+        id: `event-${Date.now()}-${idx}`,
+        title: b.question.replace(/\?$/, ''),
+        phase: 'Thread Action Event',
+        eventWhen: idx === 0 ? 'Today · Priority Focus' : 'This Week',
+        priority: idx === 0 ? 'high' : 'medium',
+        estimatedTime: '30 mins',
+        takeCareOf: [
+          `Agreed direction: ${b.answer}`,
+          ...(b.chosenWorkaround ? [`Selected fallback: ${b.chosenWorkaround}`] : []),
+        ],
+        dos: [
+          `Follow through on: ${b.answer}`,
+          'Verify all required documents and confirmations before moving to the next dependency.',
+        ],
+        donts: [
+          'Do not skip checking dependencies or deadlines tied to this step.',
+          'Do not commit without confirming written/receipt proof.',
+        ],
+        howToSteps: [
+          `Review your thread decision: ${b.answer}`,
+          ...(b.chosenWorkaround ? [`Apply chosen workaround if needed: ${b.chosenWorkaround}`] : []),
+          'Mark this event done in Daily Focus once verified.',
+        ],
+        workaroundNote: b.chosenWorkaround || '',
+        completed: false,
+        dailyFocus: false,
+      });
+    });
+  } else {
+    events.push({
+      id: `event-${Date.now()}-0`,
+      title: `Action Plan: ${challenge.title}`,
+      phase: 'Daily Focus Event',
+      eventWhen: 'Today · Priority Focus',
+      priority: 'high',
+      estimatedTime: '45 mins',
+      takeCareOf: [challenge.initialContext],
+      dos: [
+        'Break the next immediate dependency into a 30-minute concrete step.',
+        'Keep required IDs, notices, or confirmations ready before starting.',
+      ],
+      donts: [
+        'Do not leave critical notice periods or logistics until the last week.',
+      ],
+      howToSteps: [
+        'List the top 2 dependencies from your situation.',
+        'Complete the first phone call, notice, or verification step today.',
+      ],
+      workaroundNote: '',
+      completed: false,
+      dailyFocus: false,
+    });
+  }
+
+  return events;
+}
+
+export async function generateDailyFocusEventsFromThread(
+  config: LocalLlmConfig,
+  profile: ProfileDraftState,
+  challenge: ChallengeItem,
+): Promise<ActionTask[]> {
+  const profileContext = buildPrivateLocalPromptContext(profile);
+  const fullThreadContext = buildFullThreadContextSummary(challenge);
+
+  const systemPrompt = `You are Fresh Breath's Private Daily Focus Event Planner.
+Inspect the user's ENTIRE thread discussion and their private profile, and convert everything they need to execute into 3 to 6 concrete, self-contained Daily Focus Events.
+For EVERY SINGLE event, you MUST clearly provide:
+1. "title": Clear event title
+2. "eventWhen": When to do it (e.g. "Today · Morning", "This Week", "2 Weeks Before Move")
+3. "takeCareOf": What things the user needs to take care of for this event
+4. "dos": Specific Do's to follow
+5. "donts": Specific Don'ts / mistakes to avoid
+6. "howToSteps": Exact step-by-step instructions on how this can be done
+7. "workaroundNote": Practical backup workaround if blocked
+
+Respond ONLY with valid JSON:
+{
+  "events": [
+    {
+      "title": "Event title",
+      "phase": "e.g. Preparation / Logistics / Paperwork",
+      "eventWhen": "e.g. Today · Morning",
+      "priority": "high" | "medium" | "low",
+      "estimatedTime": "e.g. 30 mins",
+      "takeCareOf": ["Item to take care of 1", "Item 2"],
+      "dos": ["Do 1", "Do 2"],
+      "donts": ["Don't 1", "Don't 2"],
+      "howToSteps": ["Step 1...", "Step 2...", "Step 3..."],
+      "workaroundNote": "Fallback if blocked"
+    }
+  ]
+}`;
+
+  const userPrompt = `${profileContext}
+
+[THREAD TO CONVERT INTO DAILY FOCUS EVENTS]
+${fullThreadContext}
+
+Generate 3 to 6 complete Daily Focus events covering what to take care of, Do's, Don'ts, and how each event can be done.`;
+
+  const parsed = await callLocalChatJson<{ events?: Array<Partial<ActionTask>> }>(
+    config,
+    systemPrompt,
+    userPrompt,
+  );
+
+  const cleanList = (arr: unknown) =>
+    Array.isArray(arr)
+      ? arr.filter((x): x is string => typeof x === 'string' && x.trim().length > 0).map((s) => s.trim())
+      : [];
+
+  const list = Array.isArray(parsed.events) ? parsed.events : [];
+  if (list.length === 0) {
+    return buildFallbackDailyFocusEventsFromThread(challenge);
+  }
+
+  return list.slice(0, 6).map((ev, idx) => ({
+    id: `event-${Date.now()}-${idx}`,
+    title: ev.title?.trim() || `Focus Event ${idx + 1}`,
+    phase: ev.phase?.trim() || 'Daily Focus Event',
+    eventWhen: typeof ev.eventWhen === 'string' && ev.eventWhen.trim() ? ev.eventWhen.trim() : 'Upcoming Focus',
+    priority: ev.priority === 'high' || ev.priority === 'low' ? ev.priority : 'medium',
+    estimatedTime: ev.estimatedTime?.trim() || '30 mins',
+    takeCareOf: cleanList(ev.takeCareOf),
+    dos: cleanList(ev.dos),
+    donts: cleanList(ev.donts),
+    howToSteps:
+      cleanList(ev.howToSteps).length > 0
+        ? cleanList(ev.howToSteps)
+        : ['Review the items to take care of and execute step-by-step.'],
+    workaroundNote: typeof ev.workaroundNote === 'string' ? ev.workaroundNote.trim() : '',
+    completed: false,
+    dailyFocus: false,
+  }));
 }

@@ -1,8 +1,10 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
+  CalendarCheck,
   Check,
+  CheckCircle2,
   CheckSquare,
   ChevronDown,
   ChevronRight,
@@ -34,16 +36,20 @@ import {
   EscalationRecord,
   FableConfig,
   LocalLlmConfig,
+  PreparedEscalationDraft,
   SolutionPathOption,
 } from '../types/planner';
 import { ProfileDraftState } from '../types/profile';
 import { verifyPassphraseOnServer } from '../utils/gatewayApi';
 import {
+  buildFallbackDailyFocusEventsFromThread,
   buildStructuredThreadSummary,
   buildTaskBlueprintForPath,
   consolidateSuperiorResponseLocally,
+  generateDailyFocusEventsFromThread,
   generateNextReasoningBubble,
   generateThreadSummaryLocally,
+  prepareEscalationDraftLocally,
   proposeSolutionPaths,
   testLocalLlmConnection,
 } from '../utils/localLlm';
@@ -109,15 +115,24 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
   const [customTaskTitle, setCustomTaskTitle] = useState('');
   const [customTaskHowTo, setCustomTaskHowTo] = useState('');
 
-  // Thread summary state
+  // Thread summary & Daily Focus events state
   const [summarizingThread, setSummarizingThread] = useState(false);
   const [summaryNotice, setSummaryNotice] = useState<string | null>(null);
   const [copiedSummary, setCopiedSummary] = useState(false);
+  const [generatingEvents, setGeneratingEvents] = useState(false);
+  const [eventsNotice, setEventsNotice] = useState<string | null>(null);
+  const [copiedEventId, setCopiedEventId] = useState<string | null>(null);
   const [backgroundReadyTitle, setBackgroundReadyTitle] = useState<string | null>(null);
 
-  // Modals
+  // Modals & Pre-prepared Man-in-the-Middle Escalation Drafts
   const [showProfileUpdateModal, setShowProfileUpdateModal] = useState(false);
-  const [escalationGoalNote, setEscalationGoalNote] = useState<string | null>(null);
+  const [escalationModalState, setEscalationModalState] = useState<{
+    goalNote: string;
+    preparedDraft?: PreparedEscalationDraft | null;
+  } | null>(null);
+  const [preparedDrafts, setPreparedDrafts] = useState<Record<string, PreparedEscalationDraft>>({});
+  const [preparingDraftKey, setPreparingDraftKey] = useState<string | null>(null);
+  const draftPrepSeqRef = useRef(0);
 
   // Local LLM Settings & diagnostics
   const [llmDraft, setLlmDraft] = useState<LocalLlmConfig>(payload.localLlmConfig);
@@ -143,7 +158,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const [thinking, setThinking] = useState(false);
-  const anyThinking = thinking || summarizingThread;
+  const anyThinking = thinking || summarizingThread || generatingEvents;
   const thinkingSeconds = useElapsedSeconds(anyThinking);
   const formattedThinkingTime = formatElapsedDuration(thinkingSeconds);
   const thinkingLabel = `Private LLM thinking... (${formattedThinkingTime})`;
@@ -182,7 +197,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
       setLockedThreadIds((prev) => prev.filter((id) => id !== threadId));
       if (activeChallengeId === threadId) {
         setActiveChallengeId(null);
-        setEscalationGoalNote(null);
+        setEscalationModalState(null);
         if (remainingCount === 0) {
           setCreatingNew(true);
         }
@@ -264,21 +279,25 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
 
     setError(null);
     setThinking(true);
+    const resolveStartedAt = Date.now();
 
-    const resolvedBubbles = activeChallenge.bubbles.map((b) =>
-      b.id === activeBubble.id
-        ? {
-            ...b,
-            answer: bubbleAnswer.trim() || chosenWorkaround.trim(),
-            chosenWorkaround: chosenWorkaround.trim() || undefined,
-            resolved: true,
-          }
-        : b,
-    );
+    const makeResolvedBubbles = (durationSec?: number) =>
+      activeChallenge.bubbles.map((b) =>
+        b.id === activeBubble.id
+          ? {
+              ...b,
+              answer: bubbleAnswer.trim() || chosenWorkaround.trim(),
+              chosenWorkaround: chosenWorkaround.trim() || undefined,
+              resolvedDurationSeconds: durationSec ?? b.thinkingDurationSeconds,
+              resolved: true,
+            }
+          : b,
+      );
 
+    const interimBubbles = makeResolvedBubbles();
     const updatedChallenge: ChallengeItem = {
       ...activeChallenge,
-      bubbles: resolvedBubbles,
+      bubbles: interimBubbles,
       updatedAt: new Date().toISOString(),
     };
 
@@ -292,9 +311,14 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
         payload.profile,
         updatedChallenge,
       );
+      const totalResolveSeconds = Math.max(
+        1,
+        Math.round((Date.now() - resolveStartedAt) / 1000),
+      );
+      const finalResolvedBubbles = makeResolvedBubbles(totalResolveSeconds);
       await replaceChallenge({
         ...updatedChallenge,
-        bubbles: [...resolvedBubbles, nextBubble],
+        bubbles: [...finalResolvedBubbles, nextBubble],
         updatedAt: new Date().toISOString(),
       });
       setBackgroundReadyTitle(updatedChallenge.title);
@@ -603,6 +627,72 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
     }
   };
 
+  const handleGenerateDailyFocusEvents = async () => {
+    if (!activeChallenge) return;
+    setEventsNotice(null);
+    setGeneratingEvents(true);
+    try {
+      const events = await generateDailyFocusEventsFromThread(
+        payload.localLlmConfig,
+        payload.profile,
+        activeChallenge,
+      );
+      const preserved = activeChallenge.tasks.filter((t) => t.completed || t.dailyFocus);
+      const nextTasks = [...preserved, ...events];
+      await replaceChallenge({
+        ...activeChallenge,
+        tasks: nextTasks,
+        updatedAt: new Date().toISOString(),
+      });
+      setExpandedTaskIds((prev) => [...new Set([...prev, ...events.map((e) => e.id)])]);
+    } catch (err) {
+      const fallback = buildFallbackDailyFocusEventsFromThread(activeChallenge);
+      const preserved = activeChallenge.tasks.filter((t) => t.completed || t.dailyFocus);
+      await replaceChallenge({
+        ...activeChallenge,
+        tasks: [...preserved, ...fallback],
+        updatedAt: new Date().toISOString(),
+      });
+      setExpandedTaskIds((prev) => [...new Set([...prev, ...fallback.map((e) => e.id)])]);
+      setEventsNotice(
+        `${err instanceof Error ? err.message : 'Local Private LLM unavailable.'} Built structured Daily Focus events directly from this thread so you can review and send them to Daily Focus.`,
+      );
+    } finally {
+      setGeneratingEvents(false);
+      document
+        .getElementById('daily-focus-events-section')
+        ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  };
+
+  const handleGoToDailyFocusForTask = async (challenge: ChallengeItem, taskId: string) => {
+    const target = challenge.tasks.find((t) => t.id === taskId);
+    if (target && !target.dailyFocus) {
+      const nextTasks = challenge.tasks.map((t) =>
+        t.id === taskId ? { ...t, dailyFocus: true } : t,
+      );
+      await replaceChallenge({
+        ...challenge,
+        tasks: nextTasks,
+        updatedAt: new Date().toISOString(),
+      });
+    }
+    setExpandedTaskIds((prev) => (prev.includes(taskId) ? prev : [...prev, taskId]));
+    setView('daily');
+  };
+
+  const handleSendAllToDailyFocus = async (challenge: ChallengeItem) => {
+    if (challenge.tasks.length === 0) return;
+    const nextTasks = challenge.tasks.map((t) => ({ ...t, dailyFocus: true }));
+    await replaceChallenge({
+      ...challenge,
+      tasks: nextTasks,
+      updatedAt: new Date().toISOString(),
+    });
+    setExpandedTaskIds((prev) => [...new Set([...prev, ...nextTasks.map((t) => t.id)])]);
+    setView('daily');
+  };
+
   const toggleExpandTask = (taskId: string) => {
     setExpandedTaskIds((prev) =>
       prev.includes(taskId) ? prev.filter((id) => id !== taskId) : [...prev, taskId],
@@ -615,6 +705,86 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
   useEffect(() => {
     setSelectedEscalationItems(activeBubble?.capabilityAssessment?.escalationItems ?? []);
   }, [activeBubble?.id]);
+
+  const activeBubbleItems = activeBubble?.capabilityAssessment?.escalationItems ?? [];
+  const activeBubbleNeedsEscalation = Boolean(
+    activeBubble &&
+      (activeBubble.suggestEscalation ||
+        activeBubble.capabilityAssessment?.canHandleLocally === false),
+  );
+  const chosenBubbleEscalationItems =
+    selectedEscalationItems.length > 0 ? selectedEscalationItems : activeBubbleItems;
+  const bubbleEscalationNote = activeBubble
+    ? chosenBubbleEscalationItems.length > 0
+      ? `Escalate these specific items:\n- ${chosenBubbleEscalationItems.join('\n- ')}`
+      : activeBubble.escalationReason || activeBubble.question
+    : '';
+
+  const draftEnvKey = `${payload.localLlmConfig.baseUrl}::${payload.localLlmConfig.model}::${payload.updatedAt}`;
+  const bubbleDraftCacheKey =
+    activeChallenge && activeBubble && activeBubbleNeedsEscalation
+      ? `${activeChallenge.id}::${activeChallenge.updatedAt}::${activeBubble.id}::${bubbleEscalationNote}::${draftEnvKey}`
+      : '';
+  const generalDraftCacheKey = activeChallenge
+    ? `${activeChallenge.id}::${activeChallenge.updatedAt}::general::${draftEnvKey}`
+    : '';
+
+  const targetPreDraftKey =
+    view === 'challenges' && !creatingNew && activeChallenge && !isActiveThreadLocked
+      ? bubbleDraftCacheKey || generalDraftCacheKey
+      : '';
+  const targetPreDraftNote = bubbleDraftCacheKey ? bubbleEscalationNote : '';
+
+  const preparedBubbleDraft = bubbleDraftCacheKey ? preparedDrafts[bubbleDraftCacheKey] ?? null : null;
+  const isBubbleDraftReady = Boolean(preparedBubbleDraft);
+  const preparedGeneralDraft = generalDraftCacheKey ? preparedDrafts[generalDraftCacheKey] ?? null : null;
+  const draftPrepSeconds = useElapsedSeconds(Boolean(preparingDraftKey));
+
+  useEffect(() => {
+    if (!activeChallenge || !targetPreDraftKey) {
+      setPreparingDraftKey(null);
+      return;
+    }
+    if (preparedDrafts[targetPreDraftKey]) {
+      setPreparingDraftKey(null);
+      return;
+    }
+
+    const requestSeq = ++draftPrepSeqRef.current;
+    let cancelled = false;
+    setPreparingDraftKey(targetPreDraftKey);
+
+    const timer = window.setTimeout(async () => {
+      const prepared = await prepareEscalationDraftLocally(
+        payload.localLlmConfig,
+        payload.profile,
+        activeChallenge,
+        targetPreDraftNote,
+        targetPreDraftKey,
+        { includeLiveLocations: true },
+      );
+      if (cancelled || draftPrepSeqRef.current !== requestSeq) {
+        return;
+      }
+      setPreparedDrafts((prev) => ({
+        ...prev,
+        [targetPreDraftKey]: prepared,
+      }));
+      setPreparingDraftKey((current) => (current === targetPreDraftKey ? null : current));
+    }, 300);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [
+    activeChallenge,
+    payload.localLlmConfig,
+    payload.profile,
+    preparedDrafts,
+    targetPreDraftKey,
+    targetPreDraftNote,
+  ]);
 
   const allDailyTasks = payload.challenges
     .filter((ch) => !lockedThreadIds.includes(ch.id))
@@ -878,9 +1048,9 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
 
             {view === 'challenges' && creatingNew && (
               <div className="bg-white border border-slate-200 rounded-xl p-6 max-w-3xl">
-                <div className="flex flex-wrap items-center justify-between gap-3 mb-2">
-                  <div className="text-xs font-medium text-slate-500">
-                    Tier 1 · Local Private LLM First Contact
+                <div className="flex flex-wrap items-center justify-between gap-3 mb-3 pb-2 border-b border-slate-100">
+                  <div className="text-xs font-semibold text-slate-600 underline underline-offset-4">
+                    Thread
                   </div>
                   {newTitle.trim() ? (
                     <div
@@ -902,7 +1072,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                 </div>
 
                 <h1 className="text-2xl font-bold text-slate-900 text-balance mb-1.5">
-                  What thread or goal are you working through?
+                  What is your thinking today?
                 </h1>
                 <p className="text-sm text-slate-600 mb-5">
                   Your Local Private LLM already knows your decrypted profile and will begin asking conversational bubble questions to map dependencies and workarounds.
@@ -970,7 +1140,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                       disabled={thinking}
                       className="inline-flex items-center gap-2 px-5 py-2.5 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-50 rounded-lg transition-colors cursor-pointer"
                     >
-                      <span className="tabular-nums">{thinking ? thinkingLabel : 'Start Private Bubble Reasoning'}</span>
+                      <span className="tabular-nums">{thinking ? thinkingLabel : 'Reason it'}</span>
                       <ArrowRight className="w-4 h-4" aria-hidden="true" />
                     </button>
                   </div>
@@ -1077,7 +1247,12 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                     <div className="flex flex-wrap items-center gap-2">
                       <button
                         type="button"
-                        onClick={() => setEscalationGoalNote('')}
+                        onClick={() =>
+                          setEscalationModalState({
+                            goalNote: '',
+                            preparedDraft: preparedGeneralDraft,
+                          })
+                        }
                         className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-amber-900 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
                       >
                         <AlertTriangle className="w-3.5 h-3.5" aria-hidden="true" />
@@ -1091,6 +1266,19 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                       >
                         <GitBranch className="w-3.5 h-3.5" aria-hidden="true" />
                         <span>Propose 2/3-Way Paths</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={generatingEvents}
+                        onClick={handleGenerateDailyFocusEvents}
+                        className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-teal-900 bg-teal-50 hover:bg-teal-100 border border-teal-200 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+                      >
+                        <CalendarCheck className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>
+                          {generatingEvents
+                            ? `Building Events... (${formattedThinkingTime})`
+                            : 'Daily Focus Events'}
+                        </span>
                       </button>
                       <button
                         type="button"
@@ -1139,22 +1327,28 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                     <div className="text-xs font-semibold text-slate-500 px-1">
                       Resolved Context Bubbles ({resolvedBubbles.length})
                     </div>
-                    {resolvedBubbles.map((b, idx) => (
-                      <div
-                        key={b.id}
-                        className="bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-xs flex flex-col gap-1"
-                      >
-                        <div className="flex items-center justify-between gap-2 text-slate-500">
-                          <span className="font-mono">Bubble {String(idx + 1).padStart(2, '0')} · Resolved</span>
-                          <span>{b.source === 'consolidated' ? 'Consolidated locally' : 'Local Private LLM'}</span>
+                    {resolvedBubbles.map((b, idx) => {
+                      const durationSec = b.resolvedDurationSeconds ?? b.thinkingDurationSeconds;
+                      return (
+                        <div
+                          key={b.id}
+                          className="bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-xs flex flex-col gap-1"
+                        >
+                          <div className="flex items-center justify-between gap-2 text-slate-500">
+                            <span className="font-mono tabular-nums">
+                              Bubble {String(idx + 1).padStart(2, '0')} · Resolved
+                              {durationSec !== undefined ? ` (${formatElapsedDuration(durationSec)})` : ''}
+                            </span>
+                            <span>{b.source === 'consolidated' ? 'Consolidated locally' : 'Local Private LLM'}</span>
+                          </div>
+                          <div className="font-semibold text-slate-800">{b.question}</div>
+                          <div className="text-teal-800 font-medium">
+                            Your answer: {b.answer}
+                            {b.chosenWorkaround ? ` · Workaround: ${b.chosenWorkaround}` : ''}
+                          </div>
                         </div>
-                        <div className="font-semibold text-slate-800">{b.question}</div>
-                        <div className="text-teal-800 font-medium">
-                          Your answer: {b.answer}
-                          {b.chosenWorkaround ? ` · Workaround: ${b.chosenWorkaround}` : ''}
-                        </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
 
@@ -1166,6 +1360,9 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                         {activeBubble.source === 'consolidated'
                           ? 'Consolidated Reasoning Bubble · Private Local LLM'
                           : 'Active Reasoning Bubble · Private Local LLM'}
+                        {activeBubble.thinkingDurationSeconds !== undefined
+                          ? ` (${formatElapsedDuration(activeBubble.thinkingDurationSeconds)})`
+                          : ''}
                       </span>
                       <span>Answer to resolve & think deeper</span>
                     </div>
@@ -1313,44 +1510,74 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                           )}
 
                           {needsEscalation && (
-                            <div className="flex flex-wrap items-center justify-end gap-2">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  const toFeed =
-                                    selectedEscalationItems.length > 0
-                                      ? selectedEscalationItems
-                                      : items;
-                                  const template =
-                                    toFeed.length > 0
-                                      ? toFeed.map((item) => `- ${item}: `).join('\n')
-                                      : `${summaryText}\nMy details: `;
-                                  setBubbleAnswer((prev) =>
-                                    prev.trim() ? `${prev.trim()}\n${template}` : template,
-                                  );
-                                  document.getElementById('bubble-answer-input')?.focus();
-                                }}
-                                className="px-3 py-1.5 text-xs font-semibold text-teal-900 bg-white hover:bg-teal-50 border border-teal-300 rounded-md whitespace-nowrap cursor-pointer"
-                              >
-                                Feed This Info Locally Instead
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  const chosen =
-                                    selectedEscalationItems.length > 0
-                                      ? selectedEscalationItems
-                                      : items;
-                                  const note =
-                                    chosen.length > 0
-                                      ? `Escalate these specific items:\n- ${chosen.join('\n- ')}`
-                                      : activeBubble.escalationReason || activeBubble.question;
-                                  setEscalationGoalNote(note);
-                                }}
-                                className="px-3 py-1.5 text-xs font-semibold text-white bg-amber-700 hover:bg-amber-800 rounded-md whitespace-nowrap cursor-pointer"
-                              >
-                                Review &amp; Escalate Selected
-                              </button>
+                            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                              <div className="text-[11px] font-medium">
+                                {isBubbleDraftReady ? (
+                                  <span className="inline-flex items-center gap-1 text-teal-800">
+                                    <CheckCircle2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                                    <span>
+                                      1. Local Prompt Draft ready for your Man-in-the-Middle review
+                                      {preparedBubbleDraft?.durationSeconds !== undefined
+                                        ? ` (${formatElapsedDuration(preparedBubbleDraft.durationSeconds)})`
+                                        : ''}
+                                    </span>
+                                  </span>
+                                ) : (
+                                  <span className="inline-flex items-center gap-1.5 text-amber-900 tabular-nums">
+                                    <RefreshCw className="w-3 h-3 animate-spin shrink-0" aria-hidden="true" />
+                                    <span>
+                                      Preparing 1. Local Prompt Draft for selected criteria... (
+                                      {formatElapsedDuration(draftPrepSeconds)})
+                                    </span>
+                                  </span>
+                                )}
+                              </div>
+
+                              <div className="flex flex-wrap items-center justify-end gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const toFeed =
+                                      selectedEscalationItems.length > 0
+                                        ? selectedEscalationItems
+                                        : items;
+                                    const template =
+                                      toFeed.length > 0
+                                        ? toFeed.map((item) => `- ${item}: `).join('\n')
+                                        : `${summaryText}\nMy details: `;
+                                    setBubbleAnswer((prev) =>
+                                      prev.trim() ? `${prev.trim()}\n${template}` : template,
+                                    );
+                                    document.getElementById('bubble-answer-input')?.focus();
+                                  }}
+                                  className="px-3 py-1.5 text-xs font-semibold text-teal-900 bg-white hover:bg-teal-50 border border-teal-300 rounded-md whitespace-nowrap cursor-pointer"
+                                >
+                                  Feed This Info Locally Instead
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={!isBubbleDraftReady}
+                                  onClick={() => {
+                                    if (!preparedBubbleDraft) return;
+                                    setEscalationModalState({
+                                      goalNote: bubbleEscalationNote,
+                                      preparedDraft: preparedBubbleDraft,
+                                    });
+                                  }}
+                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-amber-700 hover:bg-amber-800 disabled:opacity-50 disabled:cursor-not-allowed rounded-md whitespace-nowrap cursor-pointer"
+                                >
+                                  {isBubbleDraftReady ? (
+                                    <CheckCircle2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                                  ) : (
+                                    <RefreshCw className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />
+                                  )}
+                                  <span>
+                                    {isBubbleDraftReady
+                                      ? 'Review & Escalate Selected'
+                                      : `Preparing Prompt Draft... (${formatElapsedDuration(draftPrepSeconds)})`}
+                                  </span>
+                                </button>
+                              </div>
                             </div>
                           )}
                         </div>
@@ -1678,6 +1905,164 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                   </div>
                 )}
 
+                {/* Thread-to-Daily-Focus Events Card (What to Take Care Of, Do's, Don'ts, How-To) */}
+                <div
+                  id="daily-focus-events-section"
+                  className="bg-white border border-slate-200 rounded-xl p-6 flex flex-col gap-4"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                        <CalendarCheck className="w-4 h-4 text-teal-800" aria-hidden="true" />
+                        <span>Daily Focus Events · Take Care, Do&apos;s, Don&apos;ts &amp; How-To</span>
+                      </h2>
+                      <p className="text-xs text-slate-500 mt-0.5">
+                        Generate structured action events from this thread and click Go to Daily Focus to move them straight into your Daily Focus checklist.
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      {activeChallenge.tasks.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => void handleSendAllToDailyFocus(activeChallenge)}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-teal-900 bg-teal-50 hover:bg-teal-100 border border-teal-200 rounded-lg cursor-pointer"
+                        >
+                          <span>Send All &amp; Go to Daily Focus</span>
+                          <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        disabled={generatingEvents}
+                        onClick={handleGenerateDailyFocusEvents}
+                        className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 disabled:opacity-50 rounded-lg transition-colors cursor-pointer"
+                      >
+                        <RefreshCw
+                          className={`w-3.5 h-3.5 ${generatingEvents ? 'animate-spin' : ''}`}
+                          aria-hidden="true"
+                        />
+                        <span>
+                          {generatingEvents
+                            ? `Private LLM thinking... (${formattedThinkingTime})`
+                            : activeChallenge.tasks.length > 0
+                              ? 'Regenerate Focus Events'
+                              : 'Generate Daily Focus Events'}
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {eventsNotice && (
+                    <div className="rounded-lg bg-slate-50 border border-slate-200 px-3.5 py-2.5 text-xs text-slate-700">
+                      {eventsNotice}
+                    </div>
+                  )}
+
+                  {activeChallenge.tasks.length > 0 ? (
+                    <div className="flex flex-col gap-3">
+                      {activeChallenge.tasks.map((ev, idx) => (
+                        <div
+                          key={ev.id}
+                          className="rounded-xl border border-slate-200 bg-slate-50/50 p-4 flex flex-col gap-3 text-xs"
+                        >
+                          <div className="flex flex-wrap items-start justify-between gap-3">
+                            <div>
+                              <div className="font-bold text-sm text-slate-900">
+                                <span className="font-mono text-slate-500 mr-1.5">
+                                  {String(idx + 1).padStart(2, '0')}.
+                                </span>
+                                {ev.title}
+                              </div>
+                              <div className="text-[11px] text-slate-500 mt-0.5 font-mono tabular-nums">
+                                {ev.eventWhen ? `${ev.eventWhen} · ` : ''}
+                                {ev.phase} · {ev.estimatedTime} · {ev.priority} priority
+                              </div>
+                            </div>
+
+                            <div className="flex items-center gap-2 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => handleToggleTaskDailyFocus(activeChallenge, ev.id)}
+                                className={`px-2.5 py-1.5 rounded-md border text-[11px] font-medium cursor-pointer ${
+                                  ev.dailyFocus
+                                    ? 'border-amber-300 bg-amber-50 text-amber-900'
+                                    : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                                }`}
+                              >
+                                {ev.dailyFocus ? 'Pinned in Daily Focus' : 'Pin'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void handleGoToDailyFocusForTask(activeChallenge, ev.id)}
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-md cursor-pointer"
+                              >
+                                <span>Go to Daily Focus</span>
+                                <ArrowRight className="w-3 h-3" aria-hidden="true" />
+                              </button>
+                            </div>
+                          </div>
+
+                          {ev.takeCareOf && ev.takeCareOf.length > 0 && (
+                            <div className="rounded-lg bg-white border border-slate-200/80 p-3">
+                              <div className="font-semibold text-slate-800 mb-1">
+                                What You Need to Take Care Of
+                              </div>
+                              <ul className="list-disc list-inside text-slate-700 space-y-1 leading-relaxed">
+                                {ev.takeCareOf.map((item, i) => (
+                                  <li key={i}>{item}</li>
+                                ))}
+                              </ul>
+                            </div>
+                          )}
+
+                          {((ev.dos && ev.dos.length > 0) || (ev.donts && ev.donts.length > 0)) && (
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                              {ev.dos && ev.dos.length > 0 && (
+                                <div className="rounded-lg bg-teal-50/60 border border-teal-200/80 p-3">
+                                  <div className="font-semibold text-teal-950 mb-1">Do&apos;s</div>
+                                  <ul className="list-disc list-inside text-teal-900 space-y-1 leading-relaxed">
+                                    {ev.dos.map((d, i) => (
+                                      <li key={i}>{d}</li>
+                                    ))}
+                                  </ul>
+                                </div>
+                              )}
+                              {ev.donts && ev.donts.length > 0 && (
+                                <div className="rounded-lg bg-red-50/60 border border-red-200/80 p-3">
+                                  <div className="font-semibold text-red-950 mb-1">Don&apos;ts</div>
+                                  <ul className="list-disc list-inside text-red-900 space-y-1 leading-relaxed">
+                                    {ev.donts.map((d, i) => (
+                                      <li key={i}>{d}</li>
+                                    ))}
+                                  </ul>
+                                </div>
+                              )}
+                            </div>
+                          )}
+
+                          {ev.howToSteps.length > 0 && (
+                            <div className="rounded-lg bg-white border border-slate-200/80 p-3">
+                              <div className="font-semibold text-slate-800 mb-1">
+                                How This Can Be Done
+                              </div>
+                              <ol className="list-decimal list-inside text-slate-700 space-y-1 leading-relaxed">
+                                {ev.howToSteps.map((stepText, sIdx) => (
+                                  <li key={sIdx}>{stepText}</li>
+                                ))}
+                              </ol>
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="rounded-lg border border-dashed border-slate-200 bg-slate-50/60 px-4 py-5 text-center text-xs text-slate-500">
+                      Click <span className="font-semibold text-slate-700">Generate Daily Focus Events</span> to turn this thread into actionable events with what to take care of, Do&apos;s, Don&apos;ts, and how-to steps.
+                    </div>
+                  )}
+                </div>
+
                 {/* Bottom Thread Summary — What We Discussed & Agreed Upon */}
                 <div
                   id="thread-summary-section"
@@ -1818,21 +2203,39 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                 <div>
                   <h1 className="text-xl font-bold text-slate-900">Daily Focus Checklist</h1>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    Pinned tasks across all your active threads, each with expandable how-to steps.
+                    Actionable events sent from your threads—complete with what to take care of, Do&apos;s, Don&apos;ts, and step-by-step how-to guides.
                   </p>
                 </div>
 
                 {allDailyTasks.length === 0 ? (
                   <div className="py-10 text-center text-sm text-slate-500">
-                    No tasks pinned to Daily Focus yet. Create a thread and generate an execution blueprint, or star any task to pin it here.
+                    No events pinned to Daily Focus yet. Open a thread, generate Daily Focus Events, and click Go to Daily Focus.
                   </div>
                 ) : (
                   <div className="divide-y divide-slate-200 border border-slate-200 rounded-xl">
                     {allDailyTasks.map(({ challenge, task }) => {
                       const expanded = expandedTaskIds.includes(task.id);
+                      const formatEventBrief = () =>
+                        [
+                          `EVENT: ${task.title}`,
+                          `Thread: ${challenge.title}${task.eventWhen ? ` · ${task.eventWhen}` : ''} · ${task.estimatedTime}`,
+                          ...(task.takeCareOf && task.takeCareOf.length > 0
+                            ? ['', 'Take Care Of:', ...task.takeCareOf.map((x) => `- ${x}`)]
+                            : []),
+                          ...(task.dos && task.dos.length > 0
+                            ? ['', "Do's:", ...task.dos.map((x) => `- ${x}`)]
+                            : []),
+                          ...(task.donts && task.donts.length > 0
+                            ? ['', "Don'ts:", ...task.donts.map((x) => `- ${x}`)]
+                            : []),
+                          ...(task.howToSteps.length > 0
+                            ? ['', 'How This Can Be Done:', ...task.howToSteps.map((s, i) => `${i + 1}. ${s}`)]
+                            : []),
+                        ].join('\n');
+
                       return (
-                        <div key={task.id} className="p-4 flex flex-col gap-2">
-                          <div className="flex items-start justify-between gap-3">
+                        <div key={task.id} className="p-4 flex flex-col gap-3">
+                          <div className="flex flex-wrap items-start justify-between gap-3">
                             <div className="flex items-start gap-2.5">
                               <button
                                 type="button"
@@ -1853,26 +2256,115 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                                 >
                                   {task.title}
                                 </div>
-                                <div className="text-xs text-slate-500 mt-0.5">
-                                  {challenge.title} · {task.estimatedTime}
+                                <div className="text-xs text-slate-500 mt-0.5 font-mono tabular-nums">
+                                  {challenge.title}
+                                  {task.eventWhen ? ` · ${task.eventWhen}` : ''} · {task.estimatedTime} · {task.priority}
                                 </div>
                               </div>
                             </div>
-                            <button
-                              type="button"
-                              onClick={() => toggleExpandTask(task.id)}
-                              className="text-xs font-medium text-teal-800 hover:underline cursor-pointer"
-                            >
-                              {expanded ? 'Hide steps' : 'How to do it'}
-                            </button>
+                            <div className="flex items-center gap-2 shrink-0">
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  try {
+                                    await navigator.clipboard.writeText(formatEventBrief());
+                                    setCopiedEventId(task.id);
+                                    setTimeout(() => setCopiedEventId(null), 1800);
+                                  } catch {
+                                    // Ignore clipboard block
+                                  }
+                                }}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-600 hover:text-slate-900 border border-slate-200 rounded-md cursor-pointer"
+                              >
+                                {copiedEventId === task.id ? (
+                                  <>
+                                    <Check className="w-3 h-3 text-teal-700" aria-hidden="true" />
+                                    <span>Copied</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Copy className="w-3 h-3" aria-hidden="true" />
+                                    <span>Copy Event</span>
+                                  </>
+                                )}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleToggleTaskDailyFocus(challenge, task.id)}
+                                className="px-2 py-1 text-xs text-slate-500 hover:text-red-700 cursor-pointer"
+                              >
+                                Unpin
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => toggleExpandTask(task.id)}
+                                className="text-xs font-medium text-teal-800 hover:underline cursor-pointer"
+                              >
+                                {expanded ? 'Hide details' : 'Show Take Care, Do’s & How-To'}
+                              </button>
+                            </div>
                           </div>
 
                           {expanded && (
-                            <ol className="ml-6 list-decimal list-inside text-xs text-slate-700 space-y-1">
-                              {task.howToSteps.map((s, idx) => (
-                                <li key={idx}>{s}</li>
-                              ))}
-                            </ol>
+                            <div className="ml-6 flex flex-col gap-2.5 text-xs">
+                              {task.takeCareOf && task.takeCareOf.length > 0 && (
+                                <div className="rounded-lg bg-slate-50 border border-slate-200 p-3">
+                                  <div className="font-semibold text-slate-800 mb-1">
+                                    What You Need to Take Care Of
+                                  </div>
+                                  <ul className="list-disc list-inside text-slate-700 space-y-1">
+                                    {task.takeCareOf.map((item, idx) => (
+                                      <li key={idx}>{item}</li>
+                                    ))}
+                                  </ul>
+                                </div>
+                              )}
+
+                              {((task.dos && task.dos.length > 0) || (task.donts && task.donts.length > 0)) && (
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                  {task.dos && task.dos.length > 0 && (
+                                    <div className="rounded-lg bg-teal-50/60 border border-teal-200/80 p-3">
+                                      <div className="font-semibold text-teal-950 mb-1">Do&apos;s</div>
+                                      <ul className="list-disc list-inside text-teal-900 space-y-1">
+                                        {task.dos.map((d, idx) => (
+                                          <li key={idx}>{d}</li>
+                                        ))}
+                                      </ul>
+                                    </div>
+                                  )}
+                                  {task.donts && task.donts.length > 0 && (
+                                    <div className="rounded-lg bg-red-50/60 border border-red-200/80 p-3">
+                                      <div className="font-semibold text-red-950 mb-1">Don&apos;ts</div>
+                                      <ul className="list-disc list-inside text-red-900 space-y-1">
+                                        {task.donts.map((d, idx) => (
+                                          <li key={idx}>{d}</li>
+                                        ))}
+                                      </ul>
+                                    </div>
+                                  )}
+                                </div>
+                              )}
+
+                              {task.howToSteps.length > 0 && (
+                                <div className="rounded-lg bg-slate-50 border border-slate-200 p-3">
+                                  <div className="font-semibold text-slate-800 mb-1">
+                                    How This Can Be Done
+                                  </div>
+                                  <ol className="list-decimal list-inside text-slate-700 space-y-1">
+                                    {task.howToSteps.map((s, idx) => (
+                                      <li key={idx}>{s}</li>
+                                    ))}
+                                  </ol>
+                                </div>
+                              )}
+
+                              {task.workaroundNote && (
+                                <div className="text-amber-900 bg-amber-50/70 rounded-md px-3 py-2">
+                                  <span className="font-semibold">Workaround: </span>
+                                  {task.workaroundNote}
+                                </div>
+                              )}
+                            </div>
                           )}
                         </div>
                       );
@@ -2350,15 +2842,16 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
       )}
 
       {/* Transparent Outbound Escalation Gate Modal */}
-      {escalationGoalNote !== null && activeChallenge && (
+      {escalationModalState !== null && activeChallenge && (
         <EscalationGateModal
           token={token}
           challenge={activeChallenge}
           profile={payload.profile}
           localLlmConfig={payload.localLlmConfig}
           fableConfig={payload.fableConfig}
-          initialGoalNote={escalationGoalNote}
-          onClose={() => setEscalationGoalNote(null)}
+          initialGoalNote={escalationModalState.goalNote}
+          initialPreparedDraft={escalationModalState.preparedDraft ?? null}
+          onClose={() => setEscalationModalState(null)}
           onConsolidate={handleConsolidateEscalation}
         />
       )}
