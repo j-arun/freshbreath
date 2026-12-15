@@ -371,7 +371,11 @@ async function startServer() {
   // Strict literal pass-through: sends ONLY exactPrompt with zero hidden profile additions
   app.post('/api/gateway/escalate', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
     try {
-      const { provider, exactPrompt, useLiveSearch, fableConfig } = req.body ?? {};
+      const { provider, exactPrompt, useLiveSearch, mitmApproved, fableConfig } = req.body ?? {};
+      if (mitmApproved !== true) {
+        res.status(400).json({ error: 'Man-in-the-Middle prompt review approval is required before sending to escalation.' });
+        return;
+      }
       if (typeof exactPrompt !== 'string' || exactPrompt.trim().length < 8) {
         res.status(400).json({ error: 'A reviewed outbound prompt is required before escalation.' });
         return;

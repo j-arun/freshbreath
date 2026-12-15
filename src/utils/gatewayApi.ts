@@ -141,6 +141,7 @@ export async function escalateToSuperiorThought(
     provider: 'gemini' | 'fable';
     exactPrompt: string;
     useLiveSearch: boolean;
+    mitmApproved: boolean;
     fableConfig?: FableConfig & { apiKey?: string };
   },
 ): Promise<{

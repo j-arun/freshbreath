@@ -3,6 +3,12 @@ import { ProfileDraftState } from './profile';
 export type ChallengeKind = 'daily' | 'project';
 export type ChallengeStage = 'discovering' | 'choosing_path' | 'blueprint';
 
+export interface CapabilityAssessment {
+  canHandleLocally: boolean;
+  reasoning: string;
+  escalationItems: string[];
+}
+
 export interface ReasoningBubble {
   id: string;
   question: string;
@@ -14,6 +20,7 @@ export interface ReasoningBubble {
   resolved: boolean;
   suggestEscalation?: boolean;
   escalationReason?: string;
+  capabilityAssessment?: CapabilityAssessment;
   source: 'local' | 'consolidated';
   createdAt: string;
 }

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
@@ -18,6 +18,7 @@ import {
   Plus,
   RefreshCw,
   Server,
+  ShieldCheck,
   Sparkles,
   Square,
   Star,
@@ -88,6 +89,8 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
   const [threadUnlockPassphrase, setThreadUnlockPassphrase] = useState('');
   const [unlockingThread, setUnlockingThread] = useState(false);
   const [threadUnlockError, setThreadUnlockError] = useState<string | null>(null);
+  const [confirmDeleteThreadId, setConfirmDeleteThreadId] = useState<string | null>(null);
+  const [deletingThreadId, setDeletingThreadId] = useState<string | null>(null);
 
   // New Thread intake form
   const [newTitle, setNewTitle] = useState('');
@@ -97,6 +100,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
   // Active bubble inputs
   const [bubbleAnswer, setBubbleAnswer] = useState('');
   const [chosenWorkaround, setChosenWorkaround] = useState('');
+  const [selectedEscalationItems, setSelectedEscalationItems] = useState<string[]>([]);
 
   // Task expansion & inline editing
   const [expandedTaskIds, setExpandedTaskIds] = useState<string[]>([]);
@@ -164,6 +168,32 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
         updatedAt: new Date().toISOString(),
       };
     });
+  };
+
+  const handleDeleteThread = async (threadId: string) => {
+    setError(null);
+    setDeletingThreadId(threadId);
+    try {
+      const remainingCount = payload.challenges.filter((c) => c.id !== threadId).length;
+      await onUpdatePayload((prev) => ({
+        ...prev,
+        challenges: prev.challenges.filter((c) => c.id !== threadId),
+        updatedAt: new Date().toISOString(),
+      }));
+      setLockedThreadIds((prev) => prev.filter((id) => id !== threadId));
+      if (activeChallengeId === threadId) {
+        setActiveChallengeId(null);
+        setEscalationGoalNote(null);
+        if (remainingCount === 0) {
+          setCreatingNew(true);
+        }
+      }
+      setConfirmDeleteThreadId(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to delete thread from vault.');
+    } finally {
+      setDeletingThreadId(null);
+    }
   };
 
   const handleCreateChallenge = async (e: React.FormEvent) => {
@@ -583,6 +613,10 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
   const activeBubble = activeChallenge?.bubbles.find((b) => !b.resolved) ?? null;
   const resolvedBubbles = activeChallenge?.bubbles.filter((b) => b.resolved) ?? [];
 
+  useEffect(() => {
+    setSelectedEscalationItems(activeBubble?.capabilityAssessment?.escalationItems ?? []);
+  }, [activeBubble?.id]);
+
   const allDailyTasks = payload.challenges
     .filter((ch) => !lockedThreadIds.includes(ch.id))
     .flatMap((ch) =>
@@ -645,24 +679,16 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
             </button>
           </nav>
 
-          {/* Corner Profile Update & Log Out Buttons */}
-          <div className="shrink-0 flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setShowProfileUpdateModal(true)}
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <UserCog className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Profile Update</span>
-            </button>
+          {/* Corner Icon-Only Log Out Button */}
+          <div className="shrink-0 flex items-center">
             <button
               type="button"
               onClick={onLockVault}
+              aria-label="Lock Vault & Log Out"
               title="Lock Vault & Log Out"
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 hover:text-slate-900 bg-slate-100 hover:bg-slate-200/80 border border-slate-200 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center justify-center p-2 text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition-colors shrink-0 cursor-pointer"
             >
-              <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Log Out</span>
+              <LogOut className="w-4 h-4" aria-hidden="true" />
             </button>
           </div>
         </div>
@@ -725,45 +751,93 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                 payload.challenges.map((ch, idx) => {
                   const selected = view === 'challenges' && !creatingNew && activeChallengeId === ch.id;
                   const isLocked = lockedThreadIds.includes(ch.id);
+                  const isConfirmingDelete = confirmDeleteThreadId === ch.id;
+                  const isDeleting = deletingThreadId === ch.id;
+                  const displayTitle = isLocked
+                    ? `Encrypted Thread #${String(idx + 1).padStart(2, '0')}`
+                    : ch.title;
+
                   return (
-                    <button
+                    <div
                       key={ch.id}
-                      type="button"
-                      onClick={() => {
-                        setView('challenges');
-                        setCreatingNew(false);
-                        setActiveChallengeId(ch.id);
-                        setThreadUnlockPassphrase('');
-                        setThreadUnlockError(null);
-                        setError(null);
-                        setBackgroundReadyTitle(null);
-                      }}
-                      className={`w-full text-left px-2.5 py-2 rounded-lg text-xs transition-colors cursor-pointer ${
-                        selected ? 'bg-teal-50 text-teal-950 font-semibold' : 'text-slate-700 hover:bg-slate-50'
+                      className={`rounded-lg transition-colors ${
+                        selected ? 'bg-teal-50' : 'hover:bg-slate-50'
                       }`}
                     >
-                      <div className="flex items-center gap-1.5 min-w-0">
-                        {isLocked && (
-                          <Lock className="w-3 h-3 text-amber-700 shrink-0" aria-hidden="true" />
-                        )}
-                        <span className="truncate">
-                          {isLocked
-                            ? `Encrypted Thread #${String(idx + 1).padStart(2, '0')}`
-                            : ch.title}
-                        </span>
+                      <div className="flex items-start gap-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setView('challenges');
+                            setCreatingNew(false);
+                            setActiveChallengeId(ch.id);
+                            setThreadUnlockPassphrase('');
+                            setThreadUnlockError(null);
+                            setConfirmDeleteThreadId(null);
+                            setError(null);
+                            setBackgroundReadyTitle(null);
+                          }}
+                          className={`flex-1 min-w-0 text-left px-2.5 py-2 rounded-lg text-xs cursor-pointer ${
+                            selected ? 'text-teal-950 font-semibold' : 'text-slate-700'
+                          }`}
+                        >
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            {isLocked && (
+                              <Lock className="w-3 h-3 text-amber-700 shrink-0" aria-hidden="true" />
+                            )}
+                            <span className="truncate">{displayTitle}</span>
+                          </div>
+                          <div className="text-[11px] text-slate-500 mt-0.5">
+                            {isLocked
+                              ? `Passphrase required · ${new Date(ch.updatedAt).toLocaleDateString()}`
+                              : `${ch.kind === 'daily' ? 'Daily' : 'Project'} · ${
+                                  ch.stage === 'discovering'
+                                    ? `${ch.bubbles.filter((b) => b.resolved).length} bubbles`
+                                    : ch.stage === 'choosing_path'
+                                      ? `${ch.proposedPaths.length} paths`
+                                      : `${ch.tasks.filter((t) => t.completed).length}/${ch.tasks.length} tasks`
+                                }`}
+                          </div>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setConfirmDeleteThreadId(isConfirmingDelete ? null : ch.id);
+                          }}
+                          aria-label={`Delete ${displayTitle}`}
+                          title={`Delete ${displayTitle}`}
+                          className="mt-1.5 mr-1 p-1.5 rounded-md text-slate-400 hover:text-red-700 hover:bg-red-50 transition-colors shrink-0 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                        </button>
                       </div>
-                      <div className="text-[11px] text-slate-500 mt-0.5">
-                        {isLocked
-                          ? `Passphrase required · ${new Date(ch.updatedAt).toLocaleDateString()}`
-                          : `${ch.kind === 'daily' ? 'Daily' : 'Project'} · ${
-                              ch.stage === 'discovering'
-                                ? `${ch.bubbles.filter((b) => b.resolved).length} bubbles`
-                                : ch.stage === 'choosing_path'
-                                  ? `${ch.proposedPaths.length} paths`
-                                  : `${ch.tasks.filter((t) => t.completed).length}/${ch.tasks.length} tasks`
-                            }`}
-                      </div>
-                    </button>
+
+                      {isConfirmingDelete && (
+                        <div className="mx-2 mb-2 px-2.5 py-2 rounded-md bg-red-50 border border-red-200 flex items-center justify-between gap-2 text-[11px]">
+                          <span className="text-red-900 font-medium">Delete thread?</span>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              disabled={isDeleting}
+                              onClick={() => setConfirmDeleteThreadId(null)}
+                              className="px-2 py-0.5 text-slate-600 hover:text-slate-900 bg-white border border-slate-200 rounded cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isDeleting}
+                              onClick={() => void handleDeleteThread(ch.id)}
+                              className="px-2 py-0.5 font-semibold text-white bg-red-700 hover:bg-red-800 disabled:opacity-50 rounded cursor-pointer"
+                            >
+                              {isDeleting ? 'Deleting...' : 'Delete'}
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
                   );
                 })
               )}
@@ -1222,30 +1296,137 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                       </div>
                     )}
 
-                    {activeBubble.suggestEscalation && (
-                      <div className="rounded-lg bg-amber-50 border border-amber-200 p-3.5 flex flex-wrap items-center justify-between gap-3">
-                        <div className="text-xs text-amber-950">
-                          <span className="font-semibold">Do you want to escalate to Superior Thought Process? </span>
-                          <span>{activeBubble.escalationReason || 'Live external lookup could strengthen this decision.'}</span>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setEscalationGoalNote(activeBubble.escalationReason || activeBubble.question)
-                          }
-                          className="px-3 py-1.5 text-xs font-semibold text-white bg-amber-700 hover:bg-amber-800 rounded-md whitespace-nowrap cursor-pointer"
+                    {(activeBubble.capabilityAssessment || activeBubble.suggestEscalation) && (() => {
+                      const cap = activeBubble.capabilityAssessment;
+                      const needsEscalation =
+                        Boolean(activeBubble.suggestEscalation) || cap?.canHandleLocally === false;
+                      const items = cap?.escalationItems ?? [];
+                      const summaryText =
+                        cap?.reasoning ||
+                        activeBubble.escalationReason ||
+                        'Live external lookup could strengthen this decision.';
+
+                      return (
+                        <div
+                          className={`rounded-lg border p-3.5 flex flex-col gap-2.5 ${
+                            needsEscalation
+                              ? 'bg-amber-50/90 border-amber-200'
+                              : 'bg-teal-50/60 border-teal-200/80'
+                          }`}
                         >
-                          Yes, Prepare Escalation
-                        </button>
-                      </div>
-                    )}
+                          <div className="flex flex-wrap items-start justify-between gap-2">
+                            <div className="flex items-start gap-2 text-xs">
+                              {needsEscalation ? (
+                                <AlertTriangle className="w-4 h-4 text-amber-800 shrink-0 mt-0.5" aria-hidden="true" />
+                              ) : (
+                                <ShieldCheck className="w-4 h-4 text-teal-800 shrink-0 mt-0.5" aria-hidden="true" />
+                              )}
+                              <div>
+                                <div
+                                  className={`font-semibold ${
+                                    needsEscalation ? 'text-amber-950' : 'text-teal-950'
+                                  }`}
+                                >
+                                  {needsEscalation
+                                    ? 'Local Capability Check: Escalation Recommended (or Feed Info Locally)'
+                                    : 'Local Capability Check: Can Analyze Locally'}
+                                </div>
+                                <p
+                                  className={`mt-0.5 leading-relaxed ${
+                                    needsEscalation ? 'text-amber-900' : 'text-teal-900'
+                                  }`}
+                                >
+                                  {summaryText}
+                                </p>
+                              </div>
+                            </div>
+                          </div>
+
+                          {items.length > 0 && (
+                            <div className="rounded-md bg-white/80 border border-amber-200/80 p-3 flex flex-col gap-1.5">
+                              <div className="text-[11px] font-semibold text-slate-800">
+                                Specific items Private LLM wants to escalate (review, feed locally, or escalate):
+                              </div>
+                              {items.map((item, idx) => {
+                                const checked = selectedEscalationItems.includes(item);
+                                return (
+                                  <label
+                                    key={idx}
+                                    className="flex items-start gap-2 text-xs text-slate-700 cursor-pointer select-none"
+                                  >
+                                    <input
+                                      type="checkbox"
+                                      checked={checked}
+                                      onChange={(e) => {
+                                        if (e.target.checked) {
+                                          setSelectedEscalationItems((prev) => [...prev, item]);
+                                        } else {
+                                          setSelectedEscalationItems((prev) =>
+                                            prev.filter((x) => x !== item),
+                                          );
+                                        }
+                                      }}
+                                      className="mt-0.5 rounded border-slate-300 text-amber-700"
+                                    />
+                                    <span>{item}</span>
+                                  </label>
+                                );
+                              })}
+                            </div>
+                          )}
+
+                          {needsEscalation && (
+                            <div className="flex flex-wrap items-center justify-end gap-2">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const toFeed =
+                                    selectedEscalationItems.length > 0
+                                      ? selectedEscalationItems
+                                      : items;
+                                  const template =
+                                    toFeed.length > 0
+                                      ? toFeed.map((item) => `- ${item}: `).join('\n')
+                                      : `${summaryText}\nMy details: `;
+                                  setBubbleAnswer((prev) =>
+                                    prev.trim() ? `${prev.trim()}\n${template}` : template,
+                                  );
+                                  document.getElementById('bubble-answer-input')?.focus();
+                                }}
+                                className="px-3 py-1.5 text-xs font-semibold text-teal-900 bg-white hover:bg-teal-50 border border-teal-300 rounded-md whitespace-nowrap cursor-pointer"
+                              >
+                                Feed This Info Locally Instead
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const chosen =
+                                    selectedEscalationItems.length > 0
+                                      ? selectedEscalationItems
+                                      : items;
+                                  const note =
+                                    chosen.length > 0
+                                      ? `Escalate these specific items:\n- ${chosen.join('\n- ')}`
+                                      : activeBubble.escalationReason || activeBubble.question;
+                                  setEscalationGoalNote(note);
+                                }}
+                                className="px-3 py-1.5 text-xs font-semibold text-white bg-amber-700 hover:bg-amber-800 rounded-md whitespace-nowrap cursor-pointer"
+                              >
+                                Review &amp; Escalate Selected
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
 
                     <div className="flex flex-col gap-2.5 pt-2 border-t border-slate-100">
                       <textarea
-                        rows={2}
+                        id="bubble-answer-input"
+                        rows={3}
                         value={bubbleAnswer}
                         onChange={(e) => setBubbleAnswer(e.target.value)}
-                        placeholder="Type your detailed answer inside this bubble..."
+                        placeholder="Type your detailed answer or feed missing information directly inside this bubble..."
                         className="w-full rounded-lg border border-slate-200 bg-slate-50/50 px-3.5 py-2.5 text-sm text-slate-900 focus:bg-white focus:border-teal-700 focus:outline-none"
                       />
                       <div className="flex flex-wrap items-center justify-between gap-3">

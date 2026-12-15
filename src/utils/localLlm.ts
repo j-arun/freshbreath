@@ -185,33 +185,45 @@ export async function generateNextReasoningBubble(
 
   const systemPrompt = `You are Fresh Breath's Local Private Planning Reasoning Engine.
 You operate strictly inside the user's private local boundary with full access to their personal profile.
-Your job is to ask ONE deep, practical conversational bubble question at a time to uncover real-world dependencies, blockers, and workarounds before proposing solution paths.
-If the user needs live external information (current train schedules, live RTO fee rules, current rental regulations, live pricing) or deeper outside synthesis, set suggestEscalation: true and explain what safe question can be escalated to Superior Thought Process.
+Before generating your conversational bubble question, perform an honest Self-Capability & Escalation Check:
+1. Evaluate whether you have the capability to analyze this problem statement completely by yourself locally using your model knowledge and the user's decrypted profile ("canHandleLocally": true/false).
+2. Explain briefly why ("capabilityReasoning").
+3. If you want to escalate anything ("suggestEscalation": true or "canHandleLocally": false) for live external info (current train schedules, live RTO fee rules, current rental regulations, live pricing, local services) or deeper synthesis to give a better answer, list the EXACT specific items or questions you want to get escalated ("escalationItems") so the user can review them, feed that info to you locally, or approve escalating them.
+4. Also ask ONE deep, practical conversational bubble question to uncover real-world dependencies, blockers, and workarounds before proposing solution paths.
+
 Respond ONLY with valid JSON matching this schema:
 {
+  "canHandleLocally": boolean,
+  "capabilityReasoning": "string — honest assessment of whether you can analyze this by yourself locally or why escalation helps",
+  "suggestEscalation": boolean,
+  "escalationReason": "string — optional reason if external live data would help",
+  "escalationItems": ["specific item or question 1 to escalate or have the user feed", "specific item or question 2"],
   "question": "string — sharp, conversational question grounded in their profile",
   "rationale": "string — 1-2 sentences explaining why this dependency matters",
   "options": ["3 to 4 clickable short response choices"],
   "workarounds": ["2 to 3 practical workarounds if something is blocked or difficult"],
-  "clarityReady": boolean,
-  "suggestEscalation": boolean,
-  "escalationReason": "string — optional reason if external live data would help"
+  "clarityReady": boolean
 }`;
 
   const userPrompt = `${profileContext}
 
-[ACTIVE CHALLENGE / GOAL]
+[ACTIVE THREAD / GOAL]
 Title: ${challenge.title}
 Category: ${challenge.kind}
-User's initial context: ${challenge.initialContext}
+User's initial problem statement: ${challenge.initialContext}
 
 [RESOLVED BUBBLE HISTORY]
 ${resolvedHistory || '(None yet — this is the first reasoning bubble.)'}
 
 ${escalationNotes ? `[CONSOLIDATED EXTERNAL INSIGHTS]\n${escalationNotes}\n` : ''}
-Generate the next conversational reasoning bubble.`;
+[SELF-CAPABILITY & ESCALATION CHECK]
+Do you have the capability to analyze this problem statement completely by yourself locally, or do you want to escalate? If you want to escalate, list the exact things you want to get escalated so I can review them, feed missing details directly to you for a better answer, or approve escalation.
+
+Return your capability assessment and next conversational reasoning bubble.`;
 
   const parsed = await callLocalChatJson<{
+    canHandleLocally?: boolean;
+    capabilityReasoning?: string;
     question: string;
     rationale: string;
     options?: string[];
@@ -219,7 +231,14 @@ Generate the next conversational reasoning bubble.`;
     clarityReady?: boolean;
     suggestEscalation?: boolean;
     escalationReason?: string;
+    escalationItems?: string[];
   }>(config, systemPrompt, userPrompt);
+
+  const escalationItems = Array.isArray(parsed.escalationItems)
+    ? parsed.escalationItems.filter((item) => typeof item === 'string' && item.trim()).map((s) => s.trim())
+    : [];
+  const suggestEscalation = Boolean(parsed.suggestEscalation) || parsed.canHandleLocally === false;
+  const canHandleLocally = parsed.canHandleLocally !== undefined ? Boolean(parsed.canHandleLocally) : !suggestEscalation;
 
   return {
     id: `bubble-${Date.now()}`,
@@ -229,8 +248,18 @@ Generate the next conversational reasoning bubble.`;
     workarounds: Array.isArray(parsed.workarounds) ? parsed.workarounds.slice(0, 4) : [],
     answer: '',
     resolved: false,
-    suggestEscalation: Boolean(parsed.suggestEscalation),
+    suggestEscalation,
     escalationReason: parsed.escalationReason,
+    capabilityAssessment: {
+      canHandleLocally,
+      reasoning:
+        parsed.capabilityReasoning?.trim() ||
+        (suggestEscalation
+          ? parsed.escalationReason?.trim() ||
+            'External live lookup or broader synthesis could strengthen this plan.'
+          : 'I can analyze this problem statement locally using your encrypted profile context.'),
+      escalationItems,
+    },
     source: 'local',
     createdAt: new Date().toISOString(),
   };
@@ -546,6 +575,11 @@ Consolidate privately with the user's profile and return the next bubble.`;
       workarounds: Array.isArray(parsed.workarounds) ? parsed.workarounds : [],
       answer: '',
       resolved: false,
+      capabilityAssessment: {
+        canHandleLocally: true,
+        reasoning: 'External Superior Thought insights have been consolidated locally with your private profile.',
+        escalationItems: [],
+      },
       source: 'consolidated',
       createdAt: new Date().toISOString(),
     },

@@ -239,6 +239,155 @@ export function buildScrubbedEscalationDraft(
   return { promptText: promptSections.join('\n\n'), redactions };
 }
 
+export interface DetectedPrivacyLeak {
+  fieldLabel: string;
+  matchedText: string;
+  replacement: string;
+}
+
+const GENERIC_SKIP_TOKENS = new Set([
+  'none',
+  'null',
+  'true',
+  'false',
+  'india',
+  'indian',
+  'local',
+  'remote',
+  'other',
+  'moderate',
+  'monthly',
+  'month',
+  'year',
+  'years',
+  'daily',
+  'family',
+  'salary',
+  'rent',
+  'home',
+  'house',
+  'work',
+  'single',
+  'married',
+]);
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+export function detectPrivateProfileLeaks(
+  promptText: string,
+  draft: ProfileDraftState,
+): DetectedPrivacyLeak[] {
+  if (!promptText.trim()) return [];
+
+  const leaks: DetectedPrivacyLeak[] = [];
+  const seenMatches = new Set<string>();
+
+  const addCandidate = (fieldLabel: string, rawValue: string, replacement: string) => {
+    const trimmed = rawValue.trim();
+    if (!trimmed) return;
+
+    // Check full value first if reasonably specific
+    const candidates: string[] = [];
+    if (trimmed.length >= 4 && !GENERIC_SKIP_TOKENS.has(trimmed.toLowerCase())) {
+      candidates.push(trimmed);
+    }
+
+    // Also split comma/pipe/semicolon separated segments & currency/numbers (e.g. "28000", "INR 14,500")
+    for (const part of trimmed.split(/[,;|/\n]+/)) {
+      const cleanPart = part.trim();
+      if (cleanPart.length >= 4 && !GENERIC_SKIP_TOKENS.has(cleanPart.toLowerCase())) {
+        candidates.push(cleanPart);
+      }
+      const digitsOnly = cleanPart.replace(/[,₹$]/g, '').match(/\b\d{4,}\b/g);
+      if (digitsOnly) {
+        for (const num of digitsOnly) {
+          candidates.push(num);
+        }
+      }
+    }
+
+    for (const candidate of candidates) {
+      const normalized = candidate.toLowerCase();
+      if (seenMatches.has(`${fieldLabel}:${normalized}`)) continue;
+
+      const pattern = new RegExp(`(^|[^a-z0-9])${escapeRegExp(candidate)}([^a-z0-9]|$)`, 'i');
+      if (pattern.test(promptText)) {
+        seenMatches.add(`${fieldLabel}:${normalized}`);
+        leaks.push({
+          fieldLabel,
+          matchedText: candidate,
+          replacement,
+        });
+      }
+    }
+  };
+
+  for (const q of PROFILE_QUESTIONS) {
+    if (q.privacyPolicy !== 'private_only') continue;
+    if (draft.skippedIds.includes(q.id)) continue;
+    const val = formatAnswerValue(draft.answers[q.id]);
+    if (!val) continue;
+    addCandidate(q.section || q.id, val, `[REDACTED: ${q.id}]`);
+  }
+
+  for (const fact of draft.customFacts) {
+    if (fact.privacyPolicy !== 'private_only') continue;
+    if (!fact.value.trim()) continue;
+    addCandidate(`Custom (${fact.label.trim()})`, fact.value, '[REDACTED: private fact]');
+  }
+
+  // Detect common sensitive identifiers (email, PAN, 10-12 digit phone/Aadhaar numbers)
+  const emailMatch = promptText.match(/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/gi);
+  if (emailMatch) {
+    for (const email of emailMatch) {
+      leaks.push({
+        fieldLabel: 'Email Address',
+        matchedText: email,
+        replacement: '[REDACTED: email]',
+      });
+    }
+  }
+
+  const panMatch = promptText.match(/\b[A-Z]{5}\d{4}[A-Z]\b/g);
+  if (panMatch) {
+    for (const pan of panMatch) {
+      leaks.push({
+        fieldLabel: 'PAN Identifier',
+        matchedText: pan,
+        replacement: '[REDACTED: ID]',
+      });
+    }
+  }
+
+  const longDigits = promptText.match(/\b\d{10,12}\b/g);
+  if (longDigits) {
+    for (const digits of longDigits) {
+      leaks.push({
+        fieldLabel: 'Phone / ID Number',
+        matchedText: digits,
+        replacement: '[REDACTED: number]',
+      });
+    }
+  }
+
+  return leaks;
+}
+
+export function redactDetectedProfileLeaks(
+  promptText: string,
+  leaks: DetectedPrivacyLeak[],
+): string {
+  let next = promptText;
+  const sorted = [...leaks].sort((a, b) => b.matchedText.length - a.matchedText.length);
+  for (const leak of sorted) {
+    const regex = new RegExp(escapeRegExp(leak.matchedText), 'gi');
+    next = next.replace(regex, leak.replacement);
+  }
+  return next;
+}
+
 export async function buildSimulatedEncryptedVaultPreview(draft: ProfileDraftState): Promise<string> {
   const payload = JSON.stringify({
     answers: draft.answers,
