@@ -192,8 +192,8 @@ export const AuthVaultScreen: React.FC<AuthVaultScreenProps> = ({ onAuthenticate
   };
 
   return (
-    <div className="min-h-screen bg-[#F8FAFC] flex flex-col">
-      <header className="bg-white border-b border-slate-200 px-6 py-4">
+    <div className="min-h-screen flex flex-col">
+      <header className="bg-white/90 backdrop-blur-md border-b border-slate-200/80 px-6 py-4">
         <div className="max-w-5xl mx-auto flex items-center justify-between gap-8">
           <span className="text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0">
             Fresh Breath
@@ -233,7 +233,7 @@ export const AuthVaultScreen: React.FC<AuthVaultScreenProps> = ({ onAuthenticate
       </header>
 
       <main className="flex-1 flex items-center justify-center px-4 py-10">
-        <div className="w-full max-w-lg bg-white border border-slate-200 rounded-xl p-6 sm:p-8">
+        <div className="w-full max-w-lg bg-white/95 backdrop-blur-sm border border-slate-200/90 shadow-sm rounded-xl p-6 sm:p-8">
           {checkingStatus ? (
             <div className="py-10 text-center text-sm text-slate-500">
               Checking local encrypted vault status...

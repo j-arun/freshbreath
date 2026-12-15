@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
 import { AuthVaultScreen } from './components/AuthVaultScreen';
+import { GeometricFanBackdrop } from './components/GeometricFanBackdrop';
 import { OneTimeProfileSetup } from './components/OneTimeProfileSetup';
 import { PlannerWorkspace } from './components/PlannerWorkspace';
 import { EncryptedVaultPayload } from './types/planner';
@@ -97,40 +98,39 @@ export default function App() {
     setSetupError(null);
   };
 
-  if (!session) {
-    return (
-      <AuthVaultScreen
-        onAuthenticated={(nextSession) => {
-          sessionRef.current = nextSession;
-          setSession(nextSession);
-        }}
-      />
-    );
-  }
-
-  if (!session.payload.profileCompleted) {
-    return (
-      <OneTimeProfileSetup
-        username={session.username}
-        initialProfile={session.payload.profile}
-        saving={savingVault}
-        error={setupError}
-        onCompleteAndEncrypt={handleCompleteOneTimeProfile}
-        onLogout={handleLockVault}
-      />
-    );
-  }
-
   return (
-    <PlannerWorkspace
-      token={session.token}
-      username={session.username}
-      payload={session.payload}
-      vaultBlob={session.vaultBlob}
-      savingVault={savingVault}
-      onUpdatePayload={persistEncryptedPayload}
-      onLockVault={handleLockVault}
-      onDeleteVault={handleDeleteVault}
-    />
+    <div className="relative min-h-screen flex flex-col">
+      <GeometricFanBackdrop />
+      <div className="relative z-10 min-h-screen flex flex-col">
+        {!session ? (
+          <AuthVaultScreen
+            onAuthenticated={(nextSession) => {
+              sessionRef.current = nextSession;
+              setSession(nextSession);
+            }}
+          />
+        ) : !session.payload.profileCompleted ? (
+          <OneTimeProfileSetup
+            username={session.username}
+            initialProfile={session.payload.profile}
+            saving={savingVault}
+            error={setupError}
+            onCompleteAndEncrypt={handleCompleteOneTimeProfile}
+            onLogout={handleLockVault}
+          />
+        ) : (
+          <PlannerWorkspace
+            token={session.token}
+            username={session.username}
+            payload={session.payload}
+            vaultBlob={session.vaultBlob}
+            savingVault={savingVault}
+            onUpdatePayload={persistEncryptedPayload}
+            onLockVault={handleLockVault}
+            onDeleteVault={handleDeleteVault}
+          />
+        )}
+      </div>
+    </div>
   );
 }

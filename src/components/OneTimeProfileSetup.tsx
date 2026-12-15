@@ -152,8 +152,8 @@ export const OneTimeProfileSetup: React.FC<OneTimeProfileSetupProps> = ({
       : PROFILE_SECTIONS.filter((s) => s.id === activeSection);
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#F8FAFC] text-[#0F172A]">
-      <header className="sticky top-0 z-30 bg-white border-b border-slate-200 px-6 py-3.5">
+    <div className="min-h-screen flex flex-col text-[#0F172A]">
+      <header className="sticky top-0 z-30 bg-white/90 backdrop-blur-md border-b border-slate-200/80 px-6 py-3.5">
         <div className="max-w-[1440px] mx-auto flex items-center justify-between gap-8">
           <span className="text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0">
             Fresh Breath

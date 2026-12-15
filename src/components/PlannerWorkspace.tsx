@@ -17,7 +17,6 @@ import {
   LogOut,
   Plus,
   RefreshCw,
-  Server,
   ShieldCheck,
   Sparkles,
   Square,
@@ -624,9 +623,9 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
     );
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#F8FAFC] text-[#0F172A]">
-      {/* Top Bar Contract: Zone 1 Wordmark — Zone 2 Views — Zone 3 Corner "Profile Update" button */}
-      <header className="sticky top-0 z-30 bg-white border-b border-slate-200 px-6 py-3.5">
+    <div className="min-h-screen flex flex-col text-[#0F172A]">
+      {/* Top Bar Contract: Zone 1 Wordmark — Zone 2 Views — Zone 3 Corner Log Out icon */}
+      <header className="sticky top-0 z-30 bg-white/90 backdrop-blur-md border-b border-slate-200/80 px-6 py-3.5">
         <div className="max-w-[1440px] mx-auto flex items-center justify-between gap-8">
           <span className="text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0">
             Fresh Breath
@@ -696,35 +695,10 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
 
       <main className="flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 py-6">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          {/* Left Navigation Rail */}
+          {/* Left Navigation Rail — Working Threads Only */}
           <aside className="lg:col-span-3 flex flex-col gap-4 lg:sticky lg:top-20">
-            <div className="bg-white border border-slate-200 rounded-xl p-4 flex flex-col gap-3">
-              <div className="flex items-center justify-between gap-2">
-                <div className="text-xs font-semibold text-slate-800">
-                  Profile Vault · {username}
-                </div>
-                <span className="text-[11px] font-mono text-teal-800">
-                  {savingVault ? 'Encrypting...' : 'Encrypted'}
-                </span>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setView('challenges');
-                  setCreatingNew(true);
-                  setError(null);
-                  setBackgroundReadyTitle(null);
-                }}
-                className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
-              >
-                <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>New Thread</span>
-              </button>
-            </div>
-
             {/* Encrypted Working Threads Stored as Part of Profile */}
-            <div className="bg-white border border-slate-200 rounded-xl p-3 flex flex-col gap-1">
+            <div className="bg-white/95 backdrop-blur-sm border border-slate-200 rounded-xl p-3 flex flex-col gap-1">
               <div className="px-2 py-1 flex items-center justify-between gap-2">
                 <span className="text-xs font-semibold text-slate-500">
                   Working Threads ({payload.challenges.length})
@@ -841,43 +815,6 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                   );
                 })
               )}
-            </div>
-
-            {/* Private LLM Quick Card + Vault Controls */}
-            <div className="bg-white border border-slate-200 rounded-xl p-4 flex flex-col gap-2.5 text-xs">
-              <div className="font-semibold text-slate-800 flex items-center gap-1.5">
-                <Server className="w-3.5 h-3.5 text-teal-800" aria-hidden="true" />
-                <span>Private Local LLM</span>
-              </div>
-              <div className="text-slate-600 font-mono text-[11px] truncate">
-                {payload.localLlmConfig.model} · {payload.localLlmConfig.baseUrl}
-              </div>
-              <button
-                type="button"
-                onClick={() => setView('settings')}
-                className="text-left text-teal-800 hover:underline font-medium cursor-pointer"
-              >
-                Configure or Test Local LLM
-              </button>
-
-              <div className="pt-2 mt-1 border-t border-slate-100 flex flex-col gap-1.5">
-                <button
-                  type="button"
-                  onClick={handleDownloadEncryptedVault}
-                  className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 border border-slate-200 hover:bg-slate-50 rounded-lg cursor-pointer"
-                >
-                  <Download className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>Backup .fbvault File</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={onLockVault}
-                  className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-50 rounded-lg cursor-pointer"
-                >
-                  <Lock className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>Lock Vault & Log Out</span>
-                </button>
-              </div>
             </div>
           </aside>
 
@@ -1983,14 +1920,24 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                         {payload.challenges.length} thread(s) stored in your encrypted vault.
                       </p>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => setShowProfileUpdateModal(true)}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-teal-900 bg-teal-50 hover:bg-teal-100 border border-teal-200 rounded-lg cursor-pointer whitespace-nowrap"
-                    >
-                      <UserCog className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>Update Profile via Private LLM</span>
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={handleDownloadEncryptedVault}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-700 bg-white hover:bg-slate-50 border border-slate-200 rounded-lg cursor-pointer whitespace-nowrap"
+                      >
+                        <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>Backup .fbvault File</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setShowProfileUpdateModal(true)}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-teal-900 bg-teal-50 hover:bg-teal-100 border border-teal-200 rounded-lg cursor-pointer whitespace-nowrap"
+                      >
+                        <UserCog className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>Update Profile via Private LLM</span>
+                      </button>
+                    </div>
                   </div>
 
                   {/* Passphrase-Protected View Profile (Text Format) */}
