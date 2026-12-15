@@ -1,0 +1,143 @@
+import { FableConfig, GroundingLink } from '../types/planner';
+import { WrappedVaultBlob } from './vaultCrypto';
+
+export interface VaultStatusResponse {
+  hasAnyVault: boolean;
+  userExists: boolean;
+  usernames: string[];
+}
+
+export async function fetchVaultStatus(username?: string): Promise<VaultStatusResponse> {
+  const qs = username ? `?username=${encodeURIComponent(username)}` : '';
+  const res = await fetch(`/api/vault/status${qs}`);
+  if (!res.ok) {
+    throw new Error('Could not check encrypted vault status.');
+  }
+  return res.json() as Promise<VaultStatusResponse>;
+}
+
+export async function createVaultOnServer(params: {
+  username: string;
+  password: string;
+  passphrase1: string;
+  passphrase2: string;
+  vaultBlob: WrappedVaultBlob;
+}): Promise<{ token: string; username: string; vaultFileName: string }> {
+  const res = await fetch('/api/vault/create', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+  const data = (await res.json()) as {
+    error?: string;
+    token?: string;
+    username?: string;
+    vaultFileName?: string;
+  };
+  if (!res.ok || !data.token || !data.username) {
+    throw new Error(data.error || 'Failed to create encrypted vault.');
+  }
+  return {
+    token: data.token,
+    username: data.username,
+    vaultFileName: data.vaultFileName || `${data.username}.fbvault.json`,
+  };
+}
+
+export async function loginVaultOnServer(params: {
+  username: string;
+  passphrase: string;
+}): Promise<{
+  token: string;
+  username: string;
+  slotUsed: 1 | 2;
+  vaultBlob: WrappedVaultBlob;
+  updatedAt: string;
+}> {
+  const res = await fetch('/api/vault/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+  const data = (await res.json()) as {
+    error?: string;
+    token?: string;
+    username?: string;
+    slotUsed?: 1 | 2;
+    vaultBlob?: WrappedVaultBlob;
+    updatedAt?: string;
+  };
+  if (!res.ok || !data.token || !data.vaultBlob || !data.username) {
+    throw new Error(data.error || 'Login failed. Verify your username and passphrase.');
+  }
+  return {
+    token: data.token,
+    username: data.username,
+    slotUsed: data.slotUsed ?? 1,
+    vaultBlob: data.vaultBlob,
+    updatedAt: data.updatedAt ?? new Date().toISOString(),
+  };
+}
+
+export async function saveVaultToServer(
+  token: string,
+  vaultBlob: WrappedVaultBlob,
+): Promise<{ updatedAt: string }> {
+  const res = await fetch('/api/vault', {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({ vaultBlob }),
+  });
+  const data = (await res.json()) as { error?: string; updatedAt?: string };
+  if (!res.ok) {
+    throw new Error(data.error || 'Failed to persist encrypted vault.');
+  }
+  return { updatedAt: data.updatedAt ?? new Date().toISOString() };
+}
+
+export async function logoutVaultOnServer(token: string): Promise<void> {
+  await fetch('/api/vault/logout', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}` },
+  }).catch(() => {});
+}
+
+export async function escalateToSuperiorThought(
+  token: string,
+  params: {
+    provider: 'gemini' | 'fable';
+    exactPrompt: string;
+    useLiveSearch: boolean;
+    fableConfig?: FableConfig & { apiKey?: string };
+  },
+): Promise<{
+  provider: 'gemini' | 'fable';
+  text: string;
+  groundingLinks: GroundingLink[];
+}> {
+  const res = await fetch('/api/gateway/escalate', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify(params),
+  });
+  const data = (await res.json()) as {
+    error?: string;
+    provider?: 'gemini' | 'fable';
+    text?: string;
+    groundingLinks?: GroundingLink[];
+  };
+  if (!res.ok) {
+    throw new Error(data.error || 'Superior Thought Process escalation failed.');
+  }
+  return {
+    provider: data.provider ?? params.provider,
+    text: data.text ?? '',
+    groundingLinks: Array.isArray(data.groundingLinks) ? data.groundingLinks : [],
+  };
+}

@@ -1,0 +1,1500 @@
+import React, { useState } from 'react';
+import {
+  AlertTriangle,
+  ArrowRight,
+  Check,
+  CheckSquare,
+  ChevronDown,
+  ChevronRight,
+  Download,
+  Edit3,
+  GitBranch,
+  Lock,
+  Plus,
+  RefreshCw,
+  Server,
+  Sparkles,
+  Square,
+  Star,
+  Trash2,
+  UserCog,
+} from 'lucide-react';
+import {
+  ActionTask,
+  ChallengeItem,
+  ChallengeKind,
+  EncryptedVaultPayload,
+  EscalationRecord,
+  FableConfig,
+  LocalLlmConfig,
+  SolutionPathOption,
+} from '../types/planner';
+import { ProfileDraftState } from '../types/profile';
+import {
+  buildTaskBlueprintForPath,
+  consolidateSuperiorResponseLocally,
+  generateNextReasoningBubble,
+  proposeSolutionPaths,
+  testLocalLlmConnection,
+} from '../utils/localLlm';
+import { WrappedVaultBlob } from '../utils/vaultCrypto';
+import { EscalationGateModal } from './EscalationGateModal';
+import { ProfileUpdateModal } from './ProfileUpdateModal';
+
+interface PlannerWorkspaceProps {
+  token: string;
+  username: string;
+  payload: EncryptedVaultPayload;
+  vaultBlob: WrappedVaultBlob;
+  savingVault: boolean;
+  onUpdatePayload: (next: EncryptedVaultPayload) => Promise<void>;
+  onLockVault: () => void;
+}
+
+type WorkspaceView = 'challenges' | 'daily' | 'settings';
+
+export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
+  token,
+  username,
+  payload,
+  vaultBlob,
+  savingVault,
+  onUpdatePayload,
+  onLockVault,
+}) => {
+  const [view, setView] = useState<WorkspaceView>('challenges');
+  const [activeChallengeId, setActiveChallengeId] = useState<string | null>(
+    payload.challenges[0]?.id ?? null,
+  );
+  const [creatingNew, setCreatingNew] = useState(payload.challenges.length === 0);
+
+  // New Challenge intake form
+  const [newTitle, setNewTitle] = useState('');
+  const [newContext, setNewContext] = useState('');
+  const [newKind, setNewKind] = useState<ChallengeKind>('project');
+
+  // Active bubble inputs
+  const [bubbleAnswer, setBubbleAnswer] = useState('');
+  const [chosenWorkaround, setChosenWorkaround] = useState('');
+
+  // Task expansion & inline editing
+  const [expandedTaskIds, setExpandedTaskIds] = useState<string[]>([]);
+  const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
+  const [editTaskTitle, setEditTaskTitle] = useState('');
+  const [editTaskStepsText, setEditTaskStepsText] = useState('');
+  const [customTaskTitle, setCustomTaskTitle] = useState('');
+  const [customTaskHowTo, setCustomTaskHowTo] = useState('');
+
+  // Modals
+  const [showProfileUpdateModal, setShowProfileUpdateModal] = useState(false);
+  const [escalationGoalNote, setEscalationGoalNote] = useState<string | null>(null);
+
+  // Local LLM Settings & diagnostics
+  const [llmDraft, setLlmDraft] = useState<LocalLlmConfig>(payload.localLlmConfig);
+  const [fableDraft, setFableDraft] = useState<FableConfig>(payload.fableConfig);
+  const [connectionStatus, setConnectionStatus] = useState<{
+    ok: boolean;
+    models: string[];
+    message: string;
+  } | null>(null);
+  const [testingConn, setTestingConn] = useState(false);
+
+  const [thinking, setThinking] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const activeChallenge =
+    payload.challenges.find((c) => c.id === activeChallengeId) ?? null;
+
+  const saveChallenges = async (nextChallenges: ChallengeItem[]) => {
+    await onUpdatePayload({
+      ...payload,
+      challenges: nextChallenges,
+      updatedAt: new Date().toISOString(),
+    });
+  };
+
+  const replaceChallenge = async (updated: ChallengeItem) => {
+    const exists = payload.challenges.some((c) => c.id === updated.id);
+    const next = exists
+      ? payload.challenges.map((c) => (c.id === updated.id ? updated : c))
+      : [updated, ...payload.challenges];
+    await saveChallenges(next);
+  };
+
+  const handleCreateChallenge = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newTitle.trim() || !newContext.trim()) return;
+    setError(null);
+    setThinking(true);
+
+    const now = new Date().toISOString();
+    const draftChallenge: ChallengeItem = {
+      id: `ch-${Date.now()}`,
+      title: newTitle.trim(),
+      initialContext: newContext.trim(),
+      kind: newKind,
+      stage: 'discovering',
+      bubbles: [],
+      escalationHistory: [],
+      proposedPaths: [],
+      tasks: [],
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    try {
+      const firstBubble = await generateNextReasoningBubble(
+        payload.localLlmConfig,
+        payload.profile,
+        draftChallenge,
+      );
+      const saved: ChallengeItem = {
+        ...draftChallenge,
+        bubbles: [firstBubble],
+      };
+      await replaceChallenge(saved);
+      setActiveChallengeId(saved.id);
+      setCreatingNew(false);
+      setNewTitle('');
+      setNewContext('');
+      setBubbleAnswer('');
+      setChosenWorkaround('');
+    } catch (err) {
+      // Still save the challenge locally so user can open Settings or Escalate
+      await replaceChallenge(draftChallenge);
+      setActiveChallengeId(draftChallenge.id);
+      setCreatingNew(false);
+      setError(err instanceof Error ? err.message : 'Local Private LLM is unreachable.');
+    } finally {
+      setThinking(false);
+    }
+  };
+
+  const handleLoadVaranasiChallengeSample = () => {
+    setNewTitle('Relocating from Varanasi to Kumudipundi');
+    setNewKind('project');
+    setNewContext(
+      'I am currently staying in Varanasi and planning to shift back to my native place Kumudipundi. Help me identify all dependencies, notice/closure steps, household shifting, two-wheeler handling, and what I need to take care of.',
+    );
+  };
+
+  const handleResolveBubbleAndThinkNext = async () => {
+    if (!activeChallenge) return;
+    const activeBubble = activeChallenge.bubbles.find((b) => !b.resolved);
+    if (!activeBubble) return;
+    if (!bubbleAnswer.trim() && !chosenWorkaround.trim()) {
+      setError('Enter your answer or pick one of the options inside the bubble.');
+      return;
+    }
+
+    setError(null);
+    setThinking(true);
+
+    const resolvedBubbles = activeChallenge.bubbles.map((b) =>
+      b.id === activeBubble.id
+        ? {
+            ...b,
+            answer: bubbleAnswer.trim() || chosenWorkaround.trim(),
+            chosenWorkaround: chosenWorkaround.trim() || undefined,
+            resolved: true,
+          }
+        : b,
+    );
+
+    const updatedChallenge: ChallengeItem = {
+      ...activeChallenge,
+      bubbles: resolvedBubbles,
+      updatedAt: new Date().toISOString(),
+    };
+
+    try {
+      await replaceChallenge(updatedChallenge);
+      setBubbleAnswer('');
+      setChosenWorkaround('');
+
+      const nextBubble = await generateNextReasoningBubble(
+        payload.localLlmConfig,
+        payload.profile,
+        updatedChallenge,
+      );
+      await replaceChallenge({
+        ...updatedChallenge,
+        bubbles: [...resolvedBubbles, nextBubble],
+        updatedAt: new Date().toISOString(),
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Local Private LLM could not generate next bubble.');
+    } finally {
+      setThinking(false);
+    }
+  };
+
+  const handleTriggerFirstBubble = async () => {
+    if (!activeChallenge) return;
+    setError(null);
+    setThinking(true);
+    try {
+      const bubble = await generateNextReasoningBubble(
+        payload.localLlmConfig,
+        payload.profile,
+        activeChallenge,
+      );
+      await replaceChallenge({
+        ...activeChallenge,
+        bubbles: [...activeChallenge.bubbles, bubble],
+        updatedAt: new Date().toISOString(),
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Local Private LLM is unreachable.');
+    } finally {
+      setThinking(false);
+    }
+  };
+
+  const handleProposePaths = async () => {
+    if (!activeChallenge) return;
+    setError(null);
+    setThinking(true);
+    try {
+      // Auto-resolve an open bubble if user typed an answer before clicking Propose Paths
+      const resolvedBubbles = activeChallenge.bubbles.map((b) =>
+        !b.resolved && bubbleAnswer.trim()
+          ? { ...b, answer: bubbleAnswer.trim(), resolved: true }
+          : b,
+      );
+      const interim: ChallengeItem = {
+        ...activeChallenge,
+        bubbles: resolvedBubbles,
+      };
+      const paths = await proposeSolutionPaths(
+        payload.localLlmConfig,
+        payload.profile,
+        interim,
+      );
+      setBubbleAnswer('');
+      setChosenWorkaround('');
+      await replaceChallenge({
+        ...interim,
+        stage: 'choosing_path',
+        proposedPaths: paths,
+        updatedAt: new Date().toISOString(),
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not generate 2/3-way paths locally.');
+    } finally {
+      setThinking(false);
+    }
+  };
+
+  const handleSelectPathAndBuildTasks = async (path: SolutionPathOption) => {
+    if (!activeChallenge) return;
+    setError(null);
+    setThinking(true);
+    try {
+      const tasks = await buildTaskBlueprintForPath(
+        payload.localLlmConfig,
+        payload.profile,
+        activeChallenge,
+        path,
+      );
+      await replaceChallenge({
+        ...activeChallenge,
+        stage: 'blueprint',
+        selectedPathId: path.id,
+        tasks,
+        updatedAt: new Date().toISOString(),
+      });
+      if (tasks.length > 0) {
+        setExpandedTaskIds([tasks[0].id]);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not build task blueprint locally.');
+    } finally {
+      setThinking(false);
+    }
+  };
+
+  const handleConsolidateEscalation = async (record: EscalationRecord) => {
+    if (!activeChallenge) return;
+    const result = await consolidateSuperiorResponseLocally(
+      payload.localLlmConfig,
+      payload.profile,
+      activeChallenge,
+      record,
+    );
+    const fullRecord: EscalationRecord = {
+      ...record,
+      consolidatedSummary: result.consolidatedSummary,
+    };
+    const nextBubbles = [
+      ...activeChallenge.bubbles.map((b) =>
+        !b.resolved ? { ...b, resolved: true, answer: b.answer || 'Escalated to Superior Thought Process' } : b,
+      ),
+      result.followUpBubble,
+    ];
+    await replaceChallenge({
+      ...activeChallenge,
+      stage: 'discovering',
+      escalationHistory: [...activeChallenge.escalationHistory, fullRecord],
+      bubbles: nextBubbles,
+      updatedAt: new Date().toISOString(),
+    });
+  };
+
+  const handleToggleTaskComplete = async (challenge: ChallengeItem, taskId: string) => {
+    const nextTasks = challenge.tasks.map((t) =>
+      t.id === taskId ? { ...t, completed: !t.completed } : t,
+    );
+    await replaceChallenge({ ...challenge, tasks: nextTasks, updatedAt: new Date().toISOString() });
+  };
+
+  const handleToggleTaskDailyFocus = async (challenge: ChallengeItem, taskId: string) => {
+    const nextTasks = challenge.tasks.map((t) =>
+      t.id === taskId ? { ...t, dailyFocus: !t.dailyFocus } : t,
+    );
+    await replaceChallenge({ ...challenge, tasks: nextTasks, updatedAt: new Date().toISOString() });
+  };
+
+  const handleDeleteTask = async (challenge: ChallengeItem, taskId: string) => {
+    const nextTasks = challenge.tasks.filter((t) => t.id !== taskId);
+    await replaceChallenge({ ...challenge, tasks: nextTasks, updatedAt: new Date().toISOString() });
+  };
+
+  const handleStartEditTask = (task: ActionTask) => {
+    setEditingTaskId(task.id);
+    setEditTaskTitle(task.title);
+    setEditTaskStepsText(task.howToSteps.join('\n'));
+  };
+
+  const handleSaveTaskEdit = async (challenge: ChallengeItem, taskId: string) => {
+    const nextSteps = editTaskStepsText
+      .split('\n')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const nextTasks = challenge.tasks.map((t) =>
+      t.id === taskId
+        ? {
+            ...t,
+            title: editTaskTitle.trim() || t.title,
+            howToSteps: nextSteps.length > 0 ? nextSteps : t.howToSteps,
+          }
+        : t,
+    );
+    await replaceChallenge({ ...challenge, tasks: nextTasks, updatedAt: new Date().toISOString() });
+    setEditingTaskId(null);
+  };
+
+  const handleAddCustomTask = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeChallenge || !customTaskTitle.trim()) return;
+    const steps = customTaskHowTo
+      .split('\n')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const newTask: ActionTask = {
+      id: `task-${Date.now()}`,
+      title: customTaskTitle.trim(),
+      phase: 'Custom Addition',
+      priority: 'medium',
+      estimatedTime: '30 mins',
+      howToSteps: steps.length > 0 ? steps : ['Execute step according to your personal schedule.'],
+      workaroundNote: '',
+      completed: false,
+      dailyFocus: true,
+    };
+    await replaceChallenge({
+      ...activeChallenge,
+      tasks: [...activeChallenge.tasks, newTask],
+      updatedAt: new Date().toISOString(),
+    });
+    setCustomTaskTitle('');
+    setCustomTaskHowTo('');
+  };
+
+  const handleDownloadEncryptedVault = () => {
+    const blob = new Blob([JSON.stringify(vaultBlob, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${username}.fbvault.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleExportChallengeMarkdown = (ch: ChallengeItem) => {
+    const lines = [
+      `# ${ch.title}`,
+      '',
+      ch.initialContext,
+      '',
+      '## Action Tasks & How-To Steps',
+      ...ch.tasks.flatMap((t, idx) => [
+        `- [${t.completed ? 'x' : ' '}] **${idx + 1}. ${t.title}** (${t.phase} · ${t.estimatedTime})`,
+        ...t.howToSteps.map((s) => `  - ${s}`),
+        ...(t.workaroundNote ? [`  - Workaround: ${t.workaroundNote}`] : []),
+      ]),
+    ];
+    const blob = new Blob([lines.join('\n')], { type: 'text/markdown' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${ch.title.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.md`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleSaveSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await onUpdatePayload({
+      ...payload,
+      localLlmConfig: llmDraft,
+      fableConfig: fableDraft,
+      updatedAt: new Date().toISOString(),
+    });
+  };
+
+  const handleTestConnection = async () => {
+    setTestingConn(true);
+    const res = await testLocalLlmConnection(llmDraft);
+    setConnectionStatus(res);
+    setTestingConn(false);
+  };
+
+  const handleApplyProfileUpgrade = async (updatedProfile: ProfileDraftState) => {
+    await onUpdatePayload({
+      ...payload,
+      profile: updatedProfile,
+      updatedAt: new Date().toISOString(),
+    });
+  };
+
+  const toggleExpandTask = (taskId: string) => {
+    setExpandedTaskIds((prev) =>
+      prev.includes(taskId) ? prev.filter((id) => id !== taskId) : [...prev, taskId],
+    );
+  };
+
+  const activeBubble = activeChallenge?.bubbles.find((b) => !b.resolved) ?? null;
+  const resolvedBubbles = activeChallenge?.bubbles.filter((b) => b.resolved) ?? [];
+
+  const allDailyTasks = payload.challenges.flatMap((ch) =>
+    ch.tasks.filter((t) => t.dailyFocus).map((task) => ({ challenge: ch, task })),
+  );
+
+  return (
+    <div className="min-h-screen flex flex-col bg-[#F8FAFC] text-[#0F172A]">
+      {/* Top Bar Contract: Zone 1 Wordmark — Zone 2 Views — Zone 3 Corner "Profile Update" button */}
+      <header className="sticky top-0 z-30 bg-white border-b border-slate-200 px-6 py-3.5">
+        <div className="max-w-[1440px] mx-auto flex items-center justify-between gap-8">
+          <span className="text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0">
+            Fresh Breath
+          </span>
+
+          <nav aria-label="Workspace views" className="flex items-center gap-6 text-sm font-medium text-slate-600">
+            <button
+              type="button"
+              onClick={() => setView('challenges')}
+              className={`whitespace-nowrap shrink-0 pb-0.5 transition-colors cursor-pointer ${
+                view === 'challenges'
+                  ? 'text-teal-800 border-b-2 border-teal-700'
+                  : 'hover:text-slate-900 border-b-2 border-transparent'
+              }`}
+            >
+              Challenges
+            </button>
+            <button
+              type="button"
+              onClick={() => setView('daily')}
+              className={`whitespace-nowrap shrink-0 pb-0.5 transition-colors cursor-pointer ${
+                view === 'daily'
+                  ? 'text-teal-800 border-b-2 border-teal-700'
+                  : 'hover:text-slate-900 border-b-2 border-transparent'
+              }`}
+            >
+              Daily Focus ({allDailyTasks.filter((x) => !x.task.completed).length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setView('settings')}
+              className={`whitespace-nowrap shrink-0 pb-0.5 transition-colors cursor-pointer ${
+                view === 'settings'
+                  ? 'text-teal-800 border-b-2 border-teal-700'
+                  : 'hover:text-slate-900 border-b-2 border-transparent'
+              }`}
+            >
+              Local LLM Setup
+            </button>
+          </nav>
+
+          {/* Corner Profile Update Button */}
+          <div className="shrink-0">
+            <button
+              type="button"
+              onClick={() => setShowProfileUpdateModal(true)}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <UserCog className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Profile Update</span>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <main className="flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 py-6">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          {/* Left Navigation Rail */}
+          <aside className="lg:col-span-3 flex flex-col gap-4 lg:sticky lg:top-20">
+            <div className="bg-white border border-slate-200 rounded-xl p-4 flex flex-col gap-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="text-xs font-semibold text-slate-800">
+                  Vault · {username}
+                </div>
+                <span className="text-[11px] font-mono text-teal-800">
+                  {savingVault ? 'Encrypting...' : 'Encrypted'}
+                </span>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setView('challenges');
+                  setCreatingNew(true);
+                  setError(null);
+                }}
+                className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>New Challenge</span>
+              </button>
+            </div>
+
+            {/* Challenges List */}
+            <div className="bg-white border border-slate-200 rounded-xl p-3 flex flex-col gap-1">
+              <div className="px-2 py-1 text-xs font-semibold text-slate-500">
+                Your Challenges ({payload.challenges.length})
+              </div>
+              {payload.challenges.length === 0 ? (
+                <div className="px-2 py-3 text-xs text-slate-400">
+                  No challenges yet. Start one to open your first reasoning bubble.
+                </div>
+              ) : (
+                payload.challenges.map((ch) => {
+                  const selected = view === 'challenges' && !creatingNew && activeChallengeId === ch.id;
+                  return (
+                    <button
+                      key={ch.id}
+                      type="button"
+                      onClick={() => {
+                        setView('challenges');
+                        setCreatingNew(false);
+                        setActiveChallengeId(ch.id);
+                        setError(null);
+                      }}
+                      className={`w-full text-left px-2.5 py-2 rounded-lg text-xs transition-colors cursor-pointer ${
+                        selected ? 'bg-teal-50 text-teal-950 font-semibold' : 'text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      <div className="truncate">{ch.title}</div>
+                      <div className="text-[11px] text-slate-500 mt-0.5">
+                        {ch.kind === 'daily' ? 'Daily' : 'Project'} ·{' '}
+                        {ch.stage === 'discovering'
+                          ? `${ch.bubbles.filter((b) => b.resolved).length} bubbles`
+                          : ch.stage === 'choosing_path'
+                            ? `${ch.proposedPaths.length} paths`
+                            : `${ch.tasks.filter((t) => t.completed).length}/${ch.tasks.length} tasks`}
+                      </div>
+                    </button>
+                  );
+                })
+              )}
+            </div>
+
+            {/* Private LLM Quick Card + Vault Controls */}
+            <div className="bg-white border border-slate-200 rounded-xl p-4 flex flex-col gap-2.5 text-xs">
+              <div className="font-semibold text-slate-800 flex items-center gap-1.5">
+                <Server className="w-3.5 h-3.5 text-teal-800" aria-hidden="true" />
+                <span>Private Local LLM</span>
+              </div>
+              <div className="text-slate-600 font-mono text-[11px] truncate">
+                {payload.localLlmConfig.model} · {payload.localLlmConfig.baseUrl}
+              </div>
+              <button
+                type="button"
+                onClick={() => setView('settings')}
+                className="text-left text-teal-800 hover:underline font-medium cursor-pointer"
+              >
+                Configure or Test Local LLM
+              </button>
+
+              <div className="pt-2 mt-1 border-t border-slate-100 flex flex-col gap-1.5">
+                <button
+                  type="button"
+                  onClick={handleDownloadEncryptedVault}
+                  className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 border border-slate-200 hover:bg-slate-50 rounded-lg cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Backup .fbvault File</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={onLockVault}
+                  className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-50 rounded-lg cursor-pointer"
+                >
+                  <Lock className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Lock Vault & Log Out</span>
+                </button>
+              </div>
+            </div>
+          </aside>
+
+          {/* Main Workspace Area */}
+          <section className="lg:col-span-9 flex flex-col gap-5">
+            {error && (
+              <div className="rounded-xl bg-red-50 border border-red-200 px-4 py-3 text-xs text-red-900 flex items-start justify-between gap-3">
+                <div>{error}</div>
+                <button
+                  type="button"
+                  onClick={() => setView('settings')}
+                  className="font-semibold underline whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  Open Local LLM Setup
+                </button>
+              </div>
+            )}
+
+            {view === 'challenges' && (creatingNew || !activeChallenge) && (
+              <div className="bg-white border border-slate-200 rounded-xl p-6 max-w-3xl">
+                <div className="flex flex-wrap items-center justify-between gap-3 mb-2">
+                  <div className="text-xs font-medium text-slate-500">
+                    Tier 1 · Local Private LLM First Contact
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleLoadVaranasiChallengeSample}
+                    className="inline-flex items-center gap-1.5 text-xs font-medium text-teal-800 hover:underline cursor-pointer"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Try Varanasi → Kumudipundi Example</span>
+                  </button>
+                </div>
+
+                <h1 className="text-2xl font-bold text-slate-900 text-balance mb-1.5">
+                  What challenge or plan are you working through?
+                </h1>
+                <p className="text-sm text-slate-600 mb-5">
+                  Your Local Private LLM already knows your decrypted profile and will begin asking conversational bubble questions to map dependencies and workarounds.
+                </p>
+
+                <form onSubmit={handleCreateChallenge} className="flex flex-col gap-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div className="sm:col-span-2">
+                      <label htmlFor="ch-title" className="block text-xs font-semibold text-slate-700 mb-1.5">
+                        Challenge or Goal Title
+                      </label>
+                      <input
+                        id="ch-title"
+                        type="text"
+                        required
+                        value={newTitle}
+                        onChange={(e) => setNewTitle(e.target.value)}
+                        placeholder="e.g., Relocating from Varanasi to Kumudipundi"
+                        className="w-full rounded-lg border border-slate-200 bg-slate-50/50 px-3.5 py-2.5 text-sm text-slate-900 focus:bg-white focus:border-teal-700 focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="ch-kind" className="block text-xs font-semibold text-slate-700 mb-1.5">
+                        Category
+                      </label>
+                      <select
+                        id="ch-kind"
+                        value={newKind}
+                        onChange={(e) => setNewKind(e.target.value as ChallengeKind)}
+                        className="w-full rounded-lg border border-slate-200 bg-slate-50/50 px-3 py-2.5 text-sm text-slate-900 focus:bg-white focus:border-teal-700 focus:outline-none"
+                      >
+                        <option value="project">Life / Project Plan</option>
+                        <option value="daily">Daily Challenge</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label htmlFor="ch-context" className="block text-xs font-semibold text-slate-700 mb-1.5">
+                      Describe your situation in detail
+                    </label>
+                    <textarea
+                      id="ch-context"
+                      rows={4}
+                      required
+                      value={newContext}
+                      onChange={(e) => setNewContext(e.target.value)}
+                      placeholder="Explain what you want to accomplish, what feels complicated, or any deadline..."
+                      className="w-full rounded-lg border border-slate-200 bg-slate-50/50 px-3.5 py-2.5 text-sm text-slate-900 focus:bg-white focus:border-teal-700 focus:outline-none"
+                    />
+                  </div>
+
+                  <div className="flex items-center justify-end gap-3">
+                    {payload.challenges.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setCreatingNew(false)}
+                        className="px-4 py-2 text-xs font-medium text-slate-600 hover:text-slate-900 cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                    )}
+                    <button
+                      type="submit"
+                      disabled={thinking}
+                      className="inline-flex items-center gap-2 px-5 py-2.5 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-50 rounded-lg transition-colors cursor-pointer"
+                    >
+                      <span>{thinking ? 'Private LLM Thinking...' : 'Start Private Bubble Reasoning'}</span>
+                      <ArrowRight className="w-4 h-4" aria-hidden="true" />
+                    </button>
+                  </div>
+                </form>
+              </div>
+            )}
+
+            {view === 'challenges' && !creatingNew && activeChallenge && (
+              <div className="flex flex-col gap-5 max-w-4xl">
+                {/* Active Challenge Header */}
+                <div className="bg-white border border-slate-200 rounded-xl p-6">
+                  <div className="flex flex-wrap items-start justify-between gap-4">
+                    <div>
+                      <div className="text-xs font-medium text-slate-500 mb-1">
+                        {activeChallenge.kind === 'daily' ? 'Daily Challenge' : 'Life / Project Plan'} ·{' '}
+                        {resolvedBubbles.length} resolved bubble(s) ·{' '}
+                        {activeChallenge.escalationHistory.length} escalation(s)
+                      </div>
+                      <h1 className="text-xl font-bold text-slate-900 text-balance">
+                        {activeChallenge.title}
+                      </h1>
+                      <p className="text-sm text-slate-600 mt-1.5 leading-relaxed">
+                        {activeChallenge.initialContext}
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setEscalationGoalNote('')}
+                        className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-amber-900 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+                      >
+                        <AlertTriangle className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>Escalate to Superior Thought</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={thinking}
+                        onClick={handleProposePaths}
+                        className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-teal-900 bg-teal-50 hover:bg-teal-100 border border-teal-200 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+                      >
+                        <GitBranch className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>Propose 2/3-Way Paths</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Consolidated External Insights Log (if any) */}
+                {activeChallenge.escalationHistory.map((esc, idx) => (
+                  <div
+                    key={esc.id}
+                    className="bg-white border border-amber-200 rounded-xl p-4 text-xs flex flex-col gap-1.5"
+                  >
+                    <div className="font-semibold text-amber-900">
+                      Superior Thought Consolidation #{idx + 1} · {esc.provider === 'gemini' ? 'Gemini' : 'Fable'}
+                    </div>
+                    <div className="text-slate-700 leading-relaxed">
+                      {esc.consolidatedSummary || esc.responseText.slice(0, 320)}
+                    </div>
+                  </div>
+                ))}
+
+                {/* Resolved Bubble Stack */}
+                {resolvedBubbles.length > 0 && (
+                  <div className="flex flex-col gap-2">
+                    <div className="text-xs font-semibold text-slate-500 px-1">
+                      Resolved Context Bubbles ({resolvedBubbles.length})
+                    </div>
+                    {resolvedBubbles.map((b, idx) => (
+                      <div
+                        key={b.id}
+                        className="bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-xs flex flex-col gap-1"
+                      >
+                        <div className="flex items-center justify-between gap-2 text-slate-500">
+                          <span className="font-mono">Bubble {String(idx + 1).padStart(2, '0')} · Resolved</span>
+                          <span>{b.source === 'consolidated' ? 'Consolidated locally' : 'Local Private LLM'}</span>
+                        </div>
+                        <div className="font-semibold text-slate-800">{b.question}</div>
+                        <div className="text-teal-800 font-medium">
+                          Your answer: {b.answer}
+                          {b.chosenWorkaround ? ` · Workaround: ${b.chosenWorkaround}` : ''}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {/* Active Reasoning Bubble Card */}
+                {activeChallenge.stage === 'discovering' && activeBubble && (
+                  <div className="bg-white border border-teal-700/40 rounded-xl p-6 flex flex-col gap-4">
+                    <div className="flex items-center justify-between gap-2 text-xs text-slate-500">
+                      <span className="font-semibold text-teal-800">
+                        {activeBubble.source === 'consolidated'
+                          ? 'Consolidated Reasoning Bubble · Private Local LLM'
+                          : 'Active Reasoning Bubble · Private Local LLM'}
+                      </span>
+                      <span>Answer to resolve & think deeper</span>
+                    </div>
+
+                    <div>
+                      <h2 className="text-lg font-bold text-slate-900 leading-snug">
+                        {activeBubble.question}
+                      </h2>
+                      <p className="text-xs text-slate-500 mt-1 leading-relaxed">
+                        {activeBubble.rationale}
+                      </p>
+                    </div>
+
+                    {activeBubble.options.length > 0 && (
+                      <div>
+                        <div className="text-xs font-semibold text-slate-700 mb-2">
+                          Quick Options (click to select or customize below)
+                        </div>
+                        <div className="flex flex-wrap gap-2">
+                          {activeBubble.options.map((opt) => {
+                            const selected = bubbleAnswer === opt;
+                            return (
+                              <button
+                                key={opt}
+                                type="button"
+                                onClick={() => setBubbleAnswer(opt)}
+                                className={`px-3.5 py-2 rounded-lg border text-xs transition-colors cursor-pointer ${
+                                  selected
+                                    ? 'border-teal-700 bg-teal-50 text-teal-950 font-semibold'
+                                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                                }`}
+                              >
+                                {opt}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    {activeBubble.workarounds.length > 0 && (
+                      <div>
+                        <div className="text-xs font-semibold text-slate-700 mb-2">
+                          Suggested Workarounds
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          {activeBubble.workarounds.map((w) => {
+                            const selected = chosenWorkaround === w;
+                            return (
+                              <button
+                                key={w}
+                                type="button"
+                                onClick={() => setChosenWorkaround(selected ? '' : w)}
+                                className={`text-left px-3.5 py-2.5 rounded-lg border text-xs leading-relaxed transition-colors cursor-pointer ${
+                                  selected
+                                    ? 'border-teal-700 bg-teal-50/70 text-teal-950 font-medium'
+                                    : 'border-slate-200 bg-slate-50/60 text-slate-700 hover:bg-slate-100/70'
+                                }`}
+                              >
+                                {w}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    {activeBubble.suggestEscalation && (
+                      <div className="rounded-lg bg-amber-50 border border-amber-200 p-3.5 flex flex-wrap items-center justify-between gap-3">
+                        <div className="text-xs text-amber-950">
+                          <span className="font-semibold">Do you want to escalate to Superior Thought Process? </span>
+                          <span>{activeBubble.escalationReason || 'Live external lookup could strengthen this decision.'}</span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setEscalationGoalNote(activeBubble.escalationReason || activeBubble.question)
+                          }
+                          className="px-3 py-1.5 text-xs font-semibold text-white bg-amber-700 hover:bg-amber-800 rounded-md whitespace-nowrap cursor-pointer"
+                        >
+                          Yes, Prepare Escalation
+                        </button>
+                      </div>
+                    )}
+
+                    <div className="flex flex-col gap-2.5 pt-2 border-t border-slate-100">
+                      <textarea
+                        rows={2}
+                        value={bubbleAnswer}
+                        onChange={(e) => setBubbleAnswer(e.target.value)}
+                        placeholder="Type your detailed answer inside this bubble..."
+                        className="w-full rounded-lg border border-slate-200 bg-slate-50/50 px-3.5 py-2.5 text-sm text-slate-900 focus:bg-white focus:border-teal-700 focus:outline-none"
+                      />
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <button
+                          type="button"
+                          disabled={thinking}
+                          onClick={handleProposePaths}
+                          className="text-xs font-medium text-teal-800 hover:underline cursor-pointer"
+                        >
+                          Path is clear — propose 2 or 3 solution paths now
+                        </button>
+                        <button
+                          type="button"
+                          disabled={thinking}
+                          onClick={handleResolveBubbleAndThinkNext}
+                          className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-50 rounded-lg transition-colors cursor-pointer"
+                        >
+                          <span>{thinking ? 'Thinking Locally...' : 'Resolve Bubble & Think Next'}</span>
+                          <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* Recovery trigger if a challenge was created while local LLM was offline */}
+                {activeChallenge.stage === 'discovering' && !activeBubble && (
+                  <div className="bg-white border border-slate-200 rounded-xl p-6 text-center flex flex-col items-center gap-3">
+                    <div className="text-sm font-semibold text-slate-900">
+                      Ready to start or continue bubble reasoning
+                    </div>
+                    <p className="text-xs text-slate-500 max-w-md">
+                      Once your Local Private LLM is connected, click below to generate your next contextual bubble.
+                    </p>
+                    <button
+                      type="button"
+                      disabled={thinking}
+                      onClick={handleTriggerFirstBubble}
+                      className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-lg cursor-pointer"
+                    >
+                      <span>{thinking ? 'Thinking Locally...' : 'Generate Reasoning Bubble'}</span>
+                    </button>
+                  </div>
+                )}
+
+                {/* 2-Way / 3-Way Solution Path Selection */}
+                {activeChallenge.stage === 'choosing_path' && (
+                  <div className="flex flex-col gap-4">
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <h2 className="text-lg font-bold text-slate-900">
+                          Proposed 2-Way / 3-Way Solution Paths
+                        </h2>
+                        <p className="text-xs text-slate-500">
+                          Compare trade-offs and choose one path to expand into step-by-step &ldquo;how to do it&rdquo; tasks.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          replaceChallenge({ ...activeChallenge, stage: 'discovering' })
+                        }
+                        className="text-xs font-medium text-slate-600 hover:text-slate-900 cursor-pointer"
+                      >
+                        Back to Bubbles
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                      {activeChallenge.proposedPaths.map((path) => (
+                        <div
+                          key={path.id}
+                          className="bg-white border border-slate-200 rounded-xl p-5 flex flex-col justify-between gap-4"
+                        >
+                          <div className="flex flex-col gap-2.5">
+                            <div className="text-xs font-mono text-slate-500">
+                              {path.timeline} · {path.effortLevel} effort
+                            </div>
+                            <h3 className="text-base font-bold text-slate-900">{path.label}</h3>
+                            <p className="text-xs text-slate-600 leading-relaxed">{path.summary}</p>
+
+                            {path.tradeOffs.length > 0 && (
+                              <div className="pt-2 border-t border-slate-100">
+                                <div className="text-[11px] font-semibold text-slate-700 mb-1">
+                                  Trade-offs
+                                </div>
+                                <ul className="text-xs text-slate-600 space-y-1">
+                                  {path.tradeOffs.map((t, i) => (
+                                    <li key={i}>· {t}</li>
+                                  ))}
+                                </ul>
+                              </div>
+                            )}
+
+                            {path.workarounds.length > 0 && (
+                              <div className="pt-2 border-t border-slate-100">
+                                <div className="text-[11px] font-semibold text-slate-700 mb-1">
+                                  Workarounds
+                                </div>
+                                <ul className="text-xs text-slate-600 space-y-1">
+                                  {path.workarounds.map((w, i) => (
+                                    <li key={i}>· {w}</li>
+                                  ))}
+                                </ul>
+                              </div>
+                            )}
+                          </div>
+
+                          <button
+                            type="button"
+                            disabled={thinking}
+                            onClick={() => handleSelectPathAndBuildTasks(path)}
+                            className="w-full px-3.5 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-50 rounded-lg transition-colors cursor-pointer"
+                          >
+                            {thinking ? 'Building Tasks...' : 'Select Path & Build How-To Tasks'}
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Actionable Task & "How Each Task Can Be Done" Blueprint */}
+                {activeChallenge.stage === 'blueprint' && (
+                  <div className="bg-white border border-slate-200 rounded-xl p-6 flex flex-col gap-4">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <h2 className="text-lg font-bold text-slate-900">
+                          Execution Blueprint · How Each Task Can Be Done
+                        </h2>
+                        <p className="text-xs text-slate-500">
+                          Modify any step, toggle Daily Focus stars, or export as Markdown.
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-3">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            replaceChallenge({ ...activeChallenge, stage: 'choosing_path' })
+                          }
+                          className="text-xs font-medium text-slate-600 hover:text-slate-900 cursor-pointer"
+                        >
+                          Switch Path
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleExportChallengeMarkdown(activeChallenge)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 border border-slate-200 hover:bg-slate-50 rounded-lg cursor-pointer"
+                        >
+                          <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>Export Markdown</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="divide-y divide-slate-200 border border-slate-200 rounded-xl">
+                      {activeChallenge.tasks.map((task, idx) => {
+                        const expanded = expandedTaskIds.includes(task.id);
+                        const isEditing = editingTaskId === task.id;
+                        return (
+                          <div key={task.id} className="p-4 flex flex-col gap-2.5">
+                            <div className="flex items-start justify-between gap-3">
+                              <div className="flex items-start gap-2.5">
+                                <button
+                                  type="button"
+                                  onClick={() => handleToggleTaskComplete(activeChallenge, task.id)}
+                                  aria-label={`Mark ${task.title} complete`}
+                                  className="mt-0.5 text-teal-700 cursor-pointer"
+                                >
+                                  {task.completed ? (
+                                    <CheckSquare className="w-4 h-4" />
+                                  ) : (
+                                    <Square className="w-4 h-4 text-slate-400" />
+                                  )}
+                                </button>
+                                <div>
+                                  <div
+                                    className={`text-sm font-semibold ${
+                                      task.completed ? 'line-through text-slate-400' : 'text-slate-900'
+                                    }`}
+                                  >
+                                    {String(idx + 1).padStart(2, '0')}. {task.title}
+                                  </div>
+                                  <div className="text-xs text-slate-500 mt-0.5 font-mono tabular-nums">
+                                    {task.phase} · {task.estimatedTime} · {task.priority} priority
+                                  </div>
+                                </div>
+                              </div>
+
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => handleToggleTaskDailyFocus(activeChallenge, task.id)}
+                                  title="Pin to Daily Focus"
+                                  className={`p-1.5 rounded-md cursor-pointer ${
+                                    task.dailyFocus ? 'text-amber-600' : 'text-slate-400 hover:text-slate-700'
+                                  }`}
+                                >
+                                  <Star className="w-4 h-4" fill={task.dailyFocus ? 'currentColor' : 'none'} />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleStartEditTask(task)}
+                                  title="Edit task & steps"
+                                  className="p-1.5 text-slate-400 hover:text-slate-800 rounded-md cursor-pointer"
+                                >
+                                  <Edit3 className="w-4 h-4" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteTask(activeChallenge, task.id)}
+                                  title="Remove task"
+                                  className="p-1.5 text-slate-400 hover:text-red-600 rounded-md cursor-pointer"
+                                >
+                                  <Trash2 className="w-4 h-4" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => toggleExpandTask(task.id)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-teal-800 hover:bg-teal-50 rounded-md cursor-pointer"
+                                >
+                                  <span>How to do it</span>
+                                  {expanded ? (
+                                    <ChevronDown className="w-3.5 h-3.5" />
+                                  ) : (
+                                    <ChevronRight className="w-3.5 h-3.5" />
+                                  )}
+                                </button>
+                              </div>
+                            </div>
+
+                            {isEditing && (
+                              <div className="bg-slate-50 border border-slate-200 rounded-lg p-3.5 flex flex-col gap-2.5">
+                                <input
+                                  type="text"
+                                  value={editTaskTitle}
+                                  onChange={(e) => setEditTaskTitle(e.target.value)}
+                                  className="w-full rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-900"
+                                />
+                                <textarea
+                                  rows={4}
+                                  value={editTaskStepsText}
+                                  onChange={(e) => setEditTaskStepsText(e.target.value)}
+                                  placeholder="One how-to step per line..."
+                                  className="w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-xs text-slate-800"
+                                />
+                                <div className="flex justify-end gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => setEditingTaskId(null)}
+                                    className="px-3 py-1 text-xs text-slate-600 cursor-pointer"
+                                  >
+                                    Cancel
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleSaveTaskEdit(activeChallenge, task.id)}
+                                    className="px-3 py-1 text-xs font-semibold text-white bg-teal-700 rounded-md cursor-pointer"
+                                  >
+                                    Save Changes
+                                  </button>
+                                </div>
+                              </div>
+                            )}
+
+                            {expanded && !isEditing && (
+                              <div className="ml-6 pl-3 border-l border-slate-200 flex flex-col gap-2">
+                                <ol className="list-decimal list-inside text-xs text-slate-700 space-y-1.5 leading-relaxed">
+                                  {task.howToSteps.map((stepText, sIdx) => (
+                                    <li key={sIdx}>{stepText}</li>
+                                  ))}
+                                </ol>
+                                {task.workaroundNote && (
+                                  <div className="text-xs text-amber-900 bg-amber-50/70 rounded-md px-3 py-2">
+                                    <span className="font-semibold">Workaround: </span>
+                                    {task.workaroundNote}
+                                  </div>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    {/* Add Custom Task Form */}
+                    <form onSubmit={handleAddCustomTask} className="pt-2 flex flex-col gap-2">
+                      <div className="text-xs font-semibold text-slate-700">Add Custom Task</div>
+                      <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                        <input
+                          type="text"
+                          value={customTaskTitle}
+                          onChange={(e) => setCustomTaskTitle(e.target.value)}
+                          placeholder="Task title"
+                          className="sm:col-span-5 rounded-lg border border-slate-200 px-3 py-2 text-xs"
+                        />
+                        <input
+                          type="text"
+                          value={customTaskHowTo}
+                          onChange={(e) => setCustomTaskHowTo(e.target.value)}
+                          placeholder="How to do it (step summary)"
+                          className="sm:col-span-5 rounded-lg border border-slate-200 px-3 py-2 text-xs"
+                        />
+                        <button
+                          type="submit"
+                          className="sm:col-span-2 px-3 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg cursor-pointer"
+                        >
+                          Add Task
+                        </button>
+                      </div>
+                    </form>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {view === 'daily' && (
+              <div className="bg-white border border-slate-200 rounded-xl p-6 max-w-4xl flex flex-col gap-4">
+                <div>
+                  <h1 className="text-xl font-bold text-slate-900">Daily Focus Checklist</h1>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Pinned tasks across all your active challenges, each with expandable how-to steps.
+                  </p>
+                </div>
+
+                {allDailyTasks.length === 0 ? (
+                  <div className="py-10 text-center text-sm text-slate-500">
+                    No tasks pinned to Daily Focus yet. Create a challenge and generate an execution blueprint, or star any task to pin it here.
+                  </div>
+                ) : (
+                  <div className="divide-y divide-slate-200 border border-slate-200 rounded-xl">
+                    {allDailyTasks.map(({ challenge, task }) => {
+                      const expanded = expandedTaskIds.includes(task.id);
+                      return (
+                        <div key={task.id} className="p-4 flex flex-col gap-2">
+                          <div className="flex items-start justify-between gap-3">
+                            <div className="flex items-start gap-2.5">
+                              <button
+                                type="button"
+                                onClick={() => handleToggleTaskComplete(challenge, task.id)}
+                                className="mt-0.5 text-teal-700 cursor-pointer"
+                              >
+                                {task.completed ? (
+                                  <CheckSquare className="w-4 h-4" />
+                                ) : (
+                                  <Square className="w-4 h-4 text-slate-400" />
+                                )}
+                              </button>
+                              <div>
+                                <div
+                                  className={`text-sm font-semibold ${
+                                    task.completed ? 'line-through text-slate-400' : 'text-slate-900'
+                                  }`}
+                                >
+                                  {task.title}
+                                </div>
+                                <div className="text-xs text-slate-500 mt-0.5">
+                                  {challenge.title} · {task.estimatedTime}
+                                </div>
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => toggleExpandTask(task.id)}
+                              className="text-xs font-medium text-teal-800 hover:underline cursor-pointer"
+                            >
+                              {expanded ? 'Hide steps' : 'How to do it'}
+                            </button>
+                          </div>
+
+                          {expanded && (
+                            <ol className="ml-6 list-decimal list-inside text-xs text-slate-700 space-y-1">
+                              {task.howToSteps.map((s, idx) => (
+                                <li key={idx}>{s}</li>
+                              ))}
+                            </ol>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {view === 'settings' && (
+              <form
+                onSubmit={handleSaveSettings}
+                className="bg-white border border-slate-200 rounded-xl p-6 max-w-3xl flex flex-col gap-5"
+              >
+                <div>
+                  <h1 className="text-xl font-bold text-slate-900">
+                    Private Local LLM & Outbound Endpoint Settings
+                  </h1>
+                  <p className="text-xs text-slate-500 mt-1 leading-relaxed">
+                    Your Local Private LLM is always the first point of contact for bubbles, Profile Update parsing, and consolidation. Start Ollama locally with{' '}
+                    <code className="font-mono bg-slate-100 px-1.5 py-0.5 rounded text-slate-800">
+                      OLLAMA_ORIGINS=&quot;*&quot; ollama serve
+                    </code>{' '}
+                    so your browser can talk to it directly.
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label htmlFor="llm-type" className="block text-xs font-semibold text-slate-700 mb-1.5">
+                      Local Runtime Type
+                    </label>
+                    <select
+                      id="llm-type"
+                      value={llmDraft.providerType}
+                      onChange={(e) =>
+                        setLlmDraft({
+                          ...llmDraft,
+                          providerType: e.target.value as 'ollama' | 'openai-compatible',
+                        })
+                      }
+                      className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900"
+                    >
+                      <option value="ollama">Ollama (localhost:11434)</option>
+                      <option value="openai-compatible">LM Studio / OpenAI-Compatible Local</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label htmlFor="llm-url" className="block text-xs font-semibold text-slate-700 mb-1.5">
+                      Local Endpoint URL
+                    </label>
+                    <input
+                      id="llm-url"
+                      type="text"
+                      value={llmDraft.baseUrl}
+                      onChange={(e) => setLlmDraft({ ...llmDraft, baseUrl: e.target.value })}
+                      placeholder="http://localhost:11434"
+                      className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono text-slate-900"
+                    />
+                  </div>
+
+                  <div className="sm:col-span-2">
+                    <label htmlFor="llm-model" className="block text-xs font-semibold text-slate-700 mb-1.5">
+                      Local Model Name
+                    </label>
+                    <input
+                      id="llm-model"
+                      type="text"
+                      value={llmDraft.model}
+                      onChange={(e) => setLlmDraft({ ...llmDraft, model: e.target.value })}
+                      placeholder="llama3.2"
+                      className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono text-slate-900"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-3">
+                  <button
+                    type="button"
+                    disabled={testingConn}
+                    onClick={handleTestConnection}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-teal-900 bg-teal-50 hover:bg-teal-100 border border-teal-200 rounded-lg cursor-pointer"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${testingConn ? 'animate-spin' : ''}`} />
+                    <span>{testingConn ? 'Testing...' : 'Test Local Connection'}</span>
+                  </button>
+                  {connectionStatus && (
+                    <span
+                      className={`text-xs font-medium ${
+                        connectionStatus.ok ? 'text-teal-800' : 'text-red-700'
+                      }`}
+                    >
+                      {connectionStatus.message}
+                    </span>
+                  )}
+                </div>
+
+                {connectionStatus?.models && connectionStatus.models.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {connectionStatus.models.map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        onClick={() => setLlmDraft({ ...llmDraft, model: m })}
+                        className={`px-2.5 py-1 rounded-md border text-xs font-mono cursor-pointer ${
+                          llmDraft.model === m
+                            ? 'border-teal-700 bg-teal-50 text-teal-950'
+                            : 'border-slate-200 bg-slate-50 text-slate-700'
+                        }`}
+                      >
+                        {m}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                <div className="pt-4 border-t border-slate-200 flex flex-col gap-3">
+                  <div>
+                    <h2 className="text-sm font-bold text-slate-900">
+                      Optional Secondary Outbound Provider (Fable)
+                    </h2>
+                    <p className="text-xs text-slate-500">
+                      Gemini is already wired on the server for Superior Thought escalations. Configure Fable here if you also want to route scrubbed escalations to a second public OpenAI-compatible endpoint.
+                    </p>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <input
+                      type="text"
+                      value={fableDraft.endpointUrl}
+                      onChange={(e) => setFableDraft({ ...fableDraft, endpointUrl: e.target.value })}
+                      placeholder="https://api.example.com/v1/chat/completions"
+                      className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-mono"
+                    />
+                    <input
+                      type="text"
+                      value={fableDraft.model}
+                      onChange={(e) => setFableDraft({ ...fableDraft, model: e.target.value })}
+                      placeholder="Fable model ID"
+                      className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-mono"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex justify-end">
+                  <button
+                    type="submit"
+                    disabled={savingVault}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-lg cursor-pointer"
+                  >
+                    <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>{savingVault ? 'Encrypting & Saving...' : 'Save Settings to Encrypted Vault'}</span>
+                  </button>
+                </div>
+              </form>
+            )}
+          </section>
+        </div>
+      </main>
+
+      {/* Corner "Profile Update" Modal */}
+      {showProfileUpdateModal && (
+        <ProfileUpdateModal
+          profile={payload.profile}
+          localLlmConfig={payload.localLlmConfig}
+          saving={savingVault}
+          onClose={() => setShowProfileUpdateModal(false)}
+          onApplyUpgrade={handleApplyProfileUpgrade}
+        />
+      )}
+
+      {/* Transparent Outbound Escalation Gate Modal */}
+      {escalationGoalNote !== null && activeChallenge && (
+        <EscalationGateModal
+          token={token}
+          challenge={activeChallenge}
+          profile={payload.profile}
+          localLlmConfig={payload.localLlmConfig}
+          fableConfig={payload.fableConfig}
+          initialGoalNote={escalationGoalNote}
+          onClose={() => setEscalationGoalNote(null)}
+          onConsolidate={handleConsolidateEscalation}
+        />
+      )}
+    </div>
+  );
+};

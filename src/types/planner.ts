@@ -1,0 +1,93 @@
+import { ProfileDraftState } from './profile';
+
+export type ChallengeKind = 'daily' | 'project';
+export type ChallengeStage = 'discovering' | 'choosing_path' | 'blueprint';
+
+export interface ReasoningBubble {
+  id: string;
+  question: string;
+  rationale: string;
+  options: string[];
+  workarounds: string[];
+  answer: string;
+  chosenWorkaround?: string;
+  resolved: boolean;
+  suggestEscalation?: boolean;
+  escalationReason?: string;
+  source: 'local' | 'consolidated';
+  createdAt: string;
+}
+
+export interface SolutionPathOption {
+  id: string;
+  label: string;
+  summary: string;
+  timeline: string;
+  effortLevel: 'Low' | 'Balanced' | 'Intensive';
+  tradeOffs: string[];
+  workarounds: string[];
+}
+
+export interface ActionTask {
+  id: string;
+  title: string;
+  phase: string;
+  priority: 'high' | 'medium' | 'low';
+  estimatedTime: string;
+  howToSteps: string[];
+  workaroundNote: string;
+  completed: boolean;
+  dailyFocus: boolean;
+}
+
+export interface GroundingLink {
+  uri: string;
+  title: string;
+}
+
+export interface EscalationRecord {
+  id: string;
+  provider: 'gemini' | 'fable';
+  literalPrompt: string;
+  responseText: string;
+  groundingLinks: GroundingLink[];
+  consolidatedSummary?: string;
+  createdAt: string;
+}
+
+export interface ChallengeItem {
+  id: string;
+  title: string;
+  initialContext: string;
+  kind: ChallengeKind;
+  stage: ChallengeStage;
+  bubbles: ReasoningBubble[];
+  escalationHistory: EscalationRecord[];
+  proposedPaths: SolutionPathOption[];
+  selectedPathId?: string;
+  tasks: ActionTask[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface LocalLlmConfig {
+  providerType: 'ollama' | 'openai-compatible';
+  baseUrl: string;
+  model: string;
+}
+
+export interface FableConfig {
+  endpointUrl: string;
+  model: string;
+}
+
+export interface EncryptedVaultPayload {
+  version: 1;
+  username: string;
+  profileCompleted: boolean;
+  profile: ProfileDraftState;
+  challenges: ChallengeItem[];
+  localLlmConfig: LocalLlmConfig;
+  fableConfig: FableConfig;
+  updatedAt: string;
+}
