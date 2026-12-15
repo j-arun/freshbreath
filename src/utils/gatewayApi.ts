@@ -105,6 +105,21 @@ export async function logoutVaultOnServer(token: string): Promise<void> {
   }).catch(() => {});
 }
 
+export async function deleteVaultOnServer(token: string, passphrase: string): Promise<void> {
+  const res = await fetch('/api/vault', {
+    method: 'DELETE',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({ passphrase }),
+  });
+  const data = (await res.json()) as { error?: string; deleted?: boolean };
+  if (!res.ok || !data.deleted) {
+    throw new Error(data.error || 'Could not delete profile and encrypted vault.');
+  }
+}
+
 export async function escalateToSuperiorThought(
   token: string,
   params: {

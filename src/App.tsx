@@ -4,7 +4,7 @@ import { OneTimeProfileSetup } from './components/OneTimeProfileSetup';
 import { PlannerWorkspace } from './components/PlannerWorkspace';
 import { EncryptedVaultPayload } from './types/planner';
 import { ProfileDraftState } from './types/profile';
-import { logoutVaultOnServer, saveVaultToServer } from './utils/gatewayApi';
+import { deleteVaultOnServer, logoutVaultOnServer, saveVaultToServer } from './utils/gatewayApi';
 import { reencryptVaultBlobWithMasterKey, WrappedVaultBlob } from './utils/vaultCrypto';
 
 interface ActiveSession {
@@ -67,6 +67,19 @@ export default function App() {
     setSetupError(null);
   };
 
+  const handleDeleteVault = async (passphrase: string) => {
+    if (!session) return;
+    await deleteVaultOnServer(session.token, passphrase);
+    try {
+      localStorage.removeItem('fresh_breath_profile_prototype_v1');
+      localStorage.removeItem('fresh_breath_profile_prototype_v2');
+    } catch {
+      // Ignore storage access issues
+    }
+    setSession(null);
+    setSetupError(null);
+  };
+
   if (!session) {
     return <AuthVaultScreen onAuthenticated={(nextSession) => setSession(nextSession)} />;
   }
@@ -92,6 +105,7 @@ export default function App() {
       savingVault={savingVault}
       onUpdatePayload={persistEncryptedPayload}
       onLockVault={handleLockVault}
+      onDeleteVault={handleDeleteVault}
     />
   );
 }

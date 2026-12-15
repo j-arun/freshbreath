@@ -49,6 +49,7 @@ interface PlannerWorkspaceProps {
   savingVault: boolean;
   onUpdatePayload: (next: EncryptedVaultPayload) => Promise<void>;
   onLockVault: () => void;
+  onDeleteVault: (passphrase: string) => Promise<void>;
 }
 
 type WorkspaceView = 'challenges' | 'daily' | 'settings';
@@ -61,6 +62,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
   savingVault,
   onUpdatePayload,
   onLockVault,
+  onDeleteVault,
 }) => {
   const [view, setView] = useState<WorkspaceView>('challenges');
   const [activeChallengeId, setActiveChallengeId] = useState<string | null>(
@@ -98,6 +100,12 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
     message: string;
   } | null>(null);
   const [testingConn, setTestingConn] = useState(false);
+
+  // Settings > Delete Profile & Vault state
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [deletePassphrase, setDeletePassphrase] = useState('');
+  const [deletingVault, setDeletingVault] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const [thinking, setThinking] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -522,7 +530,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                   : 'hover:text-slate-900 border-b-2 border-transparent'
               }`}
             >
-              Local LLM Setup
+              Settings
             </button>
           </nav>
 
@@ -657,7 +665,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                   onClick={() => setView('settings')}
                   className="font-semibold underline whitespace-nowrap shrink-0 cursor-pointer"
                 >
-                  Open Local LLM Setup
+                  Open Settings
                 </button>
               </div>
             )}
@@ -1321,151 +1329,275 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
             )}
 
             {view === 'settings' && (
-              <form
-                onSubmit={handleSaveSettings}
-                className="bg-white border border-slate-200 rounded-xl p-6 max-w-3xl flex flex-col gap-5"
-              >
-                <div>
-                  <h1 className="text-xl font-bold text-slate-900">
-                    Private Local LLM & Outbound Endpoint Settings
-                  </h1>
-                  <p className="text-xs text-slate-500 mt-1 leading-relaxed">
-                    Your Local Private LLM is always the first point of contact for bubbles, Profile Update parsing, and consolidation. Start Ollama locally with{' '}
-                    <code className="font-mono bg-slate-100 px-1.5 py-0.5 rounded text-slate-800">
-                      OLLAMA_ORIGINS=&quot;*&quot; ollama serve
-                    </code>{' '}
-                    so your browser can talk to it directly.
-                  </p>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div>
-                    <label htmlFor="llm-type" className="block text-xs font-semibold text-slate-700 mb-1.5">
-                      Local Runtime Type
-                    </label>
-                    <select
-                      id="llm-type"
-                      value={llmDraft.providerType}
-                      onChange={(e) =>
-                        setLlmDraft({
-                          ...llmDraft,
-                          providerType: e.target.value as 'ollama' | 'openai-compatible',
-                        })
-                      }
-                      className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900"
+              <div className="flex flex-col gap-5 max-w-3xl">
+                {/* Settings > Profile & Delete Profile Section */}
+                <div className="bg-white border border-slate-200 rounded-xl p-6 flex flex-col gap-4">
+                  <div className="flex flex-wrap items-start justify-between gap-4">
+                    <div>
+                      <h1 className="text-xl font-bold text-slate-900">
+                        Profile & Encrypted Vault
+                      </h1>
+                      <p className="text-xs text-slate-500 mt-1 leading-relaxed">
+                        Account <span className="font-mono text-slate-700">{username}</span> ·{' '}
+                        {Object.keys(payload.profile.answers).length} profile answers ·{' '}
+                        {payload.profile.customFacts.length} custom facts ·{' '}
+                        {payload.challenges.length} challenge(s) stored in your encrypted vault.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowProfileUpdateModal(true)}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-teal-900 bg-teal-50 hover:bg-teal-100 border border-teal-200 rounded-lg cursor-pointer whitespace-nowrap"
                     >
-                      <option value="ollama">Ollama (localhost:11434)</option>
-                      <option value="openai-compatible">LM Studio / OpenAI-Compatible Local</option>
-                    </select>
+                      <UserCog className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Update Profile via Private LLM</span>
+                    </button>
                   </div>
 
-                  <div>
-                    <label htmlFor="llm-url" className="block text-xs font-semibold text-slate-700 mb-1.5">
-                      Local Endpoint URL
-                    </label>
-                    <input
-                      id="llm-url"
-                      type="text"
-                      value={llmDraft.baseUrl}
-                      onChange={(e) => setLlmDraft({ ...llmDraft, baseUrl: e.target.value })}
-                      placeholder="http://localhost:11434"
-                      className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono text-slate-900"
-                    />
-                  </div>
+                  <div className="pt-4 border-t border-slate-200 flex flex-col gap-3">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <h2 className="text-sm font-bold text-red-900">
+                          Delete Profile & Vault
+                        </h2>
+                        <p className="text-xs text-slate-600 mt-0.5">
+                          Permanently erase all captured profile answers, challenges, bubbles, and your encrypted vault file. Requires your generated passphrase.
+                        </p>
+                      </div>
+                      {!confirmDeleteOpen && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setConfirmDeleteOpen(true);
+                            setDeleteError(null);
+                            setDeletePassphrase('');
+                          }}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-red-800 bg-red-50 hover:bg-red-100 border border-red-200 rounded-lg cursor-pointer whitespace-nowrap"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>Delete Profile</span>
+                        </button>
+                      )}
+                    </div>
 
-                  <div className="sm:col-span-2">
-                    <label htmlFor="llm-model" className="block text-xs font-semibold text-slate-700 mb-1.5">
-                      Local Model Name
-                    </label>
-                    <input
-                      id="llm-model"
-                      type="text"
-                      value={llmDraft.model}
-                      onChange={(e) => setLlmDraft({ ...llmDraft, model: e.target.value })}
-                      placeholder="llama3.2"
-                      className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono text-slate-900"
-                    />
-                  </div>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-3">
-                  <button
-                    type="button"
-                    disabled={testingConn}
-                    onClick={handleTestConnection}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-teal-900 bg-teal-50 hover:bg-teal-100 border border-teal-200 rounded-lg cursor-pointer"
-                  >
-                    <RefreshCw className={`w-3.5 h-3.5 ${testingConn ? 'animate-spin' : ''}`} />
-                    <span>{testingConn ? 'Testing...' : 'Test Local Connection'}</span>
-                  </button>
-                  {connectionStatus && (
-                    <span
-                      className={`text-xs font-medium ${
-                        connectionStatus.ok ? 'text-teal-800' : 'text-red-700'
-                      }`}
-                    >
-                      {connectionStatus.message}
-                    </span>
-                  )}
-                </div>
-
-                {connectionStatus?.models && connectionStatus.models.length > 0 && (
-                  <div className="flex flex-wrap gap-1.5">
-                    {connectionStatus.models.map((m) => (
-                      <button
-                        key={m}
-                        type="button"
-                        onClick={() => setLlmDraft({ ...llmDraft, model: m })}
-                        className={`px-2.5 py-1 rounded-md border text-xs font-mono cursor-pointer ${
-                          llmDraft.model === m
-                            ? 'border-teal-700 bg-teal-50 text-teal-950'
-                            : 'border-slate-200 bg-slate-50 text-slate-700'
-                        }`}
+                    {confirmDeleteOpen && (
+                      <form
+                        onSubmit={async (e) => {
+                          e.preventDefault();
+                          if (!deletePassphrase.trim()) {
+                            setDeleteError('Enter one of your generated passphrases to confirm deletion.');
+                            return;
+                          }
+                          setDeleteError(null);
+                          setDeletingVault(true);
+                          try {
+                            await onDeleteVault(deletePassphrase.trim());
+                          } catch (err) {
+                            setDeleteError(
+                              err instanceof Error ? err.message : 'Passphrase verification failed.',
+                            );
+                          } finally {
+                            setDeletingVault(false);
+                          }
+                        }}
+                        className="rounded-lg border border-red-200 bg-red-50/50 p-4 flex flex-col gap-3"
                       >
-                        {m}
-                      </button>
-                    ))}
-                  </div>
-                )}
+                        <label
+                          htmlFor="delete-passphrase-confirm"
+                          className="text-xs font-semibold text-red-950"
+                        >
+                          Enter your passphrase to permanently delete your profile and vault
+                        </label>
+                        <input
+                          id="delete-passphrase-confirm"
+                          type="password"
+                          required
+                          value={deletePassphrase}
+                          onChange={(e) => setDeletePassphrase(e.target.value)}
+                          placeholder="word-word-word-word-word-word"
+                          className="w-full rounded-lg border border-red-200 bg-white px-3.5 py-2 text-sm font-mono text-slate-900 focus:border-red-600 focus:outline-none"
+                        />
 
-                <div className="pt-4 border-t border-slate-200 flex flex-col gap-3">
+                        {deleteError && (
+                          <div className="text-xs font-medium text-red-800">{deleteError}</div>
+                        )}
+
+                        <div className="flex items-center justify-end gap-2.5">
+                          <button
+                            type="button"
+                            disabled={deletingVault}
+                            onClick={() => {
+                              setConfirmDeleteOpen(false);
+                              setDeletePassphrase('');
+                              setDeleteError(null);
+                            }}
+                            className="px-3.5 py-2 text-xs font-medium text-slate-600 hover:text-slate-900 cursor-pointer"
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="submit"
+                            disabled={deletingVault || !deletePassphrase.trim()}
+                            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-red-700 hover:bg-red-800 disabled:opacity-50 rounded-lg cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>
+                              {deletingVault ? 'Deleting Vault...' : 'Confirm Permanent Delete'}
+                            </span>
+                          </button>
+                        </div>
+                      </form>
+                    )}
+                  </div>
+                </div>
+
+                {/* Private Local LLM & Outbound Endpoint Settings */}
+                <form
+                  onSubmit={handleSaveSettings}
+                  className="bg-white border border-slate-200 rounded-xl p-6 flex flex-col gap-5"
+                >
                   <div>
-                    <h2 className="text-sm font-bold text-slate-900">
-                      Optional Secondary Outbound Provider (Fable)
+                    <h2 className="text-lg font-bold text-slate-900">
+                      Private Local LLM & Outbound Endpoint Settings
                     </h2>
-                    <p className="text-xs text-slate-500">
-                      Gemini is already wired on the server for Superior Thought escalations. Configure Fable here if you also want to route scrubbed escalations to a second public OpenAI-compatible endpoint.
+                    <p className="text-xs text-slate-500 mt-1 leading-relaxed">
+                      Your Local Private LLM is always the first point of contact for bubbles, Profile Update parsing, and consolidation. Start Ollama locally with{' '}
+                      <code className="font-mono bg-slate-100 px-1.5 py-0.5 rounded text-slate-800">
+                        OLLAMA_ORIGINS=&quot;*&quot; ollama serve
+                      </code>{' '}
+                      so your browser can talk to it directly.
                     </p>
                   </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <input
-                      type="text"
-                      value={fableDraft.endpointUrl}
-                      onChange={(e) => setFableDraft({ ...fableDraft, endpointUrl: e.target.value })}
-                      placeholder="https://api.example.com/v1/chat/completions"
-                      className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-mono"
-                    />
-                    <input
-                      type="text"
-                      value={fableDraft.model}
-                      onChange={(e) => setFableDraft({ ...fableDraft, model: e.target.value })}
-                      placeholder="Fable model ID"
-                      className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-mono"
-                    />
-                  </div>
-                </div>
 
-                <div className="flex justify-end">
-                  <button
-                    type="submit"
-                    disabled={savingVault}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-lg cursor-pointer"
-                  >
-                    <Check className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>{savingVault ? 'Encrypting & Saving...' : 'Save Settings to Encrypted Vault'}</span>
-                  </button>
-                </div>
-              </form>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <label htmlFor="llm-type" className="block text-xs font-semibold text-slate-700 mb-1.5">
+                        Local Runtime Type
+                      </label>
+                      <select
+                        id="llm-type"
+                        value={llmDraft.providerType}
+                        onChange={(e) =>
+                          setLlmDraft({
+                            ...llmDraft,
+                            providerType: e.target.value as 'ollama' | 'openai-compatible',
+                          })
+                        }
+                        className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900"
+                      >
+                        <option value="ollama">Ollama (localhost:11434)</option>
+                        <option value="openai-compatible">LM Studio / OpenAI-Compatible Local</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label htmlFor="llm-url" className="block text-xs font-semibold text-slate-700 mb-1.5">
+                        Local Endpoint URL
+                      </label>
+                      <input
+                        id="llm-url"
+                        type="text"
+                        value={llmDraft.baseUrl}
+                        onChange={(e) => setLlmDraft({ ...llmDraft, baseUrl: e.target.value })}
+                        placeholder="http://localhost:11434"
+                        className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono text-slate-900"
+                      />
+                    </div>
+
+                    <div className="sm:col-span-2">
+                      <label htmlFor="llm-model" className="block text-xs font-semibold text-slate-700 mb-1.5">
+                        Local Model Name
+                      </label>
+                      <input
+                        id="llm-model"
+                        type="text"
+                        value={llmDraft.model}
+                        onChange={(e) => setLlmDraft({ ...llmDraft, model: e.target.value })}
+                        placeholder="llama3.2"
+                        className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono text-slate-900"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-3">
+                    <button
+                      type="button"
+                      disabled={testingConn}
+                      onClick={handleTestConnection}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-teal-900 bg-teal-50 hover:bg-teal-100 border border-teal-200 rounded-lg cursor-pointer"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${testingConn ? 'animate-spin' : ''}`} />
+                      <span>{testingConn ? 'Testing...' : 'Test Local Connection'}</span>
+                    </button>
+                    {connectionStatus && (
+                      <span
+                        className={`text-xs font-medium ${
+                          connectionStatus.ok ? 'text-teal-800' : 'text-red-700'
+                        }`}
+                      >
+                        {connectionStatus.message}
+                      </span>
+                    )}
+                  </div>
+
+                  {connectionStatus?.models && connectionStatus.models.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {connectionStatus.models.map((m) => (
+                        <button
+                          key={m}
+                          type="button"
+                          onClick={() => setLlmDraft({ ...llmDraft, model: m })}
+                          className={`px-2.5 py-1 rounded-md border text-xs font-mono cursor-pointer ${
+                            llmDraft.model === m
+                              ? 'border-teal-700 bg-teal-50 text-teal-950'
+                              : 'border-slate-200 bg-slate-50 text-slate-700'
+                          }`}
+                        >
+                          {m}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  <div className="pt-4 border-t border-slate-200 flex flex-col gap-3">
+                    <div>
+                      <h3 className="text-sm font-bold text-slate-900">
+                        Optional Secondary Outbound Provider (Fable)
+                      </h3>
+                      <p className="text-xs text-slate-500">
+                        Gemini is already wired on the server for Superior Thought escalations. Configure Fable here if you also want to route scrubbed escalations to a second public OpenAI-compatible endpoint.
+                      </p>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <input
+                        type="text"
+                        value={fableDraft.endpointUrl}
+                        onChange={(e) => setFableDraft({ ...fableDraft, endpointUrl: e.target.value })}
+                        placeholder="https://api.example.com/v1/chat/completions"
+                        className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-mono"
+                      />
+                      <input
+                        type="text"
+                        value={fableDraft.model}
+                        onChange={(e) => setFableDraft({ ...fableDraft, model: e.target.value })}
+                        placeholder="Fable model ID"
+                        className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-mono"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex justify-end">
+                    <button
+                      type="submit"
+                      disabled={savingVault}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-lg cursor-pointer"
+                    >
+                      <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>{savingVault ? 'Encrypting & Saving...' : 'Save Settings to Encrypted Vault'}</span>
+                    </button>
+                  </div>
+                </form>
+              </div>
             )}
           </section>
         </div>
