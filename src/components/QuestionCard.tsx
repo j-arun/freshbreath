@@ -94,12 +94,12 @@ export const QuestionCard: React.FC<QuestionCardProps> = ({
 
   return (
     <article
-      className={`rounded-xl border transition-colors duration-150 p-5 ${
+      className={`rounded-2xl transition-colors duration-150 p-5 ${
         isSkipped
-          ? 'bg-slate-50/80 border-slate-200/80'
+          ? 'bg-white/42 backdrop-blur-md border border-white/60'
           : isAnswered
-            ? 'bg-white border-teal-700/30'
-            : 'bg-white border-slate-200'
+            ? 'glass-panel border-teal-700/35'
+            : 'glass-panel'
       }`}
     >
       {/* Top unboxed metadata row — zero pills */}
@@ -168,7 +168,7 @@ export const QuestionCard: React.FC<QuestionCardProps> = ({
             value={typeof value === 'string' ? value : ''}
             onChange={(e) => onChange(question.id, e.target.value)}
             placeholder={question.placeholder}
-            className="w-full rounded-lg border border-slate-200 bg-slate-50/50 px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:bg-white focus:border-teal-700 focus:outline-none transition-colors"
+            className="w-full rounded-xl glass-input px-3.5 py-2.5 text-sm"
           />
         )}
 
@@ -183,7 +183,7 @@ export const QuestionCard: React.FC<QuestionCardProps> = ({
             value={typeof value === 'string' ? value : ''}
             onChange={(e) => onChange(question.id, e.target.value)}
             placeholder={question.placeholder}
-            className="w-40 rounded-lg border border-slate-200 bg-slate-50/50 px-3.5 py-2.5 text-sm font-mono tabular-nums text-slate-900 placeholder:text-slate-400 focus:bg-white focus:border-teal-700 focus:outline-none transition-colors"
+            className="w-40 rounded-xl glass-input px-3.5 py-2.5 text-sm font-mono tabular-nums"
           />
         )}
 
@@ -196,7 +196,7 @@ export const QuestionCard: React.FC<QuestionCardProps> = ({
             value={typeof value === 'string' ? value : ''}
             onChange={(e) => onChange(question.id, e.target.value)}
             placeholder={question.placeholder}
-            className="w-full rounded-lg border border-slate-200 bg-slate-50/50 px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:bg-white focus:border-teal-700 focus:outline-none transition-colors resize-y"
+            className="w-full rounded-xl glass-input px-3.5 py-2.5 text-sm resize-y"
           />
         )}
 
@@ -211,10 +211,10 @@ export const QuestionCard: React.FC<QuestionCardProps> = ({
                   type="button"
                   disabled={isSkipped}
                   onClick={() => onChange(question.id, selected ? '' : opt)}
-                  className={`flex items-center justify-between gap-2 text-left px-3.5 py-2.5 rounded-lg border text-sm transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 ${
+                  className={`flex items-center justify-between gap-2 text-left px-3.5 py-2.5 rounded-xl border text-sm transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 ${
                     selected
-                      ? 'border-teal-700 bg-teal-50/60 text-teal-950 font-medium'
-                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                      ? 'border-teal-700/75 bg-teal-50/80 text-teal-950 font-medium'
+                      : 'border-white/75 bg-white/55 text-slate-700 hover:bg-white/85'
                   }`}
                 >
                   <span className="leading-snug">{opt}</span>
@@ -237,10 +237,10 @@ export const QuestionCard: React.FC<QuestionCardProps> = ({
                     type="button"
                     disabled={isSkipped}
                     onClick={() => handleMultiSelectToggle(opt)}
-                    className={`flex items-center justify-between gap-2 text-left px-3.5 py-2.5 rounded-lg border text-sm transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 ${
+                    className={`flex items-center justify-between gap-2 text-left px-3.5 py-2.5 rounded-xl border text-sm transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 ${
                       selected
-                        ? 'border-teal-700 bg-teal-50/60 text-teal-950 font-medium'
-                        : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                        ? 'border-teal-700/75 bg-teal-50/80 text-teal-950 font-medium'
+                        : 'border-white/75 bg-white/55 text-slate-700 hover:bg-white/85'
                     }`}
                   >
                     <span className="leading-snug">{opt}</span>
@@ -248,7 +248,7 @@ export const QuestionCard: React.FC<QuestionCardProps> = ({
                       className={`w-4 h-4 rounded border flex items-center justify-center shrink-0 ${
                         selected
                           ? 'bg-teal-700 border-teal-700 text-white'
-                          : 'border-slate-300 bg-white'
+                          : 'border-slate-300 bg-white/80'
                       }`}
                     >
                       {selected && <Check className="w-3 h-3" aria-hidden="true" />}
@@ -272,13 +272,13 @@ export const QuestionCard: React.FC<QuestionCardProps> = ({
                     }
                   }}
                   placeholder={question.customChipPlaceholder ?? 'Add another item...'}
-                  className="flex-1 rounded-lg border border-slate-200 bg-slate-50/50 px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:bg-white focus:border-teal-700 focus:outline-none"
+                  className="flex-1 rounded-xl glass-input px-3 py-2 text-xs"
                 />
                 <button
                   type="button"
                   disabled={isSkipped || !customItemInput.trim()}
                   onClick={handleAddCustomChip}
-                  className="inline-flex items-center gap-1 px-3 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200/80 disabled:opacity-40 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+                  className="inline-flex items-center gap-1 px-3 py-2 text-xs font-medium text-slate-700 glass-subpanel hover:bg-white/80 disabled:opacity-40 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
                 >
                   <Plus className="w-3.5 h-3.5" aria-hidden="true" />
                   <span>Add item</span>
@@ -290,7 +290,7 @@ export const QuestionCard: React.FC<QuestionCardProps> = ({
 
         {/* Group Select (separate rows for Aadhaar, Bank, PAN inside single card) */}
         {question.inputType === 'group-select' && question.subFields && (
-          <div className="divide-y divide-slate-100 border border-slate-200 rounded-lg">
+          <div className="divide-y divide-white/60 glass-subpanel rounded-xl">
             {question.subFields.map((sub) => {
               const currentSubVal = groupValue[sub.id] ?? '';
               return (
@@ -310,10 +310,10 @@ export const QuestionCard: React.FC<QuestionCardProps> = ({
                           type="button"
                           disabled={isSkipped}
                           onClick={() => handleGroupChange(sub.id, opt)}
-                          className={`px-3 py-1.5 rounded-md border text-xs transition-colors cursor-pointer ${
+                          className={`px-3 py-1.5 rounded-lg border text-xs transition-colors cursor-pointer ${
                             active
-                              ? 'border-teal-700 bg-teal-50 text-teal-950 font-medium'
-                              : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+                              ? 'border-teal-700/75 bg-teal-50/80 text-teal-950 font-medium'
+                              : 'border-white/75 bg-white/55 text-slate-700 hover:bg-white/85 hover:text-slate-900'
                           }`}
                         >
                           {opt}
@@ -329,7 +329,7 @@ export const QuestionCard: React.FC<QuestionCardProps> = ({
       </div>
 
       {/* Footer note explaining why Private LLM asks this & privacy boundary */}
-      <div className="mt-3.5 pt-3 border-t border-slate-100 flex flex-col gap-1 text-xs text-slate-500">
+      <div className="mt-3.5 pt-3 border-t border-white/60 flex flex-col gap-1 text-xs text-slate-600">
         <div>
           <span className="font-medium text-slate-700">How this feeds planning: </span>
           <span>{question.llmUsageHint}</span>

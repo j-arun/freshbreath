@@ -17,3 +17,40 @@
     font-family: var(--font-display);
   }
 }
+
+@layer components {
+  .glass-header {
+    @apply bg-white/58 backdrop-blur-2xl backdrop-saturate-150 border-b border-white/70;
+    box-shadow: 0 6px 26px -12px rgba(15, 23, 42, 0.12), inset 0 -1px 0 rgba(255, 255, 255, 0.55);
+  }
+
+  .glass-panel {
+    @apply bg-white/64 backdrop-blur-xl backdrop-saturate-150 border border-white/75;
+    box-shadow: 0 14px 38px -14px rgba(15, 23, 42, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.88);
+  }
+
+  .glass-subpanel {
+    @apply bg-white/46 backdrop-blur-md backdrop-saturate-125 border border-white/65;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.72);
+  }
+
+  .glass-input {
+    @apply bg-white/58 backdrop-blur-sm border border-white/75 text-slate-900 placeholder:text-slate-400 transition-colors focus:bg-white/90 focus:border-teal-700/75 focus:outline-none;
+    box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.04);
+  }
+
+  .glass-modal {
+    @apply bg-white/82 backdrop-blur-2xl backdrop-saturate-150 border border-white/85;
+    box-shadow: 0 28px 70px -16px rgba(15, 23, 42, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.95);
+  }
+
+  .glass-overlay {
+    @apply bg-slate-950/32 backdrop-blur-sm;
+  }
+
+  .glass-code {
+    @apply bg-slate-900/88 backdrop-blur-md border border-white/15;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  }
+}
+

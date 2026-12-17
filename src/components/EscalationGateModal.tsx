@@ -222,14 +222,14 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-slate-950/50 flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 glass-overlay flex items-center justify-center p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="escalation-gate-title"
     >
-      <div className="w-full max-w-2xl bg-white border border-slate-200 rounded-xl overflow-hidden flex flex-col max-h-[92vh]">
+      <div className="w-full max-w-2xl glass-modal rounded-2xl overflow-hidden flex flex-col max-h-[92vh]">
         {/* Header clearly signaling Outbound Man-in-the-Middle Boundary */}
-        <div className="px-6 py-4 bg-amber-50 border-b border-amber-200 flex items-center justify-between gap-4">
+        <div className="px-6 py-4 bg-amber-50/75 backdrop-blur-md border-b border-amber-200/75 flex items-center justify-between gap-4">
           <div className="flex items-center gap-2.5">
             <AlertTriangle className="w-5 h-5 text-amber-800 shrink-0" aria-hidden="true" />
             <div>
@@ -252,7 +252,7 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
         </div>
 
         {/* 4-Stage Man-in-the-Middle Pipeline Strip */}
-        <div className="px-6 py-2.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center gap-2 text-[11px] font-medium text-slate-500">
+        <div className="px-6 py-2.5 bg-white/45 border-b border-white/65 flex flex-wrap items-center gap-2 text-[11px] font-medium text-slate-600">
           <span
             className={
               step === 'preparing'
@@ -337,13 +337,13 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
                       value={goalNote}
                       onChange={(e) => setGoalNote(e.target.value)}
                       placeholder="e.g., Check live train bike parcel rules, current moving costs, or local KYC sequence"
-                      className="flex-1 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-900 focus:border-amber-700 focus:outline-none"
+                      className="flex-1 rounded-xl glass-input px-3 py-1.5 text-xs"
                     />
                     <button
                       type="button"
                       disabled={busy}
                       onClick={() => void runContextDraft(goalNote, includeLiveLocations)}
-                      className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-amber-950 bg-white border border-amber-300 hover:bg-amber-50 rounded-lg cursor-pointer whitespace-nowrap"
+                      className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-amber-950 bg-white/75 border border-amber-300/80 hover:bg-amber-50/90 rounded-lg cursor-pointer whitespace-nowrap"
                     >
                       <RefreshCw className="w-3 h-3" aria-hidden="true" />
                       <span>Re-draft from Thread</span>
@@ -353,14 +353,14 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
               </div>
 
               {notice && (
-                <div className="rounded-lg bg-slate-50 border border-slate-200 px-3.5 py-2.5 text-xs text-slate-700">
+                <div className="rounded-xl glass-subpanel px-3.5 py-2.5 text-xs text-slate-700">
                   {notice}
                 </div>
               )}
 
               {/* Live Local Privacy Leak Scanner */}
               {detectedLeaks.length > 0 ? (
-                <div className="rounded-lg border border-red-300 bg-red-50 p-3.5 flex flex-col gap-2">
+                <div className="rounded-xl border border-red-300/80 bg-red-50/75 backdrop-blur-md p-3.5 flex flex-col gap-2">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5 text-xs font-bold text-red-900">
                       <ShieldAlert className="w-4 h-4 text-red-700 shrink-0" aria-hidden="true" />
@@ -380,7 +380,7 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
                     {detectedLeaks.map((leak, idx) => (
                       <li key={idx}>
                         · <span className="font-semibold">{leak.fieldLabel}:</span>{' '}
-                        <code className="bg-red-100 px-1 py-0.5 rounded font-mono text-[11px]">
+                        <code className="bg-red-100/80 px-1 py-0.5 rounded font-mono text-[11px]">
                           {leak.matchedText}
                         </code>
                       </li>
@@ -388,7 +388,7 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
                   </ul>
                 </div>
               ) : (
-                <div className="rounded-lg border border-teal-200 bg-teal-50/40 px-3.5 py-2 text-xs text-teal-900 flex items-center gap-2">
+                <div className="rounded-xl border border-teal-200/80 bg-teal-50/60 backdrop-blur-md px-3.5 py-2 text-xs text-teal-900 flex items-center gap-2">
                   <CheckCircle2 className="w-4 h-4 text-teal-700 shrink-0" aria-hidden="true" />
                   <span>
                     Local Privacy Scan: 0 private profile values detected in the outbound prompt below.
@@ -397,7 +397,7 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
               )}
 
               {/* Location & PII Wall Summary */}
-              <div className="rounded-lg border border-slate-200 bg-slate-50 p-3.5 flex flex-col gap-2.5">
+              <div className="rounded-xl glass-subpanel p-3.5 flex flex-col gap-2.5">
                 <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-800 cursor-pointer select-none">
                   <input
                     type="checkbox"
@@ -410,7 +410,7 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
                 </label>
 
                 {redactedFields.length > 0 && (
-                  <div className="pt-2 border-t border-slate-200/80">
+                  <div className="pt-2 border-t border-white/60">
                     <div className="text-xs font-semibold text-slate-800 mb-1 flex items-center gap-1.5">
                       <Lock className="w-3.5 h-3.5 text-teal-800" aria-hidden="true" />
                       <span>Personal Data Stripped / Protected Locally</span>
@@ -436,14 +436,14 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
                       setProvider('gemini');
                       setMitmApproved(false);
                     }}
-                    className={`p-3 rounded-lg border text-left transition-colors cursor-pointer ${
+                    className={`p-3 rounded-xl border text-left transition-colors cursor-pointer ${
                       provider === 'gemini'
-                        ? 'border-amber-700 bg-amber-50/70'
-                        : 'border-slate-200 bg-white hover:bg-slate-50'
+                        ? 'border-amber-700/75 bg-amber-50/75 backdrop-blur-md'
+                        : 'border-white/75 bg-white/55 hover:bg-white/80'
                     }`}
                   >
                     <div className="text-sm font-semibold text-slate-900">Gemini (Superior Gateway)</div>
-                    <div className="text-xs text-slate-500 mt-0.5">
+                    <div className="text-xs text-slate-600 mt-0.5">
                       Server-side Gemini with live Google Search grounding for real locations &amp; rules.
                     </div>
                   </button>
@@ -454,14 +454,14 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
                       setProvider('fable');
                       setMitmApproved(false);
                     }}
-                    className={`p-3 rounded-lg border text-left transition-colors cursor-pointer ${
+                    className={`p-3 rounded-xl border text-left transition-colors cursor-pointer ${
                       provider === 'fable'
-                        ? 'border-amber-700 bg-amber-50/70'
-                        : 'border-slate-200 bg-white hover:bg-slate-50'
+                        ? 'border-amber-700/75 bg-amber-50/75 backdrop-blur-md'
+                        : 'border-white/75 bg-white/55 hover:bg-white/80'
                     }`}
                   >
                     <div className="text-sm font-semibold text-slate-900">Fable (External Endpoint)</div>
-                    <div className="text-xs text-slate-500 mt-0.5">
+                    <div className="text-xs text-slate-600 mt-0.5">
                       {fableConfig.endpointUrl
                         ? `Target: ${fableConfig.endpointUrl}`
                         : 'Configure URL in Settings before selecting.'}
@@ -517,10 +517,10 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
                   rows={8}
                   value={literalPrompt}
                   onChange={(e) => handlePromptChange(e.target.value)}
-                  className="w-full rounded-lg border border-amber-300 bg-amber-50/20 px-3.5 py-2.5 text-xs font-mono leading-relaxed text-slate-900 focus:bg-white focus:border-amber-700 focus:outline-none"
+                  className="w-full rounded-xl glass-input border-amber-300/80 px-3.5 py-2.5 text-xs font-mono leading-relaxed"
                 />
                 <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-                  <p className="text-[11px] text-slate-500">
+                  <p className="text-[11px] text-slate-600">
                     Zero hidden additions: the gateway transmits strictly the text inside this box.
                   </p>
                   <button
@@ -538,7 +538,7 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
                 </div>
 
                 {showRawPayload && (
-                  <pre className="mt-2 rounded-lg border border-slate-200 bg-slate-900 text-slate-100 p-3 text-[11px] font-mono overflow-x-auto max-h-48 leading-relaxed">
+                  <pre className="mt-2 rounded-xl glass-code text-slate-100 p-3 text-[11px] font-mono overflow-x-auto max-h-48 leading-relaxed">
                     {rawOutboundPreview}
                   </pre>
                 )}
@@ -546,10 +546,10 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
 
               {/* Mandatory Man-in-the-Middle Explicit Approval Gate */}
               <div
-                className={`rounded-lg border p-3.5 ${
+                className={`rounded-xl border p-3.5 backdrop-blur-md ${
                   mitmApproved
-                    ? 'border-teal-300 bg-teal-50/60'
-                    : 'border-amber-300 bg-amber-50/70'
+                    ? 'border-teal-300/80 bg-teal-50/70'
+                    : 'border-amber-300/80 bg-amber-50/70'
                 }`}
               >
                 <label className="flex items-start gap-2.5 text-xs text-slate-900 cursor-pointer select-none">
@@ -572,7 +572,7 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
               </div>
 
               {error && (
-                <div className="rounded-lg bg-red-50 border border-red-200 px-3.5 py-2.5 text-xs text-red-800">
+                <div className="rounded-xl bg-red-50/75 backdrop-blur-md border border-red-200/80 px-3.5 py-2.5 text-xs text-red-800">
                   {error}
                 </div>
               )}
@@ -604,7 +604,7 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
 
           {step === 'response' && (
             <>
-              <div className="rounded-lg border border-slate-200 bg-slate-50 p-4 flex flex-col gap-2">
+              <div className="rounded-xl glass-subpanel p-4 flex flex-col gap-2">
                 <div className="text-xs font-semibold text-slate-700">
                   Response from {provider === 'gemini' ? 'Gemini Superior Gateway' : 'Fable Endpoint'}
                 </div>

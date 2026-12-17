@@ -193,21 +193,21 @@ export const AuthVaultScreen: React.FC<AuthVaultScreenProps> = ({ onAuthenticate
 
   return (
     <div className="min-h-screen flex flex-col">
-      <header className="bg-white/90 backdrop-blur-md border-b border-slate-200/80 px-6 py-4">
+      <header className="glass-header px-6 py-4">
         <div className="max-w-5xl mx-auto flex items-center justify-between gap-8">
           <span className="text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0">
             Fresh Breath
           </span>
-          <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
+          <div className="flex items-center gap-1 p-1 glass-subpanel rounded-xl">
             <button
               type="button"
               onClick={() => {
                 setMode('login');
                 setError(null);
               }}
-              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+              className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
                 mode === 'login'
-                  ? 'bg-white text-slate-900 shadow-xs'
+                  ? 'bg-white/90 text-slate-900 shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
@@ -220,9 +220,9 @@ export const AuthVaultScreen: React.FC<AuthVaultScreenProps> = ({ onAuthenticate
                 setCreateStep('credentials');
                 setError(null);
               }}
-              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+              className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
                 mode === 'create'
-                  ? 'bg-white text-slate-900 shadow-xs'
+                  ? 'bg-white/90 text-slate-900 shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
@@ -233,7 +233,7 @@ export const AuthVaultScreen: React.FC<AuthVaultScreenProps> = ({ onAuthenticate
       </header>
 
       <main className="flex-1 flex items-center justify-center px-4 py-10">
-        <div className="w-full max-w-lg bg-white/95 backdrop-blur-sm border border-slate-200/90 shadow-sm rounded-xl p-6 sm:p-8">
+        <div className="w-full max-w-lg glass-panel rounded-2xl p-6 sm:p-8">
           {checkingStatus ? (
             <div className="py-10 text-center text-sm text-slate-500">
               Checking local encrypted vault status...
@@ -266,7 +266,7 @@ export const AuthVaultScreen: React.FC<AuthVaultScreenProps> = ({ onAuthenticate
                       value={newUsername}
                       onChange={(e) => setNewUsername(e.target.value)}
                       placeholder="e.g., arvind_fb"
-                      className="w-full rounded-lg border border-slate-200 bg-slate-50/60 px-3.5 py-2.5 text-sm text-slate-900 focus:bg-white focus:border-teal-700 focus:outline-none"
+                      className="w-full rounded-xl glass-input px-3.5 py-2.5 text-sm"
                     />
                   </div>
 
@@ -281,13 +281,13 @@ export const AuthVaultScreen: React.FC<AuthVaultScreenProps> = ({ onAuthenticate
                       value={newPassword}
                       onChange={(e) => setNewPassword(e.target.value)}
                       placeholder="Minimum 6 characters"
-                      className="w-full rounded-lg border border-slate-200 bg-slate-50/60 px-3.5 py-2.5 text-sm text-slate-900 focus:bg-white focus:border-teal-700 focus:outline-none"
+                      className="w-full rounded-xl glass-input px-3.5 py-2.5 text-sm"
                     />
                   </div>
                 </div>
 
                 {error && (
-                  <div className="rounded-lg bg-red-50 border border-red-200 px-3.5 py-2.5 text-xs text-red-800">
+                  <div className="rounded-xl bg-red-50/75 backdrop-blur-md border border-red-200/80 px-3.5 py-2.5 text-xs text-red-800">
                     {error}
                   </div>
                 )}
@@ -321,7 +321,7 @@ export const AuthVaultScreen: React.FC<AuthVaultScreenProps> = ({ onAuthenticate
                   ].map((item) => (
                     <div
                       key={item.slot}
-                      className="rounded-lg border border-slate-200 bg-slate-50 p-3.5 flex flex-col gap-1.5"
+                      className="rounded-xl glass-subpanel p-3.5 flex flex-col gap-1.5"
                     >
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-xs font-semibold text-slate-700">{item.label}</span>
@@ -382,7 +382,7 @@ export const AuthVaultScreen: React.FC<AuthVaultScreenProps> = ({ onAuthenticate
                 </label>
 
                 {error && (
-                  <div className="rounded-lg bg-red-50 border border-red-200 px-3.5 py-2.5 text-xs text-red-800">
+                  <div className="rounded-xl bg-red-50/75 backdrop-blur-md border border-red-200/80 px-3.5 py-2.5 text-xs text-red-800">
                     {error}
                   </div>
                 )}
@@ -425,10 +425,10 @@ export const AuthVaultScreen: React.FC<AuthVaultScreenProps> = ({ onAuthenticate
                     value={loginUsername}
                     onChange={(e) => setLoginUsername(e.target.value)}
                     placeholder="Your username"
-                    className="w-full rounded-lg border border-slate-200 bg-slate-50/60 px-3.5 py-2.5 text-sm text-slate-900 focus:bg-white focus:border-teal-700 focus:outline-none"
+                    className="w-full rounded-xl glass-input px-3.5 py-2.5 text-sm"
                   />
                   {knownUsernames.length > 0 && (
-                    <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                    <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-slate-600">
                       <span>Existing vaults:</span>
                       {knownUsernames.map((u) => (
                         <button
@@ -455,13 +455,13 @@ export const AuthVaultScreen: React.FC<AuthVaultScreenProps> = ({ onAuthenticate
                     value={loginPassphrase}
                     onChange={(e) => setLoginPassphrase(e.target.value)}
                     placeholder="word-word-word-word-word-word"
-                    className="w-full rounded-lg border border-slate-200 bg-slate-50/60 px-3.5 py-2.5 text-sm font-mono text-slate-900 focus:bg-white focus:border-teal-700 focus:outline-none"
+                    className="w-full rounded-xl glass-input px-3.5 py-2.5 text-sm font-mono"
                   />
                 </div>
               </div>
 
               {error && (
-                <div className="rounded-lg bg-red-50 border border-red-200 px-3.5 py-2.5 text-xs text-red-800">
+                <div className="rounded-xl bg-red-50/75 backdrop-blur-md border border-red-200/80 px-3.5 py-2.5 text-xs text-red-800">
                   {error}
                 </div>
               )}

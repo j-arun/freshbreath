@@ -74,20 +74,20 @@ export const ProfileUpdateModal: React.FC<ProfileUpdateModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-slate-950/50 flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 glass-overlay flex items-center justify-center p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="profile-update-title"
     >
-      <div className="w-full max-w-2xl bg-white border border-slate-200 rounded-xl overflow-hidden flex flex-col max-h-[90vh]">
-        <div className="px-6 py-4 bg-white border-b border-slate-200 flex items-center justify-between gap-4">
+      <div className="w-full max-w-2xl glass-modal rounded-2xl overflow-hidden flex flex-col max-h-[90vh]">
+        <div className="px-6 py-4 bg-white/55 border-b border-white/70 flex items-center justify-between gap-4">
           <div className="flex items-center gap-2.5">
             <Lock className="w-4 h-4 text-teal-800 shrink-0" aria-hidden="true" />
             <div>
               <h2 id="profile-update-title" className="text-base font-bold text-slate-900">
                 Profile Update · Local Private LLM
               </h2>
-              <p className="text-xs text-slate-500">
+              <p className="text-xs text-slate-600">
                 Describe what changed—your Local Private LLM parses the update and re-encrypts your vault.
               </p>
             </div>
@@ -108,7 +108,7 @@ export const ProfileUpdateModal: React.FC<ProfileUpdateModalProps> = ({
             <label htmlFor="upgrade-prompt" className="text-sm font-semibold text-slate-900">
               What are you going to upgrade?
             </label>
-            <p className="text-xs text-slate-500">
+            <p className="text-xs text-slate-600">
               Type naturally—for example: &ldquo;I moved to Kumudipundi, my monthly rent is now ₹0 at family home, and I sold my TV and fridge&rdquo; or &ldquo;Update my Aadhaar to Chennai and salary to ₹1,35,000/month.&rdquo;
             </p>
             <textarea
@@ -117,7 +117,7 @@ export const ProfileUpdateModal: React.FC<ProfileUpdateModalProps> = ({
               value={upgradeInput}
               onChange={(e) => setUpgradeInput(e.target.value)}
               placeholder="Describe what changed in your identity, job, salary, vehicles, household items, or family..."
-              className="w-full rounded-lg border border-slate-200 bg-slate-50/50 px-3.5 py-2.5 text-sm text-slate-900 focus:bg-white focus:border-teal-700 focus:outline-none"
+              className="w-full rounded-xl glass-input px-3.5 py-2.5 text-sm"
             />
 
             <div className="flex items-center justify-end">
@@ -137,13 +137,13 @@ export const ProfileUpdateModal: React.FC<ProfileUpdateModalProps> = ({
           </form>
 
           {error && (
-            <div className="rounded-lg bg-red-50 border border-red-200 px-3.5 py-2.5 text-xs text-red-800">
+            <div className="rounded-xl bg-red-50/75 backdrop-blur-md border border-red-200/80 px-3.5 py-2.5 text-xs text-red-800">
               {error}
             </div>
           )}
 
           {parsedDiff && (
-            <div className="border border-teal-200 bg-teal-50/40 rounded-xl p-4 flex flex-col gap-3">
+            <div className="border border-teal-200/80 bg-teal-50/60 backdrop-blur-md rounded-2xl p-4 flex flex-col gap-3">
               <div>
                 <div className="text-xs font-semibold text-teal-900">
                   Proposed Vault Changes
@@ -151,7 +151,7 @@ export const ProfileUpdateModal: React.FC<ProfileUpdateModalProps> = ({
                 <p className="text-xs text-slate-700 mt-0.5">{parsedDiff.summary}</p>
               </div>
 
-              <div className="divide-y divide-slate-200 bg-white border border-slate-200 rounded-lg">
+              <div className="divide-y divide-white/60 glass-subpanel rounded-xl">
                 {Object.entries(parsedDiff.answerUpdates).map(([qId, nextVal]) => {
                   const q = questionMap.get(qId);
                   const prevFormatted = formatAnswerValue(profile.answers[qId]) || '(empty)';

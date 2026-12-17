@@ -795,13 +795,13 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
   return (
     <div className="min-h-screen flex flex-col text-[#0F172A]">
       {/* Top Bar Contract: Zone 1 Wordmark — Zone 2 Views — Zone 3 Corner Log Out icon */}
-      <header className="sticky top-0 z-30 bg-white/90 backdrop-blur-md border-b border-slate-200/80 px-6 py-3.5">
+      <header className="sticky top-0 z-30 glass-header px-6 py-3.5">
         <div className="max-w-[1440px] mx-auto flex items-center justify-between gap-8">
           <span className="text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0">
             Fresh Breath
           </span>
 
-          <nav aria-label="Workspace views" className="flex items-center gap-6 text-sm font-medium text-slate-600">
+          <nav aria-label="Workspace views" className="flex items-center gap-6 text-sm font-medium text-slate-700">
             <button
               type="button"
               onClick={() => {
@@ -855,7 +855,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
               onClick={onLockVault}
               aria-label="Lock Vault & Log Out"
               title="Lock Vault & Log Out"
-              className="inline-flex items-center justify-center p-2 text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition-colors shrink-0 cursor-pointer"
+              className="inline-flex items-center justify-center p-2 text-slate-700 hover:text-slate-900 hover:bg-white/60 rounded-lg transition-colors shrink-0 cursor-pointer"
             >
               <LogOut className="w-4 h-4" aria-hidden="true" />
             </button>
@@ -868,9 +868,9 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
           {/* Left Navigation Rail — Working Threads Only */}
           <aside className="lg:col-span-3 flex flex-col gap-4 lg:sticky lg:top-20">
             {/* Encrypted Working Threads Stored as Part of Profile */}
-            <div className="bg-white/95 backdrop-blur-sm border border-slate-200 rounded-xl p-3 flex flex-col gap-1">
+            <div className="glass-panel rounded-2xl p-3 flex flex-col gap-1">
               <div className="px-2 py-1 flex items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-slate-500">
+                <span className="text-xs font-semibold text-slate-600">
                   Working Threads ({payload.challenges.length})
                 </span>
                 {payload.challenges.some((c) => !lockedThreadIds.includes(c.id)) && (
@@ -904,8 +904,8 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                   return (
                     <div
                       key={ch.id}
-                      className={`rounded-lg transition-colors ${
-                        selected ? 'bg-teal-50' : 'hover:bg-slate-50'
+                      className={`rounded-xl transition-colors ${
+                        selected ? 'bg-teal-50/80 border border-teal-200/70' : 'hover:bg-white/55'
                       }`}
                     >
                       <div className="flex items-start gap-1">
@@ -959,14 +959,14 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                       </div>
 
                       {isConfirmingDelete && (
-                        <div className="mx-2 mb-2 px-2.5 py-2 rounded-md bg-red-50 border border-red-200 flex items-center justify-between gap-2 text-[11px]">
+                        <div className="mx-2 mb-2 px-2.5 py-2 rounded-lg bg-red-50/80 backdrop-blur-md border border-red-200/80 flex items-center justify-between gap-2 text-[11px]">
                           <span className="text-red-900 font-medium">Delete thread?</span>
                           <div className="flex items-center gap-1.5 shrink-0">
                             <button
                               type="button"
                               disabled={isDeleting}
                               onClick={() => setConfirmDeleteThreadId(null)}
-                              className="px-2 py-0.5 text-slate-600 hover:text-slate-900 bg-white border border-slate-200 rounded cursor-pointer"
+                              className="px-2 py-0.5 text-slate-700 hover:text-slate-900 bg-white/80 border border-white/80 rounded cursor-pointer"
                             >
                               Cancel
                             </button>
@@ -991,7 +991,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
           {/* Main Workspace Area */}
           <section className="lg:col-span-9 flex flex-col gap-5">
             {error && (
-              <div className="rounded-xl bg-red-50 border border-red-200 px-4 py-3 text-xs text-red-900 flex items-start justify-between gap-3">
+              <div className="rounded-2xl bg-red-50/75 backdrop-blur-md border border-red-200/80 px-4 py-3 text-xs text-red-900 flex items-start justify-between gap-3">
                 <div>{error}</div>
                 <button
                   type="button"
@@ -1007,7 +1007,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
               <div
                 role="status"
                 aria-live="polite"
-                className="rounded-xl bg-teal-50 border border-teal-200 px-4 py-3 text-xs text-teal-950 flex items-center justify-between gap-3 max-w-4xl"
+                className="rounded-2xl bg-teal-50/75 backdrop-blur-md border border-teal-200/80 px-4 py-3 text-xs text-teal-950 flex items-center justify-between gap-3 max-w-4xl"
               >
                 <div className="flex items-center gap-2.5">
                   <RefreshCw className="w-3.5 h-3.5 text-teal-700 animate-spin shrink-0" aria-hidden="true" />
@@ -1029,7 +1029,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
             )}
 
             {!anyThinking && backgroundReadyTitle && view !== 'challenges' && (
-              <div className="rounded-xl bg-teal-50 border border-teal-200 px-4 py-3 text-xs text-teal-950 flex items-center justify-between gap-3 max-w-4xl">
+              <div className="rounded-2xl bg-teal-50/75 backdrop-blur-md border border-teal-200/80 px-4 py-3 text-xs text-teal-950 flex items-center justify-between gap-3 max-w-4xl">
                 <span>
                   Thread updated: <span className="font-semibold">{backgroundReadyTitle}</span>
                 </span>
@@ -1047,8 +1047,8 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
             )}
 
             {view === 'challenges' && creatingNew && (
-              <div className="bg-white border border-slate-200 rounded-xl p-6 max-w-3xl">
-                <div className="flex flex-wrap items-center justify-between gap-3 mb-3 pb-2 border-b border-slate-100">
+              <div className="glass-panel rounded-2xl p-6 max-w-3xl">
+                <div className="flex flex-wrap items-center justify-between gap-3 mb-3 pb-2 border-b border-white/60">
                   <div className="text-xs font-semibold text-slate-600 underline underline-offset-4">
                     Thread
                   </div>
@@ -1091,7 +1091,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                         value={newTitle}
                         onChange={(e) => setNewTitle(e.target.value)}
                         placeholder="e.g., Relocating from Varanasi to Kumudipundi"
-                        className="w-full rounded-lg border border-slate-200 bg-slate-50/50 px-3.5 py-2.5 text-sm text-slate-900 focus:bg-white focus:border-teal-700 focus:outline-none"
+                        className="w-full rounded-xl glass-input px-3.5 py-2.5 text-sm"
                       />
                     </div>
                     <div>
@@ -1102,7 +1102,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                         id="ch-kind"
                         value={newKind}
                         onChange={(e) => setNewKind(e.target.value as ChallengeKind)}
-                        className="w-full rounded-lg border border-slate-200 bg-slate-50/50 px-3 py-2.5 text-sm text-slate-900 focus:bg-white focus:border-teal-700 focus:outline-none"
+                        className="w-full rounded-xl glass-input px-3.5 py-2.5 text-sm"
                       >
                         <option value="project">Life / Project Thread</option>
                         <option value="daily">Daily Thread</option>
@@ -1121,7 +1121,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                       value={newContext}
                       onChange={(e) => setNewContext(e.target.value)}
                       placeholder="Explain what you want to accomplish, what feels complicated, or any deadline..."
-                      className="w-full rounded-lg border border-slate-200 bg-slate-50/50 px-3.5 py-2.5 text-sm text-slate-900 focus:bg-white focus:border-teal-700 focus:outline-none"
+                      className="w-full rounded-xl glass-input px-3.5 py-2.5 text-sm"
                     />
                   </div>
 
@@ -1149,7 +1149,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
             )}
 
             {view === 'challenges' && !creatingNew && !activeChallenge && (
-              <div className="bg-white border border-slate-200 rounded-xl p-8 max-w-3xl text-center flex flex-col items-center gap-3">
+              <div className="glass-panel rounded-2xl p-8 max-w-3xl text-center flex flex-col items-center gap-3">
                 <Lock className="w-6 h-6 text-teal-800" aria-hidden="true" />
                 <h1 className="text-lg font-bold text-slate-900">
                   Encrypted Working Threads
@@ -1169,7 +1169,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
             )}
 
             {view === 'challenges' && !creatingNew && activeChallenge && isActiveThreadLocked && (
-              <div className="bg-white border border-slate-200 rounded-xl p-6 max-w-xl flex flex-col gap-4">
+              <div className="glass-panel rounded-2xl p-6 max-w-xl flex flex-col gap-4">
                 <div className="flex items-start gap-3">
                   <Lock className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" aria-hidden="true" />
                   <div>
@@ -1194,12 +1194,12 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                       value={threadUnlockPassphrase}
                       onChange={(e) => setThreadUnlockPassphrase(e.target.value)}
                       placeholder="word-word-word-word-word-word"
-                      className="w-full rounded-lg border border-slate-200 bg-slate-50/60 px-3.5 py-2.5 text-sm font-mono text-slate-900 focus:bg-white focus:border-teal-700 focus:outline-none"
+                      className="w-full rounded-xl glass-input px-3.5 py-2.5 text-sm font-mono"
                     />
                   </div>
 
                   {threadUnlockError && (
-                    <div className="rounded-lg bg-red-50 border border-red-200 px-3.5 py-2 text-xs text-red-800">
+                    <div className="rounded-xl bg-red-50/75 backdrop-blur-md border border-red-200/80 px-3.5 py-2 text-xs text-red-800">
                       {threadUnlockError}
                     </div>
                   )}
@@ -1228,10 +1228,10 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
             {view === 'challenges' && !creatingNew && activeChallenge && !isActiveThreadLocked && (
               <div className="flex flex-col gap-5 max-w-4xl">
                 {/* Active Thread Header */}
-                <div className="bg-white border border-slate-200 rounded-xl p-6">
+                <div className="glass-panel rounded-2xl p-6">
                   <div className="flex flex-wrap items-start justify-between gap-4">
                     <div>
-                      <div className="text-xs font-medium text-slate-500 mb-1">
+                      <div className="text-xs font-medium text-slate-600 mb-1">
                         {activeChallenge.kind === 'daily' ? 'Daily Thread' : 'Life / Project Thread'} ·{' '}
                         {resolvedBubbles.length} resolved bubble(s) ·{' '}
                         {activeChallenge.escalationHistory.length} escalation(s)
@@ -1253,7 +1253,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                             preparedDraft: preparedGeneralDraft,
                           })
                         }
-                        className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-amber-900 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+                        className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-amber-900 bg-amber-50/80 backdrop-blur-sm hover:bg-amber-100/85 border border-amber-200/80 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
                       >
                         <AlertTriangle className="w-3.5 h-3.5" aria-hidden="true" />
                         <span>Escalate to Superior Thought</span>
@@ -1262,7 +1262,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                         type="button"
                         disabled={thinking}
                         onClick={handleProposePaths}
-                        className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-teal-900 bg-teal-50 hover:bg-teal-100 border border-teal-200 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+                        className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-teal-900 bg-teal-50/80 backdrop-blur-sm hover:bg-teal-100/85 border border-teal-200/80 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
                       >
                         <GitBranch className="w-3.5 h-3.5" aria-hidden="true" />
                         <span>Propose 2/3-Way Paths</span>
@@ -1271,7 +1271,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                         type="button"
                         disabled={generatingEvents}
                         onClick={handleGenerateDailyFocusEvents}
-                        className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-teal-900 bg-teal-50 hover:bg-teal-100 border border-teal-200 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+                        className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-teal-900 bg-teal-50/80 backdrop-blur-sm hover:bg-teal-100/85 border border-teal-200/80 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
                       >
                         <CalendarCheck className="w-3.5 h-3.5" aria-hidden="true" />
                         <span>
@@ -1284,7 +1284,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                         type="button"
                         disabled={summarizingThread}
                         onClick={handleGenerateThreadSummary}
-                        className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-800 bg-slate-100 hover:bg-slate-200/80 border border-slate-200 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+                        className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-800 glass-subpanel hover:bg-white/75 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
                       >
                         <FileText className="w-3.5 h-3.5" aria-hidden="true" />
                         <span>
@@ -1297,7 +1297,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                         type="button"
                         onClick={() => handleLockThread(activeChallenge.id)}
                         title="Lock thread behind passphrase"
-                        className="inline-flex items-center gap-1 px-2.5 py-2 text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-lg cursor-pointer"
+                        className="inline-flex items-center gap-1 px-2.5 py-2 text-xs font-medium text-slate-700 hover:text-slate-900 hover:bg-white/60 rounded-lg cursor-pointer"
                       >
                         <Lock className="w-3.5 h-3.5" aria-hidden="true" />
                         <span>Lock</span>
@@ -1310,7 +1310,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                 {activeChallenge.escalationHistory.map((esc, idx) => (
                   <div
                     key={esc.id}
-                    className="bg-white border border-amber-200 rounded-xl p-4 text-xs flex flex-col gap-1.5"
+                    className="glass-panel border-amber-300/70 rounded-2xl p-4 text-xs flex flex-col gap-1.5"
                   >
                     <div className="font-semibold text-amber-900">
                       Superior Thought Consolidation #{idx + 1} · {esc.provider === 'gemini' ? 'Gemini' : 'Fable'}
@@ -1324,7 +1324,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                 {/* Resolved Bubble Stack */}
                 {resolvedBubbles.length > 0 && (
                   <div className="flex flex-col gap-2">
-                    <div className="text-xs font-semibold text-slate-500 px-1">
+                    <div className="text-xs font-semibold text-slate-600 px-1">
                       Resolved Context Bubbles ({resolvedBubbles.length})
                     </div>
                     {resolvedBubbles.map((b, idx) => {
@@ -1332,9 +1332,9 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                       return (
                         <div
                           key={b.id}
-                          className="bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-xs flex flex-col gap-1"
+                          className="glass-subpanel rounded-2xl px-4 py-3 text-xs flex flex-col gap-1"
                         >
-                          <div className="flex items-center justify-between gap-2 text-slate-500">
+                          <div className="flex items-center justify-between gap-2 text-slate-600">
                             <span className="font-mono tabular-nums">
                               Bubble {String(idx + 1).padStart(2, '0')} · Resolved
                               {durationSec !== undefined ? ` (${formatElapsedDuration(durationSec)})` : ''}
@@ -1354,7 +1354,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
 
                 {/* Active Reasoning Bubble Card */}
                 {activeChallenge.stage === 'discovering' && activeBubble && (
-                  <div className="bg-white border border-teal-700/40 rounded-xl p-6 flex flex-col gap-4">
+                  <div className="glass-panel border-teal-700/35 rounded-2xl p-6 flex flex-col gap-4">
                     <div className="flex items-center justify-between gap-2 text-xs text-slate-500">
                       <span className="font-semibold text-teal-800">
                         {activeBubble.source === 'consolidated'
@@ -1389,10 +1389,10 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                                 key={opt}
                                 type="button"
                                 onClick={() => setBubbleAnswer(opt)}
-                                className={`px-3.5 py-2 rounded-lg border text-xs transition-colors cursor-pointer ${
+                                className={`px-3.5 py-2 rounded-xl border text-xs transition-colors cursor-pointer ${
                                   selected
-                                    ? 'border-teal-700 bg-teal-50 text-teal-950 font-semibold'
-                                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                                    ? 'border-teal-700/75 bg-teal-50/80 text-teal-950 font-semibold'
+                                    : 'border-white/75 bg-white/55 text-slate-700 hover:bg-white/85'
                                 }`}
                               >
                                 {opt}
@@ -1416,10 +1416,10 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                                 key={w}
                                 type="button"
                                 onClick={() => setChosenWorkaround(selected ? '' : w)}
-                                className={`text-left px-3.5 py-2.5 rounded-lg border text-xs leading-relaxed transition-colors cursor-pointer ${
+                                className={`text-left px-3.5 py-2.5 rounded-xl border text-xs leading-relaxed transition-colors cursor-pointer ${
                                   selected
-                                    ? 'border-teal-700 bg-teal-50/70 text-teal-950 font-medium'
-                                    : 'border-slate-200 bg-slate-50/60 text-slate-700 hover:bg-slate-100/70'
+                                    ? 'border-teal-700/75 bg-teal-50/80 text-teal-950 font-medium'
+                                    : 'border-white/75 bg-white/45 text-slate-700 hover:bg-white/75'
                                 }`}
                               >
                                 {w}
@@ -1442,10 +1442,10 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
 
                       return (
                         <div
-                          className={`rounded-lg border p-3.5 flex flex-col gap-2.5 ${
+                          className={`rounded-xl border backdrop-blur-md p-3.5 flex flex-col gap-2.5 ${
                             needsEscalation
-                              ? 'bg-amber-50/90 border-amber-200'
-                              : 'bg-teal-50/60 border-teal-200/80'
+                              ? 'bg-amber-50/75 border-amber-200/80'
+                              : 'bg-teal-50/65 border-teal-200/80'
                           }`}
                         >
                           <div className="flex flex-wrap items-start justify-between gap-2">
@@ -1477,7 +1477,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                           </div>
 
                           {items.length > 0 && (
-                            <div className="rounded-md bg-white/80 border border-amber-200/80 p-3 flex flex-col gap-1.5">
+                            <div className="rounded-lg bg-white/65 border border-amber-200/75 p-3 flex flex-col gap-1.5">
                               <div className="text-[11px] font-semibold text-slate-800">
                                 Specific items Private LLM wants to escalate (review, feed locally, or escalate):
                               </div>
@@ -1550,7 +1550,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                                     );
                                     document.getElementById('bubble-answer-input')?.focus();
                                   }}
-                                  className="px-3 py-1.5 text-xs font-semibold text-teal-900 bg-white hover:bg-teal-50 border border-teal-300 rounded-md whitespace-nowrap cursor-pointer"
+                                  className="px-3 py-1.5 text-xs font-semibold text-teal-900 bg-white/75 hover:bg-teal-50/90 border border-teal-300/80 rounded-md whitespace-nowrap cursor-pointer"
                                 >
                                   Feed This Info Locally Instead
                                 </button>
@@ -1584,14 +1584,14 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                       );
                     })()}
 
-                    <div className="flex flex-col gap-2.5 pt-2 border-t border-slate-100">
+                    <div className="flex flex-col gap-2.5 pt-2 border-t border-white/60">
                       <textarea
                         id="bubble-answer-input"
                         rows={3}
                         value={bubbleAnswer}
                         onChange={(e) => setBubbleAnswer(e.target.value)}
                         placeholder="Type your detailed answer or feed missing information directly inside this bubble..."
-                        className="w-full rounded-lg border border-slate-200 bg-slate-50/50 px-3.5 py-2.5 text-sm text-slate-900 focus:bg-white focus:border-teal-700 focus:outline-none"
+                        className="w-full rounded-xl glass-input px-3.5 py-2.5 text-sm"
                       />
                       <div className="flex flex-wrap items-center justify-between gap-3">
                         <button
@@ -1618,11 +1618,11 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
 
                 {/* Recovery trigger if a challenge was created while local LLM was offline */}
                 {activeChallenge.stage === 'discovering' && !activeBubble && (
-                  <div className="bg-white border border-slate-200 rounded-xl p-6 text-center flex flex-col items-center gap-3">
+                  <div className="glass-panel rounded-2xl p-6 text-center flex flex-col items-center gap-3">
                     <div className="text-sm font-semibold text-slate-900">
                       Ready to start or continue bubble reasoning
                     </div>
-                    <p className="text-xs text-slate-500 max-w-md">
+                    <p className="text-xs text-slate-600 max-w-md">
                       Once your Local Private LLM is connected, click below to generate your next contextual bubble.
                     </p>
                     <button
@@ -1639,12 +1639,12 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                 {/* 2-Way / 3-Way Solution Path Selection */}
                 {activeChallenge.stage === 'choosing_path' && (
                   <div className="flex flex-col gap-4">
-                    <div className="flex items-center justify-between">
+                    <div className="glass-panel rounded-2xl px-5 py-4 flex items-center justify-between">
                       <div>
                         <h2 className="text-lg font-bold text-slate-900">
                           Proposed 2-Way / 3-Way Solution Paths
                         </h2>
-                        <p className="text-xs text-slate-500">
+                        <p className="text-xs text-slate-600">
                           Compare trade-offs and choose one path to expand into step-by-step &ldquo;how to do it&rdquo; tasks.
                         </p>
                       </div>
@@ -1653,7 +1653,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                         onClick={() =>
                           replaceChallenge({ ...activeChallenge, stage: 'discovering' })
                         }
-                        className="text-xs font-medium text-slate-600 hover:text-slate-900 cursor-pointer"
+                        className="text-xs font-medium text-slate-700 hover:text-slate-900 cursor-pointer"
                       >
                         Back to Bubbles
                       </button>
@@ -1663,17 +1663,17 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                       {activeChallenge.proposedPaths.map((path) => (
                         <div
                           key={path.id}
-                          className="bg-white border border-slate-200 rounded-xl p-5 flex flex-col justify-between gap-4"
+                          className="glass-panel rounded-2xl p-5 flex flex-col justify-between gap-4"
                         >
                           <div className="flex flex-col gap-2.5">
-                            <div className="text-xs font-mono text-slate-500">
+                            <div className="text-xs font-mono text-slate-600">
                               {path.timeline} · {path.effortLevel} effort
                             </div>
                             <h3 className="text-base font-bold text-slate-900">{path.label}</h3>
                             <p className="text-xs text-slate-600 leading-relaxed">{path.summary}</p>
 
                             {path.tradeOffs.length > 0 && (
-                              <div className="pt-2 border-t border-slate-100">
+                              <div className="pt-2 border-t border-white/60">
                                 <div className="text-[11px] font-semibold text-slate-700 mb-1">
                                   Trade-offs
                                 </div>
@@ -1686,7 +1686,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                             )}
 
                             {path.workarounds.length > 0 && (
-                              <div className="pt-2 border-t border-slate-100">
+                              <div className="pt-2 border-t border-white/60">
                                 <div className="text-[11px] font-semibold text-slate-700 mb-1">
                                   Workarounds
                                 </div>
@@ -1715,13 +1715,13 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
 
                 {/* Actionable Task & "How Each Task Can Be Done" Blueprint */}
                 {activeChallenge.stage === 'blueprint' && (
-                  <div className="bg-white border border-slate-200 rounded-xl p-6 flex flex-col gap-4">
+                  <div className="glass-panel rounded-2xl p-6 flex flex-col gap-4">
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div>
                         <h2 className="text-lg font-bold text-slate-900">
                           Execution Blueprint · How Each Task Can Be Done
                         </h2>
-                        <p className="text-xs text-slate-500">
+                        <p className="text-xs text-slate-600">
                           Modify any step, toggle Daily Focus stars, or export as Markdown.
                         </p>
                       </div>
@@ -1731,14 +1731,14 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                           onClick={() =>
                             replaceChallenge({ ...activeChallenge, stage: 'choosing_path' })
                           }
-                          className="text-xs font-medium text-slate-600 hover:text-slate-900 cursor-pointer"
+                          className="text-xs font-medium text-slate-700 hover:text-slate-900 cursor-pointer"
                         >
                           Switch Path
                         </button>
                         <button
                           type="button"
                           onClick={() => handleExportChallengeMarkdown(activeChallenge)}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 border border-slate-200 hover:bg-slate-50 rounded-lg cursor-pointer"
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 glass-subpanel hover:bg-white/75 rounded-lg cursor-pointer"
                         >
                           <Download className="w-3.5 h-3.5" aria-hidden="true" />
                           <span>Export Markdown</span>
@@ -1746,7 +1746,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                       </div>
                     </div>
 
-                    <div className="divide-y divide-slate-200 border border-slate-200 rounded-xl">
+                    <div className="divide-y divide-white/60 glass-subpanel rounded-2xl">
                       {activeChallenge.tasks.map((task, idx) => {
                         const expanded = expandedTaskIds.includes(task.id);
                         const isEditing = editingTaskId === task.id;
@@ -1823,19 +1823,19 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                             </div>
 
                             {isEditing && (
-                              <div className="bg-slate-50 border border-slate-200 rounded-lg p-3.5 flex flex-col gap-2.5">
+                              <div className="glass-subpanel rounded-xl p-3.5 flex flex-col gap-2.5">
                                 <input
                                   type="text"
                                   value={editTaskTitle}
                                   onChange={(e) => setEditTaskTitle(e.target.value)}
-                                  className="w-full rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-900"
+                                  className="w-full rounded-lg glass-input px-3 py-1.5 text-xs font-semibold"
                                 />
                                 <textarea
                                   rows={4}
                                   value={editTaskStepsText}
                                   onChange={(e) => setEditTaskStepsText(e.target.value)}
                                   placeholder="One how-to step per line..."
-                                  className="w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-xs text-slate-800"
+                                  className="w-full rounded-lg glass-input px-3 py-2 text-xs"
                                 />
                                 <div className="flex justify-end gap-2">
                                   <button
@@ -1857,14 +1857,14 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                             )}
 
                             {expanded && !isEditing && (
-                              <div className="ml-6 pl-3 border-l border-slate-200 flex flex-col gap-2">
+                              <div className="ml-6 pl-3 border-l border-white/70 flex flex-col gap-2">
                                 <ol className="list-decimal list-inside text-xs text-slate-700 space-y-1.5 leading-relaxed">
                                   {task.howToSteps.map((stepText, sIdx) => (
                                     <li key={sIdx}>{stepText}</li>
                                   ))}
                                 </ol>
                                 {task.workaroundNote && (
-                                  <div className="text-xs text-amber-900 bg-amber-50/70 rounded-md px-3 py-2">
+                                  <div className="text-xs text-amber-900 bg-amber-50/75 backdrop-blur-sm rounded-lg px-3 py-2">
                                     <span className="font-semibold">Workaround: </span>
                                     {task.workaroundNote}
                                   </div>
@@ -1885,14 +1885,14 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                           value={customTaskTitle}
                           onChange={(e) => setCustomTaskTitle(e.target.value)}
                           placeholder="Task title"
-                          className="sm:col-span-5 rounded-lg border border-slate-200 px-3 py-2 text-xs"
+                          className="sm:col-span-5 rounded-xl glass-input px-3 py-2 text-xs"
                         />
                         <input
                           type="text"
                           value={customTaskHowTo}
                           onChange={(e) => setCustomTaskHowTo(e.target.value)}
                           placeholder="How to do it (step summary)"
-                          className="sm:col-span-5 rounded-lg border border-slate-200 px-3 py-2 text-xs"
+                          className="sm:col-span-5 rounded-xl glass-input px-3 py-2 text-xs"
                         />
                         <button
                           type="submit"
@@ -1908,7 +1908,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                 {/* Thread-to-Daily-Focus Events Card (What to Take Care Of, Do's, Don'ts, How-To) */}
                 <div
                   id="daily-focus-events-section"
-                  className="bg-white border border-slate-200 rounded-xl p-6 flex flex-col gap-4"
+                  className="glass-panel rounded-2xl p-6 flex flex-col gap-4"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
@@ -1916,7 +1916,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                         <CalendarCheck className="w-4 h-4 text-teal-800" aria-hidden="true" />
                         <span>Daily Focus Events · Take Care, Do&apos;s, Don&apos;ts &amp; How-To</span>
                       </h2>
-                      <p className="text-xs text-slate-500 mt-0.5">
+                      <p className="text-xs text-slate-600 mt-0.5">
                         Generate structured action events from this thread and click Go to Daily Focus to move them straight into your Daily Focus checklist.
                       </p>
                     </div>
@@ -1926,7 +1926,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                         <button
                           type="button"
                           onClick={() => void handleSendAllToDailyFocus(activeChallenge)}
-                          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-teal-900 bg-teal-50 hover:bg-teal-100 border border-teal-200 rounded-lg cursor-pointer"
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-teal-900 bg-teal-50/80 backdrop-blur-sm hover:bg-teal-100/85 border border-teal-200/80 rounded-lg cursor-pointer"
                         >
                           <span>Send All &amp; Go to Daily Focus</span>
                           <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
@@ -1954,7 +1954,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                   </div>
 
                   {eventsNotice && (
-                    <div className="rounded-lg bg-slate-50 border border-slate-200 px-3.5 py-2.5 text-xs text-slate-700">
+                    <div className="rounded-xl glass-subpanel px-3.5 py-2.5 text-xs text-slate-700">
                       {eventsNotice}
                     </div>
                   )}
@@ -1964,7 +1964,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                       {activeChallenge.tasks.map((ev, idx) => (
                         <div
                           key={ev.id}
-                          className="rounded-xl border border-slate-200 bg-slate-50/50 p-4 flex flex-col gap-3 text-xs"
+                          className="rounded-2xl glass-subpanel p-4 flex flex-col gap-3 text-xs"
                         >
                           <div className="flex flex-wrap items-start justify-between gap-3">
                             <div>
@@ -1974,7 +1974,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                                 </span>
                                 {ev.title}
                               </div>
-                              <div className="text-[11px] text-slate-500 mt-0.5 font-mono tabular-nums">
+                              <div className="text-[11px] text-slate-600 mt-0.5 font-mono tabular-nums">
                                 {ev.eventWhen ? `${ev.eventWhen} · ` : ''}
                                 {ev.phase} · {ev.estimatedTime} · {ev.priority} priority
                               </div>
@@ -1984,10 +1984,10 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                               <button
                                 type="button"
                                 onClick={() => handleToggleTaskDailyFocus(activeChallenge, ev.id)}
-                                className={`px-2.5 py-1.5 rounded-md border text-[11px] font-medium cursor-pointer ${
+                                className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-medium cursor-pointer ${
                                   ev.dailyFocus
-                                    ? 'border-amber-300 bg-amber-50 text-amber-900'
-                                    : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                                    ? 'border-amber-300/80 bg-amber-50/80 text-amber-900'
+                                    : 'border-white/75 bg-white/55 text-slate-700 hover:bg-white/85'
                                 }`}
                               >
                                 {ev.dailyFocus ? 'Pinned in Daily Focus' : 'Pin'}
@@ -1995,7 +1995,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                               <button
                                 type="button"
                                 onClick={() => void handleGoToDailyFocusForTask(activeChallenge, ev.id)}
-                                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-md cursor-pointer"
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-lg cursor-pointer"
                               >
                                 <span>Go to Daily Focus</span>
                                 <ArrowRight className="w-3 h-3" aria-hidden="true" />
@@ -2004,7 +2004,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                           </div>
 
                           {ev.takeCareOf && ev.takeCareOf.length > 0 && (
-                            <div className="rounded-lg bg-white border border-slate-200/80 p-3">
+                            <div className="rounded-xl bg-white/55 border border-white/75 p-3">
                               <div className="font-semibold text-slate-800 mb-1">
                                 What You Need to Take Care Of
                               </div>
@@ -2019,7 +2019,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                           {((ev.dos && ev.dos.length > 0) || (ev.donts && ev.donts.length > 0)) && (
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                               {ev.dos && ev.dos.length > 0 && (
-                                <div className="rounded-lg bg-teal-50/60 border border-teal-200/80 p-3">
+                                <div className="rounded-xl bg-teal-50/65 border border-teal-200/75 p-3">
                                   <div className="font-semibold text-teal-950 mb-1">Do&apos;s</div>
                                   <ul className="list-disc list-inside text-teal-900 space-y-1 leading-relaxed">
                                     {ev.dos.map((d, i) => (
@@ -2029,7 +2029,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                                 </div>
                               )}
                               {ev.donts && ev.donts.length > 0 && (
-                                <div className="rounded-lg bg-red-50/60 border border-red-200/80 p-3">
+                                <div className="rounded-xl bg-red-50/65 border border-red-200/75 p-3">
                                   <div className="font-semibold text-red-950 mb-1">Don&apos;ts</div>
                                   <ul className="list-disc list-inside text-red-900 space-y-1 leading-relaxed">
                                     {ev.donts.map((d, i) => (
@@ -2042,7 +2042,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                           )}
 
                           {ev.howToSteps.length > 0 && (
-                            <div className="rounded-lg bg-white border border-slate-200/80 p-3">
+                            <div className="rounded-xl bg-white/55 border border-white/75 p-3">
                               <div className="font-semibold text-slate-800 mb-1">
                                 How This Can Be Done
                               </div>
@@ -2057,8 +2057,8 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                       ))}
                     </div>
                   ) : (
-                    <div className="rounded-lg border border-dashed border-slate-200 bg-slate-50/60 px-4 py-5 text-center text-xs text-slate-500">
-                      Click <span className="font-semibold text-slate-700">Generate Daily Focus Events</span> to turn this thread into actionable events with what to take care of, Do&apos;s, Don&apos;ts, and how-to steps.
+                    <div className="rounded-xl border border-dashed border-white/75 bg-white/35 px-4 py-5 text-center text-xs text-slate-600">
+                      Click <span className="font-semibold text-slate-800">Generate Daily Focus Events</span> to turn this thread into actionable events with what to take care of, Do&apos;s, Don&apos;ts, and how-to steps.
                     </div>
                   )}
                 </div>
@@ -2066,7 +2066,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                 {/* Bottom Thread Summary — What We Discussed & Agreed Upon */}
                 <div
                   id="thread-summary-section"
-                  className="bg-white border border-slate-200 rounded-xl p-6 flex flex-col gap-4"
+                  className="glass-panel rounded-2xl p-6 flex flex-col gap-4"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
@@ -2074,7 +2074,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                         <FileText className="w-4 h-4 text-teal-800" aria-hidden="true" />
                         <span>Thread Summary · What We Discussed &amp; Agreed</span>
                       </h2>
-                      <p className="text-xs text-slate-500 mt-0.5">
+                      <p className="text-xs text-slate-600 mt-0.5">
                         Complete summary of everything discussed and agreed upon for each item in this thread.
                       </p>
                     </div>
@@ -2102,7 +2102,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                               // Ignore clipboard errors
                             }
                           }}
-                          className="inline-flex items-center gap-1 px-3 py-2 text-xs font-medium text-slate-700 border border-slate-200 hover:bg-slate-50 rounded-lg cursor-pointer"
+                          className="inline-flex items-center gap-1 px-3 py-2 text-xs font-medium text-slate-700 glass-subpanel hover:bg-white/75 rounded-lg cursor-pointer"
                         >
                           {copiedSummary ? (
                             <>
@@ -2140,14 +2140,14 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                   </div>
 
                   {summaryNotice && (
-                    <div className="rounded-lg bg-slate-50 border border-slate-200 px-3.5 py-2.5 text-xs text-slate-700">
+                    <div className="rounded-xl glass-subpanel px-3.5 py-2.5 text-xs text-slate-700">
                       {summaryNotice}
                     </div>
                   )}
 
                   {activeChallenge.threadSummary ? (
                     <div className="flex flex-col gap-4">
-                      <div className="rounded-lg bg-teal-50/70 border border-teal-200/80 p-4">
+                      <div className="rounded-xl bg-teal-50/70 backdrop-blur-md border border-teal-200/80 p-4">
                         <div className="text-xs font-semibold text-teal-900 mb-1">
                           Summary We Agreed Upon
                         </div>
@@ -2156,7 +2156,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                         </p>
                       </div>
 
-                      <div className="divide-y divide-slate-200 border border-slate-200 rounded-xl">
+                      <div className="divide-y divide-white/60 glass-subpanel rounded-2xl">
                         {activeChallenge.threadSummary.items.map((item, idx) => (
                           <div key={idx} className="p-4 flex flex-col gap-1.5 text-xs">
                             <div className="font-semibold text-slate-900">
@@ -2181,7 +2181,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                         ))}
                       </div>
 
-                      <div className="text-[11px] font-mono text-slate-400">
+                      <div className="text-[11px] font-mono text-slate-500">
                         Generated via{' '}
                         {activeChallenge.threadSummary.generatedBy === 'local-llm'
                           ? 'Local Private LLM'
@@ -2190,8 +2190,8 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                       </div>
                     </div>
                   ) : (
-                    <div className="rounded-lg border border-dashed border-slate-200 bg-slate-50/60 px-4 py-5 text-center text-xs text-slate-500">
-                      Click <span className="font-semibold text-slate-700">Thread Summary</span> to generate a complete item-by-item summary of everything discussed and agreed upon in this thread.
+                    <div className="rounded-xl border border-dashed border-white/75 bg-white/35 px-4 py-5 text-center text-xs text-slate-600">
+                      Click <span className="font-semibold text-slate-800">Thread Summary</span> to generate a complete item-by-item summary of everything discussed and agreed upon in this thread.
                     </div>
                   )}
                 </div>
@@ -2199,20 +2199,20 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
             )}
 
             {view === 'daily' && (
-              <div className="bg-white border border-slate-200 rounded-xl p-6 max-w-4xl flex flex-col gap-4">
+              <div className="glass-panel rounded-2xl p-6 max-w-4xl flex flex-col gap-4">
                 <div>
                   <h1 className="text-xl font-bold text-slate-900">Daily Focus Checklist</h1>
-                  <p className="text-xs text-slate-500 mt-0.5">
+                  <p className="text-xs text-slate-600 mt-0.5">
                     Actionable events sent from your threads—complete with what to take care of, Do&apos;s, Don&apos;ts, and step-by-step how-to guides.
                   </p>
                 </div>
 
                 {allDailyTasks.length === 0 ? (
-                  <div className="py-10 text-center text-sm text-slate-500">
+                  <div className="py-10 text-center text-sm text-slate-600">
                     No events pinned to Daily Focus yet. Open a thread, generate Daily Focus Events, and click Go to Daily Focus.
                   </div>
                 ) : (
-                  <div className="divide-y divide-slate-200 border border-slate-200 rounded-xl">
+                  <div className="divide-y divide-white/60 glass-subpanel rounded-2xl">
                     {allDailyTasks.map(({ challenge, task }) => {
                       const expanded = expandedTaskIds.includes(task.id);
                       const formatEventBrief = () =>
@@ -2308,7 +2308,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                           {expanded && (
                             <div className="ml-6 flex flex-col gap-2.5 text-xs">
                               {task.takeCareOf && task.takeCareOf.length > 0 && (
-                                <div className="rounded-lg bg-slate-50 border border-slate-200 p-3">
+                                <div className="rounded-xl bg-white/55 border border-white/75 p-3">
                                   <div className="font-semibold text-slate-800 mb-1">
                                     What You Need to Take Care Of
                                   </div>
@@ -2323,7 +2323,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                               {((task.dos && task.dos.length > 0) || (task.donts && task.donts.length > 0)) && (
                                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                                   {task.dos && task.dos.length > 0 && (
-                                    <div className="rounded-lg bg-teal-50/60 border border-teal-200/80 p-3">
+                                    <div className="rounded-xl bg-teal-50/65 border border-teal-200/75 p-3">
                                       <div className="font-semibold text-teal-950 mb-1">Do&apos;s</div>
                                       <ul className="list-disc list-inside text-teal-900 space-y-1">
                                         {task.dos.map((d, idx) => (
@@ -2333,7 +2333,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                                     </div>
                                   )}
                                   {task.donts && task.donts.length > 0 && (
-                                    <div className="rounded-lg bg-red-50/60 border border-red-200/80 p-3">
+                                    <div className="rounded-xl bg-red-50/65 border border-red-200/75 p-3">
                                       <div className="font-semibold text-red-950 mb-1">Don&apos;ts</div>
                                       <ul className="list-disc list-inside text-red-900 space-y-1">
                                         {task.donts.map((d, idx) => (
@@ -2346,7 +2346,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                               )}
 
                               {task.howToSteps.length > 0 && (
-                                <div className="rounded-lg bg-slate-50 border border-slate-200 p-3">
+                                <div className="rounded-xl bg-white/55 border border-white/75 p-3">
                                   <div className="font-semibold text-slate-800 mb-1">
                                     How This Can Be Done
                                   </div>
@@ -2359,7 +2359,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                               )}
 
                               {task.workaroundNote && (
-                                <div className="text-amber-900 bg-amber-50/70 rounded-md px-3 py-2">
+                                <div className="text-amber-900 bg-amber-50/75 backdrop-blur-sm rounded-lg px-3 py-2">
                                   <span className="font-semibold">Workaround: </span>
                                   {task.workaroundNote}
                                 </div>
@@ -2399,13 +2399,13 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
               return (
               <div className="flex flex-col gap-5 max-w-3xl">
                 {/* Settings > Profile, View Profile (Text), Update & Delete Profile */}
-                <div className="bg-white border border-slate-200 rounded-xl p-6 flex flex-col gap-5">
+                <div className="glass-panel rounded-2xl p-6 flex flex-col gap-5">
                   <div className="flex flex-wrap items-start justify-between gap-4">
                     <div>
                       <h1 className="text-xl font-bold text-slate-900">
                         Profile & Encrypted Vault
                       </h1>
-                      <p className="text-xs text-slate-500 mt-1 leading-relaxed">
+                      <p className="text-xs text-slate-600 mt-1 leading-relaxed">
                         Account <span className="font-mono text-slate-700">{username}</span> ·{' '}
                         {Object.keys(payload.profile.answers).length} profile answers ·{' '}
                         {payload.profile.customFacts.length} custom facts ·{' '}
@@ -2416,7 +2416,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                       <button
                         type="button"
                         onClick={handleDownloadEncryptedVault}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-700 bg-white hover:bg-slate-50 border border-slate-200 rounded-lg cursor-pointer whitespace-nowrap"
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-700 glass-subpanel hover:bg-white/80 rounded-lg cursor-pointer whitespace-nowrap"
                       >
                         <Download className="w-3.5 h-3.5" aria-hidden="true" />
                         <span>Backup .fbvault File</span>
@@ -2424,7 +2424,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                       <button
                         type="button"
                         onClick={() => setShowProfileUpdateModal(true)}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-teal-900 bg-teal-50 hover:bg-teal-100 border border-teal-200 rounded-lg cursor-pointer whitespace-nowrap"
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-teal-900 bg-teal-50/80 backdrop-blur-sm hover:bg-teal-100/85 border border-teal-200/80 rounded-lg cursor-pointer whitespace-nowrap"
                       >
                         <UserCog className="w-3.5 h-3.5" aria-hidden="true" />
                         <span>Update Profile via Private LLM</span>
@@ -2433,7 +2433,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                   </div>
 
                   {/* Passphrase-Protected View Profile (Text Format) */}
-                  <div className="pt-4 border-t border-slate-200 flex flex-col gap-3">
+                  <div className="pt-4 border-t border-white/60 flex flex-col gap-3">
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div>
                         <h2 className="text-sm font-bold text-slate-900">
@@ -2452,7 +2452,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                             setViewError(null);
                             setViewPassphrase('');
                           }}
-                          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-800 bg-slate-100 hover:bg-slate-200/80 border border-slate-200 rounded-lg cursor-pointer whitespace-nowrap"
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-800 glass-subpanel hover:bg-white/80 rounded-lg cursor-pointer whitespace-nowrap"
                         >
                           <Eye className="w-3.5 h-3.5" aria-hidden="true" />
                           <span>View Profile</span>
@@ -2525,7 +2525,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                             setVerifyingView(false);
                           }
                         }}
-                        className="rounded-lg border border-slate-200 bg-slate-50 p-4 flex flex-col gap-3"
+                        className="rounded-xl glass-subpanel p-4 flex flex-col gap-3"
                       >
                         <label
                           htmlFor="view-profile-passphrase"
@@ -2540,7 +2540,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                           value={viewPassphrase}
                           onChange={(e) => setViewPassphrase(e.target.value)}
                           placeholder="word-word-word-word-word-word"
-                          className="w-full rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-sm font-mono text-slate-900 focus:border-teal-700 focus:outline-none"
+                          className="w-full rounded-xl glass-input px-3.5 py-2 text-sm font-mono"
                         />
 
                         {viewError && (
@@ -2573,14 +2573,14 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                     )}
 
                     {profileViewUnlocked && (
-                      <pre className="rounded-lg bg-slate-900 text-slate-100 p-4 text-xs leading-relaxed font-mono overflow-x-auto max-h-[380px] whitespace-pre-wrap break-words">
+                      <pre className="rounded-xl glass-code text-slate-100 p-4 text-xs leading-relaxed font-mono overflow-x-auto max-h-[380px] whitespace-pre-wrap break-words">
                         {formattedProfileText}
                       </pre>
                     )}
                   </div>
 
                   {/* Passphrase-Protected Delete Profile & Vault */}
-                  <div className="pt-4 border-t border-slate-200 flex flex-col gap-3">
+                  <div className="pt-4 border-t border-white/60 flex flex-col gap-3">
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div>
                         <h2 className="text-sm font-bold text-red-900">
@@ -2598,7 +2598,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                             setDeleteError(null);
                             setDeletePassphrase('');
                           }}
-                          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-red-800 bg-red-50 hover:bg-red-100 border border-red-200 rounded-lg cursor-pointer whitespace-nowrap"
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-red-800 bg-red-50/80 backdrop-blur-sm hover:bg-red-100/85 border border-red-200/80 rounded-lg cursor-pointer whitespace-nowrap"
                         >
                           <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                           <span>Delete Profile</span>
@@ -2626,7 +2626,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                             setDeletingVault(false);
                           }
                         }}
-                        className="rounded-lg border border-red-200 bg-red-50/50 p-4 flex flex-col gap-3"
+                        className="rounded-xl border border-red-200/80 bg-red-50/70 backdrop-blur-md p-4 flex flex-col gap-3"
                       >
                         <label
                           htmlFor="delete-passphrase-confirm"
@@ -2641,7 +2641,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                           value={deletePassphrase}
                           onChange={(e) => setDeletePassphrase(e.target.value)}
                           placeholder="word-word-word-word-word-word"
-                          className="w-full rounded-lg border border-red-200 bg-white px-3.5 py-2 text-sm font-mono text-slate-900 focus:border-red-600 focus:outline-none"
+                          className="w-full rounded-xl glass-input border-red-200/80 px-3.5 py-2 text-sm font-mono focus:border-red-600"
                         />
 
                         {deleteError && (
@@ -2680,15 +2680,15 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                 {/* Private Local LLM & Outbound Endpoint Settings */}
                 <form
                   onSubmit={handleSaveSettings}
-                  className="bg-white border border-slate-200 rounded-xl p-6 flex flex-col gap-5"
+                  className="glass-panel rounded-2xl p-6 flex flex-col gap-5"
                 >
                   <div>
                     <h2 className="text-lg font-bold text-slate-900">
                       Private Local LLM & Outbound Endpoint Settings
                     </h2>
-                    <p className="text-xs text-slate-500 mt-1 leading-relaxed">
+                    <p className="text-xs text-slate-600 mt-1 leading-relaxed">
                       Your Local Private LLM is always the first point of contact for bubbles, Profile Update parsing, and consolidation. Start Ollama locally with{' '}
-                      <code className="font-mono bg-slate-100 px-1.5 py-0.5 rounded text-slate-800">
+                      <code className="font-mono bg-white/70 px-1.5 py-0.5 rounded text-slate-800">
                         OLLAMA_ORIGINS=&quot;*&quot; ollama serve
                       </code>{' '}
                       so your browser can talk to it directly.
@@ -2709,7 +2709,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                             providerType: e.target.value as 'ollama' | 'openai-compatible',
                           })
                         }
-                        className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900"
+                        className="w-full rounded-xl glass-input px-3 py-2 text-sm"
                       >
                         <option value="ollama">Ollama (localhost:11434)</option>
                         <option value="openai-compatible">LM Studio / OpenAI-Compatible Local</option>
@@ -2726,7 +2726,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                         value={llmDraft.baseUrl}
                         onChange={(e) => setLlmDraft({ ...llmDraft, baseUrl: e.target.value })}
                         placeholder="http://localhost:11434"
-                        className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono text-slate-900"
+                        className="w-full rounded-xl glass-input px-3 py-2 text-sm font-mono"
                       />
                     </div>
 
@@ -2740,7 +2740,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                         value={llmDraft.model}
                         onChange={(e) => setLlmDraft({ ...llmDraft, model: e.target.value })}
                         placeholder="llama3.2"
-                        className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono text-slate-900"
+                        className="w-full rounded-xl glass-input px-3 py-2 text-sm font-mono"
                       />
                     </div>
                   </div>
@@ -2750,7 +2750,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                       type="button"
                       disabled={testingConn}
                       onClick={handleTestConnection}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-teal-900 bg-teal-50 hover:bg-teal-100 border border-teal-200 rounded-lg cursor-pointer"
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-teal-900 bg-teal-50/80 backdrop-blur-sm hover:bg-teal-100/85 border border-teal-200/80 rounded-lg cursor-pointer"
                     >
                       <RefreshCw className={`w-3.5 h-3.5 ${testingConn ? 'animate-spin' : ''}`} />
                       <span>{testingConn ? 'Testing...' : 'Test Local Connection'}</span>
@@ -2773,10 +2773,10 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                           key={m}
                           type="button"
                           onClick={() => setLlmDraft({ ...llmDraft, model: m })}
-                          className={`px-2.5 py-1 rounded-md border text-xs font-mono cursor-pointer ${
+                          className={`px-2.5 py-1 rounded-lg border text-xs font-mono cursor-pointer ${
                             llmDraft.model === m
-                              ? 'border-teal-700 bg-teal-50 text-teal-950'
-                              : 'border-slate-200 bg-slate-50 text-slate-700'
+                              ? 'border-teal-700/75 bg-teal-50/80 text-teal-950'
+                              : 'border-white/75 bg-white/55 text-slate-700 hover:bg-white/80'
                           }`}
                         >
                           {m}
@@ -2785,12 +2785,12 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                     </div>
                   )}
 
-                  <div className="pt-4 border-t border-slate-200 flex flex-col gap-3">
+                  <div className="pt-4 border-t border-white/60 flex flex-col gap-3">
                     <div>
                       <h3 className="text-sm font-bold text-slate-900">
                         Optional Secondary Outbound Provider (Fable)
                       </h3>
-                      <p className="text-xs text-slate-500">
+                      <p className="text-xs text-slate-600">
                         Gemini is already wired on the server for Superior Thought escalations. Configure Fable here if you also want to route scrubbed escalations to a second public OpenAI-compatible endpoint.
                       </p>
                     </div>
@@ -2800,14 +2800,14 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                         value={fableDraft.endpointUrl}
                         onChange={(e) => setFableDraft({ ...fableDraft, endpointUrl: e.target.value })}
                         placeholder="https://api.example.com/v1/chat/completions"
-                        className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-mono"
+                        className="rounded-xl glass-input px-3 py-2 text-xs font-mono"
                       />
                       <input
                         type="text"
                         value={fableDraft.model}
                         onChange={(e) => setFableDraft({ ...fableDraft, model: e.target.value })}
                         placeholder="Fable model ID"
-                        className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-mono"
+                        className="rounded-xl glass-input px-3 py-2 text-xs font-mono"
                       />
                     </div>
                   </div>
