@@ -7,7 +7,7 @@ import {
   ChevronRight,
   ExternalLink,
   Eye,
-  Globe,
+  KeyRound,
   Lock,
   MapPin,
   RefreshCw,
@@ -65,9 +65,8 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
     initialPreparedDraft?.includeLiveLocations ?? true,
   );
 
-  const [provider, setProvider] = useState<'gemini' | 'fable'>('gemini');
-  const [useLiveSearch, setUseLiveSearch] = useState(true);
-  const [fableApiKey, setFableApiKey] = useState('');
+  const [publicLlamaApiKey, setPublicLlamaApiKey] = useState('');
+  const [escalationPassphrase, setEscalationPassphrase] = useState('');
 
   const [redactedFields, setRedactedFields] = useState<string[]>(
     initialPreparedDraft?.redactedFields ?? [],
@@ -89,6 +88,8 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(initialPreparedDraft?.notice ?? null);
 
+  const isEndpointConfigured = Boolean(fableConfig.endpointUrl.trim());
+
   const detectedLeaks = useMemo(
     () => detectPrivateProfileLeaks(literalPrompt, profile),
     [literalPrompt, profile],
@@ -99,6 +100,7 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
       setError(null);
       setNotice(null);
       setMitmApproved(false);
+      setEscalationPassphrase('');
       setBusy(true);
       setStep('preparing');
 
@@ -137,6 +139,7 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
   const handleToggleLocations = (checked: boolean) => {
     setIncludeLiveLocations(checked);
     setMitmApproved(false);
+    setEscalationPassphrase('');
     void runContextDraft(goalNote, checked);
   };
 
@@ -153,8 +156,16 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
   };
 
   const handleSubmitLiteralPrompt = async () => {
+    if (!isEndpointConfigured) {
+      setError('Public Llama endpoint URL is not configured yet. Configure it in Settings first—no data was sent.');
+      return;
+    }
     if (!mitmApproved) {
       setError('Please check the Man-in-the-Middle approval box confirming you reviewed this exact prompt before sending.');
+      return;
+    }
+    if (!escalationPassphrase.trim()) {
+      setError('Please enter your vault passphrase key to unlock the Public Llama escalation gateway.');
       return;
     }
     if (!literalPrompt.trim()) {
@@ -165,20 +176,20 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
     setBusy(true);
     try {
       const result = await escalateToSuperiorThought(token, {
-        provider,
+        passphrase: escalationPassphrase.trim(),
         exactPrompt: literalPrompt,
-        useLiveSearch: provider === 'gemini' ? useLiveSearch : false,
         mitmApproved: true,
-        fableConfig:
-          provider === 'fable'
-            ? { ...fableConfig, apiKey: fableApiKey.trim() || undefined }
-            : undefined,
+        publicLlamaConfig: {
+          ...fableConfig,
+          apiKey: publicLlamaApiKey.trim() || undefined,
+        },
       });
+      setEscalationPassphrase('');
       setResponseText(result.text);
       setGroundingLinks(result.groundingLinks);
       setStep('response');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Escalation request failed.');
+      setError(err instanceof Error ? err.message : 'Public Llama escalation failed.');
     } finally {
       setBusy(false);
     }
@@ -190,7 +201,7 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
     try {
       const record: EscalationRecord = {
         id: `esc-${Date.now()}`,
-        provider,
+        provider: 'public-llama',
         literalPrompt,
         responseText,
         groundingLinks,
@@ -209,15 +220,23 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
     () =>
       JSON.stringify(
         {
-          provider,
-          useLiveSearch: provider === 'gemini' ? useLiveSearch : false,
+          provider: 'public-llama',
+          endpointUrl: fableConfig.endpointUrl || '(not configured)',
+          model: fableConfig.model || 'llama-3.3-70b-instruct',
           mitmApproved,
+          passphraseKeyProvided: Boolean(escalationPassphrase.trim()),
           exactPrompt: literalPrompt,
         },
         null,
         2,
       ),
-    [literalPrompt, mitmApproved, provider, useLiveSearch],
+    [
+      escalationPassphrase,
+      fableConfig.endpointUrl,
+      fableConfig.model,
+      literalPrompt,
+      mitmApproved,
+    ],
   );
 
   return (
@@ -228,16 +247,16 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
       aria-labelledby="escalation-gate-title"
     >
       <div className="w-full max-w-2xl glass-modal rounded-2xl overflow-hidden flex flex-col max-h-[92vh]">
-        {/* Header clearly signaling Outbound Man-in-the-Middle Boundary */}
+        {/* Header clearly signaling Outbound Man-in-the-Middle + Passphrase Boundary */}
         <div className="px-6 py-4 bg-amber-50/75 backdrop-blur-md border-b border-amber-200/75 flex items-center justify-between gap-4">
           <div className="flex items-center gap-2.5">
             <AlertTriangle className="w-5 h-5 text-amber-800 shrink-0" aria-hidden="true" />
             <div>
               <h2 id="escalation-gate-title" className="text-base font-bold text-slate-900">
-                Man-in-the-Middle Gate · Review Before Escalation
+                Public Llama Escalation Gate · Review &amp; Passphrase Key Required
               </h2>
               <p className="text-xs text-amber-900">
-                Nothing leaves your device until you inspect, edit, and explicitly approve the exact outbound prompt below.
+                Everything runs 100% locally. Nothing is ever sent to Gemini or Anthropic Claude, and Public Llama requires both your prompt review and your vault passphrase key.
               </p>
             </div>
           </div>
@@ -253,13 +272,7 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
 
         {/* 4-Stage Man-in-the-Middle Pipeline Strip */}
         <div className="px-6 py-2.5 bg-white/45 border-b border-white/65 flex flex-wrap items-center gap-2 text-[11px] font-medium text-slate-600">
-          <span
-            className={
-              step === 'preparing'
-                ? 'text-teal-800 font-semibold'
-                : 'text-teal-800 font-semibold'
-            }
-          >
+          <span className="text-teal-800 font-semibold">
             {step === 'preparing'
               ? '1. Local Prompt Draft'
               : `✓ 1. Local Prompt Draft Ready${
@@ -270,11 +283,11 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
           </span>
           <span aria-hidden="true">→</span>
           <span className={step === 'review' ? 'text-amber-900 font-bold underline underline-offset-4' : 'text-slate-700'}>
-            2. Man-in-the-Middle Review (You)
+            2. Man-in-the-Middle + Passphrase Key (You)
           </span>
           <span aria-hidden="true">→</span>
           <span className={step === 'response' ? 'text-teal-800 font-semibold' : ''}>
-            3. External Output
+            3. Public Llama Output
           </span>
           <span aria-hidden="true">→</span>
           <span>4. Private Local Consolidation</span>
@@ -288,34 +301,34 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
                 Private LLM is reading the entire thread &amp; preparing your outbound prompt... ({formattedThinkingTime})
               </div>
               <p className="text-xs text-slate-500 max-w-md">
-                Drafting a PII-scrubbed prompt locally and stopping at the Man-in-the-Middle gate so you can review and approve every word before anything reaches Gemini or Fable.
+                Drafting a PII-scrubbed prompt locally and stopping at the Man-in-the-Middle + Passphrase gate so nothing leaves your device without your key.
               </p>
             </div>
           )}
 
           {step === 'review' && (
             <>
-              {/* How to Review Guide (Man-in-the-Middle Checklist) */}
-              <div className="rounded-lg border border-teal-200 bg-teal-50/60 p-3.5 flex flex-col gap-1.5">
+              {/* How to Review Guide (Man-in-the-Middle Checkpoint) */}
+              <div className="rounded-xl border border-teal-200/80 bg-teal-50/60 backdrop-blur-md p-3.5 flex flex-col gap-1.5">
                 <div className="text-xs font-semibold text-teal-950 flex items-center gap-1.5">
                   <Eye className="w-4 h-4 text-teal-800 shrink-0" aria-hidden="true" />
-                  <span>How to Review This Prompt (Man-in-the-Middle Checkpoint)</span>
+                  <span>How to Review Before Sending (Man-in-the-Middle + Passphrase Gate)</span>
                 </div>
                 <ol className="text-xs text-teal-900 space-y-1 list-decimal list-inside leading-relaxed">
                   <li>
                     <span className="font-semibold">Check for personal leaks:</span> Verify your name, salary, rent, workplace, family counts, health notes, and private facts are absent.
                   </li>
                   <li>
-                    <span className="font-semibold">Check scope &amp; live locations:</span> Keep only the public cities/routes and specific questions needed for live search.
+                    <span className="font-semibold">Edit verbatim &amp; approve:</span> Modify or delete any line inside the prompt box below—strictly that text goes to Public Llama.
                   </li>
                   <li>
-                    <span className="font-semibold">Edit &amp; approve verbatim:</span> Modify or delete any line inside the prompt box below—strictly that text (and nothing else) will be sent.
+                    <span className="font-semibold">Enter your passphrase key:</span> Even if escalation was opened by mistake, nothing can leave without your vault passphrase key.
                   </li>
                 </ol>
               </div>
 
               {/* Why escalate + optional steering */}
-              <div className="rounded-lg border border-amber-200 bg-amber-50/50 p-3.5 flex flex-col gap-2.5">
+              <div className="rounded-xl border border-amber-200/80 bg-amber-50/55 backdrop-blur-md p-3.5 flex flex-col gap-2.5">
                 <div>
                   <div className="text-xs font-semibold text-amber-950 flex items-center gap-1.5">
                     <ShieldCheck className="w-4 h-4 text-amber-800 shrink-0" aria-hidden="true" />
@@ -328,7 +341,7 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
 
                 <div className="pt-2 border-t border-amber-200/70 flex flex-col gap-1.5">
                   <label htmlFor="escalation-steer" className="text-[11px] font-semibold text-slate-700">
-                    Focus or adjust what you want to ask Gemini / Fable (optional)
+                    Focus or adjust what you want to ask Public Llama (optional)
                   </label>
                   <div className="flex flex-col sm:flex-row gap-2">
                     <input
@@ -336,7 +349,7 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
                       type="text"
                       value={goalNote}
                       onChange={(e) => setGoalNote(e.target.value)}
-                      placeholder="e.g., Check live train bike parcel rules, current moving costs, or local KYC sequence"
+                      placeholder="e.g., Check train two-wheeler parcel steps, moving checklist, or KYC sequence"
                       className="flex-1 rounded-xl glass-input px-3 py-1.5 text-xs"
                     />
                     <button
@@ -406,7 +419,7 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
                     className="rounded border-slate-300 text-teal-700"
                   />
                   <MapPin className="w-3.5 h-3.5 text-teal-700 shrink-0" aria-hidden="true" />
-                  <span>Keep public city/location names so Gemini / Fable can search live locations</span>
+                  <span>Keep public city/location names in the Public Llama prompt</span>
                 </label>
 
                 {redactedFields.length > 0 && (
@@ -424,89 +437,53 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
                 )}
               </div>
 
-              {/* Provider Selector */}
-              <div className="flex flex-col gap-2">
-                <span className="text-xs font-semibold text-slate-800">
-                  Choose Outbound Public LLM
-                </span>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setProvider('gemini');
-                      setMitmApproved(false);
-                    }}
-                    className={`p-3 rounded-xl border text-left transition-colors cursor-pointer ${
-                      provider === 'gemini'
-                        ? 'border-amber-700/75 bg-amber-50/75 backdrop-blur-md'
-                        : 'border-white/75 bg-white/55 hover:bg-white/80'
-                    }`}
-                  >
-                    <div className="text-sm font-semibold text-slate-900">Gemini (Superior Gateway)</div>
-                    <div className="text-xs text-slate-600 mt-0.5">
-                      Server-side Gemini with live Google Search grounding for real locations &amp; rules.
+              {/* Single Outbound Gateway: Public Llama Only */}
+              <div className="rounded-xl glass-subpanel p-3.5 flex flex-col gap-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="text-xs font-bold text-slate-900">
+                      Single Outbound Gateway: Public Llama
                     </div>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setProvider('fable');
-                      setMitmApproved(false);
-                    }}
-                    className={`p-3 rounded-xl border text-left transition-colors cursor-pointer ${
-                      provider === 'fable'
-                        ? 'border-amber-700/75 bg-amber-50/75 backdrop-blur-md'
-                        : 'border-white/75 bg-white/55 hover:bg-white/80'
-                    }`}
-                  >
-                    <div className="text-sm font-semibold text-slate-900">Fable (External Endpoint)</div>
-                    <div className="text-xs text-slate-600 mt-0.5">
-                      {fableConfig.endpointUrl
-                        ? `Target: ${fableConfig.endpointUrl}`
-                        : 'Configure URL in Settings before selecting.'}
+                    <div className="text-[11px] text-slate-600 mt-0.5">
+                      Gemini and Anthropic Claude are disabled. Only your configured Public Llama endpoint can be used here.
                     </div>
-                  </button>
+                  </div>
+                  <span className="text-[11px] font-mono text-slate-700 bg-white/70 border border-white/80 px-2 py-0.5 rounded-md">
+                    {fableConfig.model || 'llama-3.3-70b-instruct'}
+                  </span>
                 </div>
 
-                {provider === 'gemini' && (
-                  <label className="inline-flex items-center gap-2 text-xs text-slate-700 mt-1 cursor-pointer select-none">
-                    <input
-                      type="checkbox"
-                      checked={useLiveSearch}
-                      onChange={(e) => {
-                        setUseLiveSearch(e.target.checked);
-                        setMitmApproved(false);
-                      }}
-                      className="rounded border-slate-300 text-amber-700"
-                    />
-                    <Globe className="w-3.5 h-3.5 text-slate-500" aria-hidden="true" />
-                    <span>Enable Live Web Search Grounding for current location &amp; real-world info</span>
-                  </label>
-                )}
-
-                {provider === 'fable' && (
-                  <div className="mt-1">
-                    <label htmlFor="fable-key" className="block text-xs font-medium text-slate-700 mb-1">
-                      Fable Session Bearer Token (optional, never stored on disk)
-                    </label>
-                    <input
-                      id="fable-key"
-                      type="password"
-                      value={fableApiKey}
-                      onChange={(e) => setFableApiKey(e.target.value)}
-                      placeholder="Optional endpoint token"
-                      className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs font-mono text-slate-900 focus:border-amber-700 focus:outline-none"
-                    />
+                {isEndpointConfigured ? (
+                  <div className="text-xs font-mono text-slate-700 bg-white/55 border border-white/75 rounded-lg px-3 py-2 break-all">
+                    Target URL: {fableConfig.endpointUrl}
+                  </div>
+                ) : (
+                  <div className="text-xs text-amber-950 bg-amber-50/75 border border-amber-200/80 rounded-lg px-3 py-2">
+                    Public Llama endpoint URL is not configured yet. Open <span className="font-semibold">Settings → Public Llama Outbound Gateway</span> to set your endpoint URL before sending.
                   </div>
                 )}
+
+                <div>
+                  <label htmlFor="public-llama-key" className="block text-xs font-medium text-slate-700 mb-1">
+                    Public Llama Session Bearer Token (optional, never stored on disk)
+                  </label>
+                  <input
+                    id="public-llama-key"
+                    type="password"
+                    autoComplete="off"
+                    value={publicLlamaApiKey}
+                    onChange={(e) => setPublicLlamaApiKey(e.target.value)}
+                    placeholder="Optional API token for your Public Llama endpoint"
+                    className="w-full rounded-xl glass-input px-3 py-2 text-xs font-mono"
+                  />
+                </div>
               </div>
 
               {/* Exact Literal Prompt Editor */}
               <div>
                 <div className="flex items-center justify-between gap-2 mb-1.5">
                   <label htmlFor="literal-outbound-prompt" className="text-xs font-semibold text-slate-900">
-                    Exact Outbound Prompt for {provider === 'gemini' ? 'Gemini' : 'Fable'} (Review &amp; Edit)
+                    Exact Outbound Prompt for Public Llama (Review &amp; Edit)
                   </label>
                   <span className="font-mono text-[11px] tabular-nums text-slate-500">
                     {literalPrompt.length} chars
@@ -514,7 +491,7 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
                 </div>
                 <textarea
                   id="literal-outbound-prompt"
-                  rows={8}
+                  rows={7}
                   value={literalPrompt}
                   onChange={(e) => handlePromptChange(e.target.value)}
                   className="w-full rounded-xl glass-input border-amber-300/80 px-3.5 py-2.5 text-xs font-mono leading-relaxed"
@@ -544,10 +521,10 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
                 )}
               </div>
 
-              {/* Mandatory Man-in-the-Middle Explicit Approval Gate */}
+              {/* Mandatory Two-Lock Gate: Man-in-the-Middle Approval + Vault Passphrase Key */}
               <div
-                className={`rounded-xl border p-3.5 backdrop-blur-md ${
-                  mitmApproved
+                className={`rounded-xl border p-4 backdrop-blur-md flex flex-col gap-3 ${
+                  mitmApproved && escalationPassphrase.trim()
                     ? 'border-teal-300/80 bg-teal-50/70'
                     : 'border-amber-300/80 bg-amber-50/70'
                 }`}
@@ -560,8 +537,7 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
                     className="mt-0.5 rounded border-slate-400 text-amber-700"
                   />
                   <span>
-                    <span className="font-semibold">Man-in-the-Middle Approval:</span> I have reviewed the exact outbound prompt above and approve sending strictly this text to{' '}
-                    {provider === 'gemini' ? 'Gemini' : 'Fable'}.
+                    <span className="font-semibold">1. Man-in-the-Middle Approval:</span> I have reviewed the exact outbound prompt above and approve sending strictly this text to Public Llama.
                     {detectedLeaks.length > 0 && (
                       <span className="block text-[11px] text-red-800 font-medium mt-0.5">
                         Note: Private items were flagged above—consider clicking “Auto-Scrub Detected Info” first.
@@ -569,6 +545,28 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
                     )}
                   </span>
                 </label>
+
+                <div className="pt-2.5 border-t border-amber-200/75 flex flex-col gap-1.5">
+                  <label
+                    htmlFor="escalation-passphrase"
+                    className="text-xs font-semibold text-slate-900 flex items-center gap-1.5"
+                  >
+                    <KeyRound className="w-3.5 h-3.5 text-amber-800 shrink-0" aria-hidden="true" />
+                    <span>2. Vault Passphrase Key Required to Send to Public Llama</span>
+                  </label>
+                  <p className="text-[11px] text-slate-600">
+                    Enter your vault passphrase key to unlock this one-time outbound gateway call. Prevents accidental escalations.
+                  </p>
+                  <input
+                    id="escalation-passphrase"
+                    type="password"
+                    autoComplete="off"
+                    value={escalationPassphrase}
+                    onChange={(e) => setEscalationPassphrase(e.target.value)}
+                    placeholder="word-word-word-word-word-word"
+                    className="w-full rounded-xl glass-input px-3.5 py-2 text-xs font-mono"
+                  />
+                </div>
               </div>
 
               {error && (
@@ -587,15 +585,21 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
                 </button>
                 <button
                   type="button"
-                  disabled={busy || !mitmApproved || !literalPrompt.trim()}
+                  disabled={
+                    busy ||
+                    !isEndpointConfigured ||
+                    !mitmApproved ||
+                    !escalationPassphrase.trim() ||
+                    !literalPrompt.trim()
+                  }
                   onClick={handleSubmitLiteralPrompt}
                   className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold text-white bg-amber-700 hover:bg-amber-800 disabled:opacity-50 disabled:cursor-not-allowed rounded-lg transition-colors cursor-pointer"
                 >
                   <Send className="w-3.5 h-3.5" aria-hidden="true" />
                   <span>
                     {busy
-                      ? `Sending to ${provider === 'gemini' ? 'Gemini' : 'Fable'}... (${formattedThinkingTime})`
-                      : `Approve & Send to ${provider === 'gemini' ? 'Gemini' : 'Fable'}`}
+                      ? `Sending to Public Llama... (${formattedThinkingTime})`
+                      : 'Unlock with Passphrase & Send to Public Llama'}
                   </span>
                 </button>
               </div>
@@ -606,15 +610,15 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
             <>
               <div className="rounded-xl glass-subpanel p-4 flex flex-col gap-2">
                 <div className="text-xs font-semibold text-slate-700">
-                  Response from {provider === 'gemini' ? 'Gemini Superior Gateway' : 'Fable Endpoint'}
+                  Response from Public Llama Gateway
                 </div>
                 <div className="text-sm text-slate-800 whitespace-pre-wrap leading-relaxed max-h-[300px] overflow-y-auto">
                   {responseText}
                 </div>
 
                 {groundingLinks.length > 0 && (
-                  <div className="pt-2.5 mt-2 border-t border-slate-200">
-                    <div className="text-xs font-semibold text-slate-700 mb-1.5">Live Sources</div>
+                  <div className="pt-2.5 mt-2 border-t border-white/60">
+                    <div className="text-xs font-semibold text-slate-700 mb-1.5">Sources</div>
                     <div className="flex flex-col gap-1">
                       {groundingLinks.slice(0, 5).map((link, idx) => (
                         <a
@@ -634,7 +638,7 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
               </div>
 
               {error && (
-                <div className="rounded-lg bg-red-50 border border-red-200 px-3.5 py-2.5 text-xs text-red-800">
+                <div className="rounded-xl bg-red-50/75 backdrop-blur-md border border-red-200/80 px-3.5 py-2.5 text-xs text-red-800">
                   {error}
                 </div>
               )}
@@ -644,6 +648,7 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
                   type="button"
                   onClick={() => {
                     setMitmApproved(false);
+                    setEscalationPassphrase('');
                     setStep('review');
                   }}
                   className="px-3 py-2 text-xs font-medium text-slate-600 hover:text-slate-900 cursor-pointer"

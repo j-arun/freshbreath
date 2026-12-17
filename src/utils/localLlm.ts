@@ -501,18 +501,18 @@ export async function draftSanitizedEscalationLocally(
   const fullThreadContext = buildFullThreadContextSummary(challenge);
 
   const locationRule = includeLiveLocations
-    ? '- KEEP public city, town, state, and route/place names (e.g., Varanasi, Kumudipundi, Chennai) because Gemini/Fable will use live Web Search against those locations to return accurate real-world options.'
+    ? '- KEEP public city, town, state, and route/place names (e.g., Varanasi, Kumudipundi, Chennai) so Public Llama has real-world geographic context.'
     : '- Generalize city/town names into broad regional descriptions without naming exact cities.';
 
   const systemPrompt = `You are Fresh Breath's Privacy Wall & Escalation Architect running inside the user's Local Private LLM.
-Your job is to inspect the ENTIRE thread context and the user's private profile, explain clearly WHY escalating to Gemini (with live Google Search) or Fable is useful right now, and draft a complete, ready-to-post outbound prompt that contains ZERO sensitive PII.
+Your job is to inspect the ENTIRE thread context and the user's private profile, explain clearly WHY escalating to Public Llama is useful right now, and draft a complete, ready-to-post outbound prompt that contains ZERO sensitive PII.
 STRICTLY REMOVE or GENERALIZE:
 - Names, aliases, exact salary, exact rent/deposit figures, sibling/family counts, employer names, health notes, exact street addresses, and personal document numbers.
 ${locationRule}
 Respond ONLY with valid JSON:
 {
-  "whyEscalate": "1-2 sentences explaining what live search/external info or broader synthesis this escalation will fetch based on the entire thread",
-  "sanitizedPrompt": "The clean, complete, anonymous outbound prompt ready to send to Gemini or Fable (grounded in the full thread and live locations if allowed)",
+  "whyEscalate": "1-2 sentences explaining what broader synthesis or external info this escalation to Public Llama will fetch based on the entire thread",
+  "sanitizedPrompt": "The clean, complete, anonymous outbound prompt ready to send to Public Llama (grounded in the full thread and live locations if allowed)",
   "redactedFields": ["List of personal/sensitive items stripped or generalized"]
 }`;
 
@@ -579,12 +579,12 @@ export async function prepareEscalationDraftLocally(
     return {
       cacheKey,
       whyEscalate: includeLiveLocations
-        ? 'Synthesized the full thread context while keeping public city/location names so Gemini or Fable can run live web search for current routes, rules, and local options.'
+        ? 'Synthesized the full thread context while keeping public city/location names so Public Llama can provide accurate route, rule, and regional guidance.'
         : 'Synthesized the full thread context with city names generalized into broad regional tiers.',
       sanitizedPrompt: `${steerPrefix}${fallback.promptText}`,
       redactedFields: fallback.redactions.map((r) => `${r.field}: ${r.action}`),
       includeLiveLocations,
-      notice: `${err instanceof Error ? err.message : 'Local Private LLM is offline.'} Built the PII-scrubbed prompt from your full thread locally so you can review, edit, and approve it in the Man-in-the-Middle gate below.`,
+      notice: `${err instanceof Error ? err.message : 'Local Private LLM is offline.'} Built the PII-scrubbed prompt from your full thread locally so you can review, edit, approve, and unlock with your passphrase key before anything goes to Public Llama.`,
       durationSeconds: Math.max(1, Math.round((Date.now() - startedAt) / 1000)),
     };
   }
@@ -764,8 +764,10 @@ export function buildStructuredThreadSummary(challenge: ChallengeItem): ThreadSu
   });
 
   challenge.escalationHistory.forEach((esc, idx) => {
+    const providerLabel =
+      esc.provider === 'gemini' ? 'Gemini (Legacy)' : 'Public Llama';
     items.push({
-      topic: `External Lookup #${idx + 1} (${esc.provider === 'gemini' ? 'Gemini' : 'Fable'})`,
+      topic: `External Lookup #${idx + 1} (${providerLabel})`,
       discussed: esc.literalPrompt.slice(0, 260),
       agreedOutcome: esc.consolidatedSummary ?? esc.responseText.slice(0, 320),
     });

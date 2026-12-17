@@ -1313,7 +1313,8 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                     className="glass-panel border-amber-300/70 rounded-2xl p-4 text-xs flex flex-col gap-1.5"
                   >
                     <div className="font-semibold text-amber-900">
-                      Superior Thought Consolidation #{idx + 1} · {esc.provider === 'gemini' ? 'Gemini' : 'Fable'}
+                      Superior Thought Consolidation #{idx + 1} ·{' '}
+                      {esc.provider === 'gemini' ? 'Gemini (Legacy)' : 'Public Llama'}
                     </div>
                     <div className="text-slate-700 leading-relaxed">
                       {esc.consolidatedSummary || esc.responseText.slice(0, 320)}
@@ -2788,10 +2789,10 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                   <div className="pt-4 border-t border-white/60 flex flex-col gap-3">
                     <div>
                       <h3 className="text-sm font-bold text-slate-900">
-                        Optional Secondary Outbound Provider (Fable)
+                        Public Llama Outbound Gateway (Passphrase + Man-in-the-Middle Required)
                       </h3>
-                      <p className="text-xs text-slate-600">
-                        Gemini is already wired on the server for Superior Thought escalations. Configure Fable here if you also want to route scrubbed escalations to a second public OpenAI-compatible endpoint.
+                      <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">
+                        All normal planning, profile storage, reasoning bubbles, summaries, and draft preparation run 100% locally. Nothing is sent to Gemini or Anthropic Claude. Configure your Public Llama OpenAI-compatible endpoint below if you want to escalate after reviewing the prompt and entering your vault passphrase key.
                       </p>
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -2806,7 +2807,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                         type="text"
                         value={fableDraft.model}
                         onChange={(e) => setFableDraft({ ...fableDraft, model: e.target.value })}
-                        placeholder="Fable model ID"
+                        placeholder="llama-3.3-70b-instruct"
                         className="rounded-xl glass-input px-3 py-2 text-xs font-mono"
                       />
                     </div>

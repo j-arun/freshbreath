@@ -138,14 +138,13 @@ export async function verifyPassphraseOnServer(token: string, passphrase: string
 export async function escalateToSuperiorThought(
   token: string,
   params: {
-    provider: 'gemini' | 'fable';
+    passphrase: string;
     exactPrompt: string;
-    useLiveSearch: boolean;
     mitmApproved: boolean;
-    fableConfig?: FableConfig & { apiKey?: string };
+    publicLlamaConfig: FableConfig & { apiKey?: string };
   },
 ): Promise<{
-  provider: 'gemini' | 'fable';
+  provider: 'public-llama';
   text: string;
   groundingLinks: GroundingLink[];
 }> {
@@ -155,19 +154,25 @@ export async function escalateToSuperiorThought(
       'Content-Type': 'application/json',
       Authorization: `Bearer ${token}`,
     },
-    body: JSON.stringify(params),
+    body: JSON.stringify({
+      provider: 'public-llama',
+      passphrase: params.passphrase,
+      exactPrompt: params.exactPrompt,
+      mitmApproved: params.mitmApproved,
+      publicLlamaConfig: params.publicLlamaConfig,
+    }),
   });
   const data = (await res.json()) as {
     error?: string;
-    provider?: 'gemini' | 'fable';
+    provider?: 'public-llama';
     text?: string;
     groundingLinks?: GroundingLink[];
   };
   if (!res.ok) {
-    throw new Error(data.error || 'Superior Thought Process escalation failed.');
+    throw new Error(data.error || 'Public Llama escalation failed.');
   }
   return {
-    provider: data.provider ?? params.provider,
+    provider: data.provider ?? 'public-llama',
     text: data.text ?? '',
     groundingLinks: Array.isArray(data.groundingLinks) ? data.groundingLinks : [],
   };

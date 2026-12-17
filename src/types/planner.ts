@@ -60,7 +60,7 @@ export interface GroundingLink {
 
 export interface EscalationRecord {
   id: string;
-  provider: 'gemini' | 'fable';
+  provider: 'public-llama' | 'fable' | 'gemini';
   literalPrompt: string;
   responseText: string;
   groundingLinks: GroundingLink[];
