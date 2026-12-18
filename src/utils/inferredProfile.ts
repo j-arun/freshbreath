@@ -8,6 +8,8 @@ import {
   ProfileDraftState,
 } from '../types/profile';
 
+export const MAX_WEEKLY_INFERRED_SNAPSHOTS = 5;
+
 export const EMPTY_INFERRED_PROFILE = (): InferredProfileState => ({
   facts: [],
   updatedAt: '',
@@ -62,7 +64,8 @@ export interface IncomingInferredCandidate {
 }
 
 /**
- * Merges newly inferred durable facts into Copy 2 and records/updates the current week's encrypted snapshot.
+ * Merges newly inferred durable facts into Inferred Profile and records/updates
+ * the current week's encrypted snapshot (retaining up to 5 rolling weekly snapshots / ~1 month).
  */
 export function applyInferredFactsWithWeeklyVersion(
   currentInferred: InferredProfileState | undefined,
@@ -136,16 +139,17 @@ export function applyInferredFactsWithWeeklyVersion(
   }
 
   versions.sort((a, b) => b.weekKey.localeCompare(a.weekKey));
+  const cappedVersions = versions.slice(0, MAX_WEEKLY_INFERRED_SNAPSHOTS);
 
   return {
     nextInferred,
-    nextVersions: versions,
+    nextVersions: cappedVersions,
     addedOrUpdatedCount,
   };
 }
 
 /**
- * Reverts Copy 2 to a chosen weekly snapshot and removes newer weekly snapshots.
+ * Reverts Inferred Profile to a chosen weekly snapshot and removes newer weekly snapshots.
  */
 export function revertInferredToWeek(
   versions: InferredWeeklyVersion[] | undefined,
@@ -163,7 +167,8 @@ export function revertInferredToWeek(
 
   const trimmedVersions = list
     .filter((v) => v.weekKey.localeCompare(targetWeekKey) <= 0)
-    .sort((a, b) => b.weekKey.localeCompare(a.weekKey));
+    .sort((a, b) => b.weekKey.localeCompare(a.weekKey))
+    .slice(0, MAX_WEEKLY_INFERRED_SNAPSHOTS);
 
   return {
     nextInferred: {
@@ -175,7 +180,7 @@ export function revertInferredToWeek(
 }
 
 /**
- * Overwrites Copy 2 by ignoring all inferred knowledge learned within the last N days
+ * Overwrites Inferred Profile by ignoring all inferred knowledge learned within the last N days
  * (7 days for "Ignore Last Week", 30 days for "Ignore Last Month").
  */
 export function ignoreInferredRecentWindow(
@@ -193,26 +198,34 @@ export function ignoreInferredRecentWindow(
   const currentFacts = currentInferred?.facts ?? [];
   const currentVersions = [...(versions ?? [])].sort((a, b) => b.weekKey.localeCompare(a.weekKey));
 
-  // Prefer reverting to the latest weekly snapshot that ended BEFORE the cutoff window
-  const safeBaseline = currentVersions.find(
-    (v) => new Date(v.weekEndIso).getTime() < cutoffMs,
-  );
+  const currentWeekKey = getIsoWeekInfo(now).weekKey;
+
+  // For a 1-week rollback, prefer the latest snapshot strictly before the current ISO week;
+  // for a 1-month rollback, prefer the latest snapshot ending before the 30-day cutoff.
+  const safeBaseline =
+    daysBack === 7
+      ? currentVersions.find((v) => v.weekKey < currentWeekKey)
+      : currentVersions.find((v) => new Date(v.weekEndIso).getTime() < cutoffMs);
 
   let nextFacts: InferredFact[];
   if (safeBaseline) {
-    // Take baseline snapshot facts and make sure none were mutated inside the ignored window
-    nextFacts = safeBaseline.snapshotFacts
-      .filter((f) => new Date(f.inferredAt).getTime() < cutoffMs)
-      .map((f) => ({ ...f }));
+    nextFacts =
+      daysBack === 7
+        ? safeBaseline.snapshotFacts.map((f) => ({ ...f }))
+        : safeBaseline.snapshotFacts
+            .filter((f) => new Date(f.inferredAt).getTime() < cutoffMs)
+            .map((f) => ({ ...f }));
   } else {
     nextFacts = currentFacts
       .filter((f) => new Date(f.inferredAt).getTime() < cutoffMs)
       .map((f) => ({ ...f }));
   }
 
-  const remainingVersions = currentVersions.filter(
-    (v) => new Date(v.weekEndIso).getTime() < cutoffMs,
-  );
+  const remainingVersions = (
+    daysBack === 7
+      ? currentVersions.filter((v) => v.weekKey < currentWeekKey)
+      : currentVersions.filter((v) => new Date(v.weekEndIso).getTime() < cutoffMs)
+  ).slice(0, MAX_WEEKLY_INFERRED_SNAPSHOTS);
 
   const removedFactsCount = Math.max(0, currentFacts.length - nextFacts.length);
   const removedWeeksCount = Math.max(0, currentVersions.length - remainingVersions.length);

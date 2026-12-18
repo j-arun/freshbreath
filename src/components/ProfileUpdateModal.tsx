@@ -168,12 +168,12 @@ export const ProfileUpdateModal: React.FC<ProfileUpdateModalProps> = ({
             <Lock className="w-4 h-4 text-teal-800 shrink-0" aria-hidden="true" />
             <div>
               <h2 id="profile-update-title" className="text-base font-bold text-slate-900">
-                Profile Update · Copy 1 (Original Explicit Profile)
+                Manual Upgrade · Standard Profile
               </h2>
               <p className="text-xs text-slate-600">
                 {totpUnlocked
-                  ? 'Authenticator verified—describe what changed and your Local Private LLM will re-encrypt Copy 1.'
-                  : 'Verify with your 6-digit Authenticator code first so only you can view diffs or modify Copy 1.'}
+                  ? 'Authenticator verified—describe what changed and your Local Private LLM will upgrade and re-encrypt your Standard Profile.'
+                  : 'Verify with your 6-digit Authenticator OTP to manually upgrade your Standard Profile.'}
               </p>
             </div>
           </div>
@@ -400,10 +400,10 @@ export const ProfileUpdateModal: React.FC<ProfileUpdateModalProps> = ({
                         />
                         <span>
                           <span className="font-semibold text-slate-900">
-                            Also queue this manual update for Inferred Knowledge (Copy 2)
+                            Also queue this manual upgrade for Inferred Profile
                           </span>
                           <span className="block text-[11px] text-slate-600 mt-0.5">
-                            Writes this update into your encrypted pending queue file so your next Manual Inference click also extracts deeper patterns into Copy 2. Leave unchecked to update Copy 1 strictly.
+                            Writes this update into your encrypted pending queue so your next Manual Inference click also extracts deeper patterns into your Inferred Profile. Leave unchecked to update Standard Profile strictly.
                           </span>
                         </span>
                       </label>
@@ -423,7 +423,7 @@ export const ProfileUpdateModal: React.FC<ProfileUpdateModalProps> = ({
                           className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-50 rounded-lg transition-colors cursor-pointer"
                         >
                           <Check className="w-3.5 h-3.5" aria-hidden="true" />
-                          <span>{saving ? 'Re-Encrypting Copy 1...' : 'Apply & Re-Encrypt Vault'}</span>
+                          <span>{saving ? 'Re-Encrypting Standard Profile...' : 'Apply & Re-Encrypt Vault'}</span>
                         </button>
                       </div>
                     </div>

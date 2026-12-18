@@ -234,7 +234,8 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
   } | null>(null);
   const [testingConn, setTestingConn] = useState(false);
 
-  // Settings > View & Delete Profile (Authenticator-protected) + Copy 2 weekly version controls
+  // Settings > Authenticator one-liner toggle, Standard & Inferred Profiles (OTP-protected)
+  const [showAuthenticatorSetupInSettings, setShowAuthenticatorSetupInSettings] = useState(false);
   const [profileViewPromptOpen, setProfileViewPromptOpen] = useState(false);
   const [profileViewUnlocked, setProfileViewUnlocked] = useState(false);
   const [profileViewTab, setProfileViewTab] = useState<'copy1' | 'copy2'>('copy1');
@@ -336,6 +337,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
         setExpandedAuditIds([]);
         setProfileViewUnlocked(false);
         setProfileViewPromptOpen(false);
+        setShowAuthenticatorSetupInSettings(false);
         setConfirmDeleteOpen(false);
       }
       return nextView;
@@ -850,13 +852,13 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
       await enqueuePendingPrompt(
         {
           source: 'manual_profile_update',
-          threadTitle: 'Manual Copy 1 Profile Update',
-          promptText: `User manually updated Copy 1 profile with: "${queueInferenceText.trim()}"`,
+          threadTitle: 'Manual Standard Profile Upgrade',
+          promptText: `User manually upgraded Standard Profile with: "${queueInferenceText.trim()}"`,
         },
         { persistEncryptedNow: true },
       );
       setInferenceNotice(
-        'Copy 1 updated and this manual change was written to your encrypted pending queue for your next Manual Inference run.',
+        'Standard Profile upgraded and queued for your next Manual Inference run.',
       );
     }
   };
@@ -892,7 +894,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
       await clearPendingInferenceBlob(token);
 
       setInferenceNotice(
-        `${result.summary} Saved weekly encrypted snapshot (${addedOrUpdatedCount} item(s) updated in Copy 2). Cleared pending prompts from cache and encrypted queue file.`,
+        `${result.summary} Saved encrypted weekly snapshot for Inferred Profile (${addedOrUpdatedCount} item(s) updated; up to 5 weekly snapshots kept).`,
       );
     } catch (err) {
       setError(
@@ -915,7 +917,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
       updatedAt: new Date().toISOString(),
     }));
     setPendingCopy2Action(null);
-    setCopy2Notice(`Reverted Copy 2 Inferred Knowledge Profile back to weekly snapshot ${weekKey}.`);
+    setCopy2Notice(`Switched Inferred Profile back to encrypted weekly snapshot ${weekKey}.`);
   };
 
   const handleIgnoreRecentWindow = async (daysBack: 7 | 30) => {
@@ -930,9 +932,9 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
     }));
     setPendingCopy2Action(null);
     setCopy2Notice(
-      `Overwrote Copy 2 (Ignored last ${
+      `Updated Inferred Profile (Ignored last ${
         daysBack === 7 ? 'week' : 'month'
-      }): removed ${removedFactsCount} inferred fact(s) and ${removedWeeksCount} weekly version snapshot(s).`,
+      }): removed ${removedFactsCount} inferred item(s) and ${removedWeeksCount} snapshot(s). Standard Profile was untouched.`,
     );
   };
 
@@ -3309,8 +3311,8 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
               const consumedCustomKeys = new Set<string>();
 
               const formattedProfileText = [
-                `FRESH BREATH — ENCRYPTED PROFILE RECORD (${username})`,
-                `Last Updated: ${new Date(payload.profile.updatedAt).toLocaleString()}`,
+                `FRESH BREATH — STANDARD PROFILE (${username})`,
+                `Last Manual Upgrade: ${new Date(payload.profile.updatedAt).toLocaleString()}`,
                 '------------------------------------------------------------',
                 ...PROFILE_SECTIONS.flatMap((section) => {
                   const secQuestions = PROFILE_QUESTIONS.filter((q) => q.section === section.id);
@@ -3348,7 +3350,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
 
               return (
               <div className="flex flex-col gap-5 max-w-3xl">
-                {/* Settings > Profile, View Profile (Text), Update & Delete Profile */}
+                {/* Settings > Profile & Encrypted Vault */}
                 <div className="glass-panel rounded-2xl p-6 flex flex-col gap-5">
                   <div className="flex flex-wrap items-start justify-between gap-4">
                     <div>
@@ -3357,9 +3359,9 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                       </h1>
                       <p className="text-xs text-slate-600 mt-1 leading-relaxed">
                         Account <span className="font-mono text-slate-700">{username}</span> ·{' '}
-                        {Object.keys(payload.profile.answers).length} profile answers ·{' '}
+                        {Object.keys(payload.profile.answers).length} Standard Profile answers ·{' '}
                         {payload.profile.customFacts.length} custom facts ·{' '}
-                        {payload.challenges.length} thread(s) stored in your encrypted vault.
+                        {payload.challenges.length} thread(s) encrypted on disk.
                       </p>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
@@ -3369,7 +3371,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                         className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-700 glass-subpanel hover:bg-white/80 rounded-lg cursor-pointer whitespace-nowrap"
                       >
                         <Download className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>Backup .fbvault File</span>
+                        <span>Backup Encrypted Vault (.fbvault)</span>
                       </button>
                       <button
                         type="button"
@@ -3377,37 +3379,56 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                         className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-teal-900 bg-teal-50/80 backdrop-blur-sm hover:bg-teal-100/85 border border-teal-200/80 rounded-lg cursor-pointer whitespace-nowrap"
                       >
                         <UserCog className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>Update Profile via Private LLM</span>
+                        <span>Upgrade Standard Profile</span>
                       </button>
                     </div>
                   </div>
 
-                  {/* Authenticator App (OTP Guard for Sensitive Mode & In-App Actions) */}
+                  {/* One-Liner Authenticator App Status */}
                   <div className="pt-4 border-t border-white/60 flex flex-col gap-3">
-                    <div>
-                      <h2 className="text-sm font-bold text-slate-900">
-                        Authenticator App (Sensitive Mode &amp; In-App Guard)
-                      </h2>
-                      <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">
-                        Sensitive Mode and all protected in-app actions (viewing dual profiles, updating or deleting your profile, unlocking stored threads, and outbound escalation) use your 6-digit Authenticator code.
-                      </p>
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex items-center gap-2 text-xs">
+                        <Smartphone className="w-4 h-4 text-slate-600 shrink-0" aria-hidden="true" />
+                        <span className="font-semibold text-slate-900">Authenticator App:</span>
+                        <span
+                          className={`font-semibold ${
+                            totpEnabled ? 'text-teal-800' : 'text-amber-800'
+                          }`}
+                        >
+                          {totpEnabled ? 'Paired' : 'Not paired'}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setShowAuthenticatorSetupInSettings((prev) => !prev)}
+                        className="px-3 py-1.5 text-xs font-medium text-slate-700 glass-subpanel hover:bg-white/80 rounded-lg cursor-pointer"
+                      >
+                        {showAuthenticatorSetupInSettings
+                          ? 'Hide'
+                          : totpEnabled
+                            ? 'Re-pair'
+                            : 'Pair Authenticator'}
+                      </button>
                     </div>
-                    <AuthenticatorEnrollmentPanel
-                      token={token}
-                      totpEnabled={totpEnabled}
-                      onEnrolled={onTotpEnrolled}
-                    />
+
+                    {showAuthenticatorSetupInSettings && (
+                      <AuthenticatorEnrollmentPanel
+                        token={token}
+                        totpEnabled={totpEnabled}
+                        onEnrolled={onTotpEnrolled}
+                      />
+                    )}
                   </div>
 
-                  {/* Authenticator-Protected View Dual Profiles (Copy 1 & Copy 2 Weekly Versions) + Portable Backup */}
+                  {/* OTP-Protected Standard Profile & Inferred Profile (Max 5 Weekly Encrypted Snapshots) */}
                   <div className="pt-4 border-t border-white/60 flex flex-col gap-3">
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div>
                         <h2 className="text-sm font-bold text-slate-900">
-                          View Dual Profiles, Weekly Versions &amp; Portable Backup
+                          Standard Profile &amp; Inferred Profile
                         </h2>
-                        <p className="text-xs text-slate-600 mt-0.5">
-                          Inspect Copy 1 (Original), manage Copy 2 (Inferred Knowledge &amp; weekly snapshots), or export a portable <code className="font-mono text-[11px]">.fbprofile.json</code> backup for re-onboarding. Protected by your 6-digit Authenticator code.
+                        <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">
+                          Standard Profile grows only from intentional manual upgrades. Inferred Profile saves up to 5 encrypted weekly snapshots (~1 month) so you can roll back any one-time activity.
                         </p>
                       </div>
 
@@ -3422,35 +3443,25 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                           className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-800 glass-subpanel hover:bg-white/80 rounded-lg cursor-pointer whitespace-nowrap"
                         >
                           <Eye className="w-3.5 h-3.5" aria-hidden="true" />
-                          <span>Unlock Profiles &amp; Versions</span>
+                          <span>Open Profiles &amp; Snapshots</span>
                         </button>
                       )}
 
                       {profileViewUnlocked && (
-                        <div className="flex flex-wrap items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={handleDownloadPortableBackup}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-teal-900 bg-teal-50/85 border border-teal-200/80 hover:bg-teal-100/85 rounded-lg cursor-pointer"
-                          >
-                            <Download className="w-3.5 h-3.5" aria-hidden="true" />
-                            <span>Export Portable Backup (.fbprofile.json)</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setProfileViewUnlocked(false);
-                              setProfileViewPromptOpen(false);
-                              setPendingCopy2Action(null);
-                              setCopy2Notice(null);
-                              setViewTotpCode('');
-                            }}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg cursor-pointer"
-                          >
-                            <EyeOff className="w-3.5 h-3.5" aria-hidden="true" />
-                            <span>Lock Profile View</span>
-                          </button>
-                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setProfileViewUnlocked(false);
+                            setProfileViewPromptOpen(false);
+                            setPendingCopy2Action(null);
+                            setCopy2Notice(null);
+                            setViewTotpCode('');
+                          }}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg cursor-pointer"
+                        >
+                          <EyeOff className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>Lock Profiles</span>
+                        </button>
                       )}
                     </div>
 
@@ -3458,7 +3469,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                       !totpEnabled || viewNeedsTotpSetup ? (
                         <div className="rounded-xl glass-subpanel p-4 flex flex-col gap-3">
                           <div className="text-xs text-amber-950 font-medium">
-                            Bind your Authenticator app first to inspect Copy 1, Copy 2 Weekly Versions &amp; Portable Backup.
+                            Pair your Authenticator app first to unlock Standard Profile &amp; Inferred Profile.
                           </div>
                           <AuthenticatorEnrollmentPanel
                             token={token}
@@ -3474,7 +3485,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                           onSubmit={async (e) => {
                             e.preventDefault();
                             if (viewTotpCode.trim().length !== 6) {
-                              setViewError('Enter your 6-digit Authenticator code to view your profile.');
+                              setViewError('Enter your 6-digit Authenticator OTP.');
                               return;
                             }
                             setViewError(null);
@@ -3501,7 +3512,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                             htmlFor="view-profile-totp"
                             className="text-xs font-semibold text-slate-800"
                           >
-                            Enter your 6-digit Authenticator code to unlock Copy 1, Copy 2 Weekly Versions &amp; Portable Backup
+                            Requires 6-digit Authenticator OTP to inspect profiles and snapshots
                           </label>
                           <div className="relative">
                             <Smartphone className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" aria-hidden="true" />
@@ -3543,7 +3554,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                               className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-50 rounded-lg cursor-pointer"
                             >
                               <Lock className="w-3.5 h-3.5" aria-hidden="true" />
-                              <span>{verifyingView ? 'Verifying OTP...' : 'Unlock Profile View'}</span>
+                              <span>{verifyingView ? 'Verifying OTP...' : 'Unlock Profiles'}</span>
                             </button>
                           </div>
                         </form>
@@ -3552,17 +3563,28 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
 
                     {profileViewUnlocked && (
                       <div className="flex flex-col gap-3">
-                        <label className="inline-flex items-center gap-2 text-xs text-slate-700 cursor-pointer select-none">
-                          <input
-                            type="checkbox"
-                            checked={exportIncludeCopy2}
-                            onChange={(e) => setExportIncludeCopy2(e.target.checked)}
-                            className="rounded border-slate-300 text-teal-700"
-                          />
-                          <span>
-                            Include Copy 2 (Inferred Knowledge &amp; weekly snapshots) when exporting portable <code className="font-mono">.fbprofile.json</code> backup
-                          </span>
-                        </label>
+                        {/* Separate Portable Profile Export File (.fbprofile.json) */}
+                        <div className="rounded-xl glass-subpanel px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-3">
+                          <label className="inline-flex items-center gap-2 text-xs text-slate-700 cursor-pointer select-none">
+                            <input
+                              type="checkbox"
+                              checked={exportIncludeCopy2}
+                              onChange={(e) => setExportIncludeCopy2(e.target.checked)}
+                              className="rounded border-slate-300 text-teal-700"
+                            />
+                            <span>
+                              Include Inferred Profile &amp; weekly snapshots in portable <code className="font-mono">.fbprofile.json</code> file
+                            </span>
+                          </label>
+                          <button
+                            type="button"
+                            onClick={handleDownloadPortableBackup}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-teal-900 bg-teal-50/85 border border-teal-200/80 hover:bg-teal-100/85 rounded-lg cursor-pointer whitespace-nowrap"
+                          >
+                            <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>Export Portable Profile (.fbprofile.json)</span>
+                          </button>
+                        </div>
 
                         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/70 pb-2">
                           <div className="flex items-center gap-1.5 p-1 glass-subpanel rounded-xl">
@@ -3575,7 +3597,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                                   : 'text-slate-600 hover:text-slate-900'
                               }`}
                             >
-                              Copy 1 · Original Profile
+                              Standard Profile
                             </button>
                             <button
                               type="button"
@@ -3586,7 +3608,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                                   : 'text-slate-600 hover:text-slate-900'
                               }`}
                             >
-                              Copy 2 · Inferred ({currentInferredProfile.facts.length}) &amp; Weekly Versions ({currentWeeklyVersions.length})
+                              Inferred Profile ({currentInferredProfile.facts.length}) · Snapshots ({currentWeeklyVersions.length}/5)
                             </button>
                           </div>
 
@@ -3607,12 +3629,12 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                               {copiedProfileText ? (
                                 <>
                                   <Check className="w-3.5 h-3.5 text-teal-700" aria-hidden="true" />
-                                  <span>Copied Copy 1</span>
+                                  <span>Copied Standard Profile</span>
                                 </>
                               ) : (
                                 <>
                                   <Copy className="w-3.5 h-3.5" aria-hidden="true" />
-                                  <span>Copy Copy 1 Text</span>
+                                  <span>Copy Standard Profile</span>
                                 </>
                               )}
                             </button>
@@ -3633,15 +3655,15 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                               </div>
                             )}
 
-                            {/* Ignore Last Week / Ignore Last Month Overwrite Controls */}
+                            {/* Ignore Recent Learning / Rollback Inferred Profile Controls */}
                             <div className="rounded-xl border border-amber-200/80 bg-amber-50/65 p-3.5 flex flex-col gap-2.5">
                               <div className="flex flex-wrap items-center justify-between gap-2">
                                 <div>
                                   <div className="text-xs font-bold text-amber-950">
-                                    Ignore Recent Learning (Overwrite Copy 2)
+                                    Roll Back Inferred Profile
                                   </div>
                                   <p className="text-[11px] text-amber-900 mt-0.5">
-                                    Discard inferred knowledge from the last week or last month and overwrite Copy 2 back to the earlier state. Copy 1 is never affected.
+                                    Discard recent one-time activity inferred this week or month. Your Standard Profile is never touched.
                                   </p>
                                 </div>
                                 <div className="flex flex-wrap items-center gap-2">
@@ -3670,7 +3692,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                                 pendingCopy2Action === 'ignore-month') && (
                                 <div className="rounded-lg bg-white/85 border border-amber-300/80 px-3 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
                                   <span className="font-medium text-slate-900">
-                                    Confirm overwriting Copy 2 by discarding all inferred knowledge from the{' '}
+                                    Roll back Inferred Profile by discarding items learned in the{' '}
                                     {pendingCopy2Action === 'ignore-week' ? 'last week' : 'last month'}?
                                   </span>
                                   <div className="flex items-center gap-2 shrink-0">
@@ -3690,21 +3712,21 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                                       }
                                       className="px-3 py-1 font-semibold text-white bg-amber-700 hover:bg-amber-800 rounded-md cursor-pointer"
                                     >
-                                      Confirm Overwrite
+                                      Confirm Rollback
                                     </button>
                                   </div>
                                 </div>
                               )}
                             </div>
 
-                            {/* Active Copy 2 Learned Facts */}
+                            {/* Active Inferred Profile Facts */}
                             <div className="rounded-xl glass-subpanel p-3.5 flex flex-col gap-2">
                               <div className="text-xs font-bold text-slate-900">
-                                Active Inferred Knowledge (Copy 2 · {currentInferredProfile.facts.length} items)
+                                Active Inferred Profile ({currentInferredProfile.facts.length} items)
                               </div>
                               {currentInferredProfile.facts.length === 0 ? (
                                 <div className="text-xs text-slate-500 py-2">
-                                  No inferred knowledge stored in Copy 2 yet. Use <span className="font-semibold">Infer Profile</span> on the top bar when prompts are queued.
+                                  No items in your Inferred Profile yet. Click the <span className="font-semibold">Infer the profile</span> icon on the top bar when items are queued.
                                 </div>
                               ) : (
                                 <div className="divide-y divide-white/60 max-h-60 overflow-y-auto">
@@ -3721,7 +3743,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                                           {fact.value}
                                         </div>
                                         <div className="text-[11px] text-slate-500 font-mono mt-0.5">
-                                          Week {fact.weekKey} · {fact.confidence} confidence · {fact.sourceSummary}
+                                          Inferred Profile · {fact.weekKey} · {fact.confidence} confidence · {fact.sourceSummary}
                                         </div>
                                       </div>
                                       <button
@@ -3738,19 +3760,19 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                               )}
                             </div>
 
-                            {/* Week-by-Week Encrypted Snapshots */}
+                            {/* Monthly Encrypted Weekly Snapshots (Max 5) */}
                             <div className="rounded-xl glass-subpanel p-3.5 flex flex-col gap-2">
                               <div className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
                                 <History className="w-3.5 h-3.5 text-teal-800" aria-hidden="true" />
-                                <span>Week-by-Week Encrypted Copy 2 Versions</span>
+                                <span>Inferred Profile Encrypted Weekly Snapshots (Max 5 · ~1 Month)</span>
                               </div>
                               {currentWeeklyVersions.length === 0 ? (
                                 <div className="text-xs text-slate-500 py-1">
-                                  Weekly snapshots appear automatically each time you run Manual Inference.
+                                  Encrypted weekly snapshots appear each week when you run Infer Profile (capped at 5 snapshots for a rolling month).
                                 </div>
                               ) : (
                                 <div className="divide-y divide-white/60">
-                                  {currentWeeklyVersions.map((ver) => {
+                                  {currentWeeklyVersions.slice(0, 5).map((ver) => {
                                     const confirmingThis = pendingCopy2Action === `revert:${ver.weekKey}`;
                                     return (
                                       <div
@@ -3759,10 +3781,10 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                                       >
                                         <div>
                                           <div className="font-semibold text-slate-900">
-                                            {ver.weekLabel}
+                                            Inferred Profile · {ver.weekLabel}
                                           </div>
                                           <div className="text-[11px] text-slate-500">
-                                            {ver.snapshotFacts.length} total inferred fact(s) · {ver.itemsLearnedCount} learned in this week
+                                            {ver.snapshotFacts.length} item(s) · {ver.itemsLearnedCount} learned in this week · encrypted on disk
                                           </div>
                                         </div>
 
@@ -3780,7 +3802,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                                               onClick={() => void handleRevertToWeek(ver.weekKey)}
                                               className="px-2.5 py-1 font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-md cursor-pointer"
                                             >
-                                              Confirm Revert
+                                              Confirm Switch
                                             </button>
                                           </div>
                                         ) : (
@@ -3792,7 +3814,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                                             className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-teal-900 bg-teal-50/80 border border-teal-200/80 hover:bg-teal-100/85 rounded-lg cursor-pointer"
                                           >
                                             <RotateCcw className="w-3 h-3" aria-hidden="true" />
-                                            <span>Revert to This Week</span>
+                                            <span>Use This Snapshot</span>
                                           </button>
                                         )}
                                       </div>

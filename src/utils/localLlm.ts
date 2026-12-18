@@ -1743,8 +1743,8 @@ Analyze these pending prompts against Copy 1 & Copy 2 and return durable inferre
     summary:
       parsed.summary?.trim() ||
       (candidates.length > 0
-        ? `Inferred ${candidates.length} durable insight(s) into Copy 2.`
-        : 'Reviewed pending prompts; no new durable long-term patterns needed adding to Copy 2.'),
+        ? `Added or updated ${candidates.length} insight(s) in your Inferred Profile.`
+        : 'Reviewed pending prompts; no new durable patterns needed adding to your Inferred Profile.'),
     candidates,
   };
 }

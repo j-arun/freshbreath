@@ -199,8 +199,8 @@ export const OneTimeProfileSetup: React.FC<OneTimeProfileSetupProps> = ({
       const factCount = parsed.originalProfile.customFacts.length;
       const infCount = parsed.inferredProfile?.facts.length ?? 0;
       setImportNotice(
-        `Imported backup (${ansCount} profile answers, ${factCount} custom facts${
-          infCount > 0 ? `, ${infCount} Copy 2 inferred facts` : ''
+        `Imported backup (${ansCount} Standard Profile answers, ${factCount} custom facts${
+          infCount > 0 ? `, ${infCount} Inferred Profile facts` : ''
         }). Review below and click Save & Encrypt Profile when ready.`,
       );
     } catch (err) {
@@ -403,10 +403,10 @@ export const OneTimeProfileSetup: React.FC<OneTimeProfileSetupProps> = ({
               </div>
 
               <h1 className="text-2xl font-bold text-slate-900 tracking-tight text-balance mb-2">
-                Create your encrypted personal profile (Copy 1)
+                Create your encrypted Standard Profile
               </h1>
               <p className="text-sm text-slate-600 leading-relaxed max-w-2xl">
-                Answer whatever feels helpful, import a backed-up <code className="font-mono text-xs">.fbprofile.json</code> file, or bind your Authenticator app below. Once saved, this encrypts into your Authoritative Explicit Profile (Copy 1) and never auto-changes without your action.
+                Answer whatever feels helpful, import a backed-up <code className="font-mono text-xs">.fbprofile.json</code> file, or pair your Authenticator app below. Your Standard Profile grows only from your intentional manual upgrades—never from silent background learning.
               </p>
 
               {importNotice && (
@@ -435,10 +435,10 @@ export const OneTimeProfileSetup: React.FC<OneTimeProfileSetupProps> = ({
                   <ShieldCheck className="w-4 h-4 text-teal-800 shrink-0" aria-hidden="true" />
                   <div>
                     <h2 className="text-sm font-bold text-slate-900">
-                      Authenticator App Binding (Sensitive Mode &amp; In-App Guard)
+                      Authenticator App
                     </h2>
                     <p className="text-xs text-slate-600">
-                      Bind Google Authenticator, Microsoft Authenticator, or Authy during onboarding (or later in Settings) to protect Sensitive Mode and in-app profile actions.
+                      Optional during onboarding (you can also pair later in Settings).
                     </p>
                   </div>
                 </div>
