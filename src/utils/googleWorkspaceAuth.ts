@@ -143,12 +143,12 @@ async function loadGisScriptIfNeeded(): Promise<{ ok: boolean; reason?: string }
   gisLoadPromise = new Promise<{ ok: boolean; reason?: string }>((resolve) => {
     // Remove any stale/failed script tag before injecting a fresh one
     const staleScripts = document.querySelectorAll<HTMLScriptElement>(
-      'script[src^="https://accounts.googleapis.com/gsi/client"]',
+      'script[src^="https://accounts.google.com/gsi/client"]',
     );
     staleScripts.forEach((node) => node.remove());
 
     const script = document.createElement('script');
-    script.src = 'https://accounts.googleapis.com/gsi/client';
+    script.src = 'https://accounts.google.com/gsi/client';
     script.async = true;
 
     let settled = false;
@@ -178,7 +178,7 @@ async function loadGisScriptIfNeeded(): Promise<{ ok: boolean; reason?: string }
           reason:
             navigator.onLine === false
               ? 'Your browser appears to be offline.'
-              : 'Timed out waiting for https://accounts.googleapis.com/gsi/client (check firewall, DNS, or browser tracker/ad blockers).',
+              : 'Timed out waiting for https://accounts.google.com/gsi/client (check firewall, DNS, or browser tracker/ad blockers).',
         });
       }
     }, 8000);
@@ -192,7 +192,7 @@ async function loadGisScriptIfNeeded(): Promise<{ ok: boolean; reason?: string }
           finish({
             ok: false,
             reason:
-              'https://accounts.googleapis.com/gsi/client loaded but did not initialize OAuth2.',
+              'https://accounts.google.com/gsi/client loaded but did not initialize OAuth2.',
           });
         }
       }, 150);
@@ -202,7 +202,7 @@ async function loadGisScriptIfNeeded(): Promise<{ ok: boolean; reason?: string }
       finish({
         ok: false,
         reason:
-          'Your browser or network blocked https://accounts.googleapis.com/gsi/client (check ad-blocker, Brave Shields, tracking protection, or corporate proxy).',
+          'Your browser or network blocked https://accounts.google.com/gsi/client (check ad-blocker, Brave Shields, tracking protection, or corporate proxy).',
       });
     };
 
