@@ -303,6 +303,10 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
   const [googleSyncNotice, setGoogleSyncNotice] = useState<string | null>(null);
   const [googleSyncError, setGoogleSyncError] = useState<string | null>(null);
   const [quickDailyTodoTitle, setQuickDailyTodoTitle] = useState('');
+  const [customGoogleClientIdDraft, setCustomGoogleClientIdDraft] = useState(
+    payload.googleSyncConfig?.customOAuthClientId ?? '',
+  );
+  const [showSelfHostedGoogleSetup, setShowSelfHostedGoogleSetup] = useState(true);
 
   const currentInferredProfile = payload.inferredProfile ?? EMPTY_INFERRED_PROFILE();
   const currentWeeklyVersions = payload.inferredWeeklyVersions ?? [];
@@ -389,7 +393,9 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
     setGoogleSyncError(null);
     setGoogleSyncNotice(null);
     try {
-      const session = await signInWithGoogleWorkspace();
+      const session = await signInWithGoogleWorkspace(
+        payload.googleSyncConfig?.customOAuthClientId,
+      );
       await finalizeGoogleConnectedSession(session.user, session.accessToken);
     } catch (err) {
       if (err instanceof GoogleUnauthorizedDomainError) {
@@ -413,7 +419,9 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
     setGoogleSyncError(null);
     setGoogleSyncNotice(null);
     try {
-      const session = await signInWithGoogleDirectGis();
+      const session = await signInWithGoogleDirectGis(
+        payload.googleSyncConfig?.customOAuthClientId,
+      );
       await finalizeGoogleConnectedSession(session.user, session.accessToken);
     } catch (err) {
       setGoogleAuthError(
@@ -424,6 +432,27 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
     } finally {
       setGoogleSigningIn(false);
     }
+  };
+
+  const handleSaveCustomGoogleClientId = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = customGoogleClientIdDraft.trim();
+    setGoogleAuthError(null);
+    setGoogleDomainIssue(null);
+    await onUpdatePayload((prev) => ({
+      ...prev,
+      googleSyncConfig: {
+        enabled: prev.googleSyncConfig?.enabled ?? true,
+        ...prev.googleSyncConfig,
+        customOAuthClientId: cleaned || undefined,
+      },
+      updatedAt: new Date().toISOString(),
+    }));
+    setGoogleSyncNotice(
+      cleaned
+        ? 'Saved your custom Google OAuth Client ID to your encrypted vault. Click Sign in with Google to connect.'
+        : 'Cleared custom Google OAuth Client ID (reverted to default project config).',
+    );
   };
 
   const handleDisconnectGoogleAccount = async () => {
@@ -3374,16 +3403,10 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                     {googleDomainIssue && (
                       <div className="rounded-xl bg-amber-50/80 border border-amber-200/90 p-3.5 flex flex-col gap-2.5 text-xs text-amber-950">
                         <div className="font-semibold">
-                          Domain not yet authorized for Firebase sign-in ({googleDomainIssue.hostname})
+                          Authorize {googleDomainIssue.origin} for Google Sync
                         </div>
                         <p className="leading-relaxed text-amber-900">
-                          Try Direct Google Sign-In below, or add{' '}
-                          <code className="font-mono bg-white/80 px-1.5 py-0.5 rounded">
-                            {googleDomainIssue.hostname}
-                          </code>{' '}
-                          to Firebase Authentication Authorized Domains (if running locally, use{' '}
-                          <code className="font-mono bg-white/80 px-1.5 py-0.5 rounded">localhost</code>{' '}
-                          instead of <code className="font-mono bg-white/80 px-1.5 py-0.5 rounded">127.0.0.1</code>).
+                          Add <code className="font-mono bg-white/80 px-1.5 py-0.5 rounded">{googleDomainIssue.hostname}</code> to Firebase Authentication Authorized Domains and <code className="font-mono bg-white/80 px-1.5 py-0.5 rounded">{googleDomainIssue.origin}</code> under Authorized JavaScript origins on your Google OAuth Client.
                         </p>
                         {googleAuthError && (
                           <div className="text-[11px] font-medium text-red-800">{googleAuthError}</div>
@@ -3403,7 +3426,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                             type="button"
                             onClick={async () => {
                               try {
-                                await navigator.clipboard.writeText(googleDomainIssue.hostname);
+                                await navigator.clipboard.writeText(googleDomainIssue.origin);
                                 setCopiedDomainName(true);
                                 setTimeout(() => setCopiedDomainName(false), 1800);
                               } catch {
@@ -3413,7 +3436,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                             className="inline-flex items-center gap-1 px-3 py-1.5 font-medium text-slate-800 bg-white/85 hover:bg-white border border-amber-300/80 rounded-lg cursor-pointer whitespace-nowrap"
                           >
                             {copiedDomainName ? <Check className="w-3 h-3 text-teal-700" /> : <Copy className="w-3 h-3" />}
-                            <span>{copiedDomainName ? 'Copied Domain' : 'Copy Domain'}</span>
+                            <span>{copiedDomainName ? 'Copied Origin' : `Copy ${googleDomainIssue.origin}`}</span>
                           </button>
                           <a
                             href={`https://console.firebase.google.com/project/${googleDomainIssue.projectId}/authentication/settings`}
@@ -3422,7 +3445,20 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                             className="inline-flex items-center gap-1 px-3 py-1.5 font-medium text-teal-900 bg-white/85 hover:bg-white border border-amber-300/80 rounded-lg whitespace-nowrap"
                           >
                             <ExternalLink className="w-3 h-3" aria-hidden="true" />
-                            <span>Open Firebase Authorized Domains</span>
+                            <span>Firebase Authorized Domains</span>
+                          </a>
+                          <a
+                            href={
+                              googleDomainIssue.oAuthClientId
+                                ? `https://console.cloud.google.com/apis/credentials/oauthclient/${googleDomainIssue.oAuthClientId}?project=${googleDomainIssue.projectId}`
+                                : `https://console.cloud.google.com/apis/credentials?project=${googleDomainIssue.projectId}`
+                            }
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 px-3 py-1.5 font-medium text-slate-700 bg-white/85 hover:bg-white border border-amber-300/80 rounded-lg whitespace-nowrap"
+                          >
+                            <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                            <span>Google OAuth Client Origins</span>
                           </a>
                         </div>
                       </div>
@@ -5123,21 +5159,22 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                   {googleDomainIssue && (
                     <div className="rounded-xl bg-amber-50/80 border border-amber-200/90 p-4 flex flex-col gap-3 text-xs text-amber-950">
                       <div className="font-semibold text-sm">
-                        Domain blocked by Firebase Auth ({googleDomainIssue.hostname})
+                        Authorize {googleDomainIssue.origin} for Google Sync
                       </div>
                       <p className="leading-relaxed text-amber-900">
-                        Firebase Auth only permits sign-in popups from domains listed in{' '}
-                        <span className="font-semibold">Authentication → Settings → Authorized domains</span>.
-                        You can try <span className="font-semibold">Direct Google Sign-In</span> below, or add{' '}
-                        <code className="font-mono bg-white/85 px-1.5 py-0.5 rounded">
-                          {googleDomainIssue.hostname}
-                        </code>{' '}
-                        to project{' '}
-                        <code className="font-mono bg-white/85 px-1.5 py-0.5 rounded">
-                          {googleDomainIssue.projectId}
-                        </code>
-                        . (If running locally on Windows, open <code className="font-mono bg-white/85 px-1.5 py-0.5 rounded">http://localhost</code> instead of <code className="font-mono bg-white/85 px-1.5 py-0.5 rounded">127.0.0.1</code>.)
+                        You are running Fresh Breath from <code className="font-mono bg-white/85 px-1.5 py-0.5 rounded">{googleDomainIssue.origin}</code>. Cloud-provisioned sign-in only trusts the AI Studio preview URL automatically until you add your local origin to project <code className="font-mono bg-white/85 px-1.5 py-0.5 rounded">{googleDomainIssue.projectId}</code>:
                       </p>
+                      <ol className="list-decimal list-inside space-y-1 text-amber-900 leading-relaxed">
+                        <li>
+                          Open <span className="font-semibold">Firebase Authorized Domains</span> (ensure Authentication is enabled with Google Sign-In and <code className="font-mono bg-white/85 px-1 rounded">{googleDomainIssue.hostname}</code> is listed).
+                        </li>
+                        <li>
+                          Open <span className="font-semibold">Google OAuth Client Origins</span> and add <code className="font-mono bg-white/85 px-1 rounded">{googleDomainIssue.origin}</code> under <span className="font-semibold">Authorized JavaScript origins</span>.
+                        </li>
+                        <li>
+                          If your Google Auth Audience is set to Testing, verify your Google account email is listed under <span className="font-semibold">Test users</span>.
+                        </li>
+                      </ol>
                       {googleAuthError && (
                         <div className="text-[11px] font-medium text-red-800">{googleAuthError}</div>
                       )}
@@ -5156,7 +5193,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                           type="button"
                           onClick={async () => {
                             try {
-                              await navigator.clipboard.writeText(googleDomainIssue.hostname);
+                              await navigator.clipboard.writeText(googleDomainIssue.origin);
                               setCopiedDomainName(true);
                               setTimeout(() => setCopiedDomainName(false), 1800);
                             } catch {
@@ -5166,7 +5203,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                           className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-800 bg-white/85 hover:bg-white border border-amber-300/80 rounded-lg cursor-pointer whitespace-nowrap"
                         >
                           {copiedDomainName ? <Check className="w-3.5 h-3.5 text-teal-700" /> : <Copy className="w-3.5 h-3.5" />}
-                          <span>{copiedDomainName ? 'Copied Hostname' : `Copy ${googleDomainIssue.hostname}`}</span>
+                          <span>{copiedDomainName ? 'Copied Origin' : `Copy ${googleDomainIssue.origin}`}</span>
                         </button>
                         <a
                           href={`https://console.firebase.google.com/project/${googleDomainIssue.projectId}/authentication/settings`}
@@ -5178,7 +5215,11 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                           <span>Firebase Authorized Domains</span>
                         </a>
                         <a
-                          href={`https://console.cloud.google.com/apis/credentials?project=${googleDomainIssue.projectId}`}
+                          href={
+                            googleDomainIssue.oAuthClientId
+                              ? `https://console.cloud.google.com/apis/credentials/oauthclient/${googleDomainIssue.oAuthClientId}?project=${googleDomainIssue.projectId}`
+                              : `https://console.cloud.google.com/apis/credentials?project=${googleDomainIssue.projectId}`
+                          }
                           target="_blank"
                           rel="noopener noreferrer"
                           className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white/85 hover:bg-white border border-amber-300/80 rounded-lg whitespace-nowrap"
@@ -5186,9 +5227,134 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                           <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
                           <span>Google OAuth Client Origins</span>
                         </a>
+                        <a
+                          href={`https://console.cloud.google.com/auth/audience?project=${googleDomainIssue.projectId}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white/85 hover:bg-white border border-amber-300/80 rounded-lg whitespace-nowrap"
+                        >
+                          <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>OAuth Test Users</span>
+                        </a>
                       </div>
                     </div>
                   )}
+
+                  <div className="pt-2 border-t border-white/60 flex flex-col gap-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="text-xs text-slate-700">
+                        <span className="font-semibold text-slate-900">
+                          Own Google Account / Self-Hosted Setup (Laptop &amp; Mobile)
+                        </span>
+                        {payload.googleSyncConfig?.customOAuthClientId && (
+                          <span className="font-mono text-[11px] text-teal-800 ml-2">
+                            · Custom Client ID active
+                          </span>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setShowSelfHostedGoogleSetup((prev) => !prev)}
+                        className="px-3 py-1.5 text-xs font-medium text-slate-700 glass-subpanel hover:bg-white/85 rounded-lg cursor-pointer whitespace-nowrap"
+                      >
+                        {showSelfHostedGoogleSetup ? 'Hide Own Account Setup' : 'Use Own Google Cloud Project'}
+                      </button>
+                    </div>
+
+                    {showSelfHostedGoogleSetup && (
+                      <form
+                        onSubmit={handleSaveCustomGoogleClientId}
+                        className="rounded-xl glass-subpanel p-4 flex flex-col gap-3 text-xs"
+                      >
+                        <p className="text-slate-700 leading-relaxed">
+                          If you run Fresh Breath on your own laptop or mobile using a different Google Cloud account (for example <span className="font-mono">kube-guru</span>), create a no-cost Web OAuth Client ID there so all your testing and production devices connect without relying on the AI Studio project:
+                        </p>
+                        <ol className="list-decimal list-inside space-y-1 text-slate-700 leading-relaxed">
+                          <li>
+                            Enable the{' '}
+                            <a
+                              href="https://console.cloud.google.com/apis/library/tasks.googleapis.com"
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="text-teal-800 font-semibold hover:underline"
+                            >
+                              Google Tasks API
+                            </a>{' '}
+                            in your chosen Google Cloud project.
+                          </li>
+                          <li>
+                            Open{' '}
+                            <a
+                              href="https://console.cloud.google.com/auth/audience"
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="text-teal-800 font-semibold hover:underline"
+                            >
+                              Google Auth Platform → Audience
+                            </a>{' '}
+                            and add every Gmail account you use on mobile and laptop under <span className="font-semibold">Test users</span>.
+                          </li>
+                          <li>
+                            Open{' '}
+                            <a
+                              href="https://console.cloud.google.com/auth/clients/create"
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="text-teal-800 font-semibold hover:underline"
+                            >
+                              Create OAuth Client
+                            </a>{' '}
+                            → select <span className="font-semibold">Web application</span> → under <span className="font-semibold">Authorized JavaScript origins</span> add{' '}
+                            <code className="font-mono bg-white/80 px-1 py-0.5 rounded">
+                              {typeof window !== 'undefined' ? window.location.origin : 'http://localhost'}
+                            </code>{' '}
+                            (and any mobile/LAN URL you use), then paste the generated Client ID below.
+                          </li>
+                        </ol>
+
+                        <div className="flex flex-wrap items-center gap-2">
+                          <label htmlFor="custom-google-client-id" className="sr-only">
+                            Custom Google Web OAuth Client ID
+                          </label>
+                          <input
+                            id="custom-google-client-id"
+                            type="text"
+                            value={customGoogleClientIdDraft}
+                            onChange={(e) => setCustomGoogleClientIdDraft(e.target.value)}
+                            placeholder="1234567890-xxxxxxxx.apps.googleusercontent.com"
+                            className="flex-1 min-w-[240px] rounded-xl glass-input px-3 py-2 text-xs font-mono"
+                          />
+                          <button
+                            type="submit"
+                            disabled={savingVault}
+                            className="px-3.5 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-55 rounded-lg cursor-pointer whitespace-nowrap"
+                          >
+                            {savingVault ? 'Saving...' : 'Save Client ID'}
+                          </button>
+                          {customGoogleClientIdDraft && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setCustomGoogleClientIdDraft('');
+                                void onUpdatePayload((prev) => ({
+                                  ...prev,
+                                  googleSyncConfig: {
+                                    enabled: prev.googleSyncConfig?.enabled ?? true,
+                                    ...prev.googleSyncConfig,
+                                    customOAuthClientId: undefined,
+                                  },
+                                  updatedAt: new Date().toISOString(),
+                                }));
+                              }}
+                              className="px-3 py-2 text-xs font-medium text-slate-600 hover:text-slate-900 cursor-pointer whitespace-nowrap"
+                            >
+                              Reset
+                            </button>
+                          )}
+                        </div>
+                      </form>
+                    )}
+                  </div>
 
                   <div className="rounded-xl bg-white/55 border border-white/75 p-3.5 text-xs text-slate-700 leading-relaxed">
                     <span className="font-semibold text-slate-900">Encryption &amp; Middleman Protection Note: </span>

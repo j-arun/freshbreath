@@ -183,6 +183,7 @@ export interface EncryptedVaultPayload {
     taskListTitle?: string;
     lastSyncedAt?: string;
     connectedEmail?: string;
+    customOAuthClientId?: string;
   };
   updatedAt: string;
 }

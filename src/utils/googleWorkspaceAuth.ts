@@ -179,10 +179,12 @@ async function loadGisScriptIfNeeded(): Promise<boolean> {
   });
 }
 
-export async function signInWithGoogleDirectGis(): Promise<GoogleWorkspaceSession> {
-  const clientId = firebaseConfig.oAuthClientId;
+export async function signInWithGoogleDirectGis(
+  customClientId?: string,
+): Promise<GoogleWorkspaceSession> {
+  const clientId = customClientId?.trim() || firebaseConfig.oAuthClientId;
   if (!clientId) {
-    throw new Error('Google OAuth Client ID is missing in firebase-applet-config.json.');
+    throw new Error('Google OAuth Client ID is missing. Enter your Web OAuth Client ID in Settings → Google Sync.');
   }
 
   const loaded = await loadGisScriptIfNeeded();
@@ -213,11 +215,20 @@ export async function signInWithGoogleDirectGis(): Promise<GoogleWorkspaceSessio
           resolve(resp);
         },
         error_callback: (err) => {
+          const reason = err.type || '';
+          if (reason === 'popup_closed') {
+            reject(
+              new Error(
+                `Google sign-in popup was closed before finishing. If Google showed an "origin_mismatch" error, add "${window.location.origin}" to Authorized JavaScript origins in Google Cloud Console below.`,
+              ),
+            );
+            return;
+          }
           reject(
             new Error(
               err.message ||
                 err.type ||
-                'Google sign-in popup was closed or blocked.',
+                'Google sign-in popup was blocked. Allow pop-ups for this site and try again.',
             ),
           );
         },
@@ -262,7 +273,14 @@ export function initGoogleWorkspaceAuth(
   });
 }
 
-export async function signInWithGoogleWorkspace(): Promise<GoogleWorkspaceSession> {
+export async function signInWithGoogleWorkspace(
+  customClientId?: string,
+): Promise<GoogleWorkspaceSession> {
+  const trimmedCustom = customClientId?.trim();
+  if (trimmedCustom) {
+    return signInWithGoogleDirectGis(trimmedCustom);
+  }
+
   isSigningIn = true;
   try {
     const result = await signInWithPopup(auth, provider);
