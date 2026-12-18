@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const PORT = Number(process.env.PORT) || 8001;
+const PORT = Number(process.env.PORT) || 3000;
 const VAULT_DIR = path.resolve(__dirname, 'data', 'vaults');
 fs.mkdirSync(VAULT_DIR, { recursive: true });
 
@@ -499,7 +499,7 @@ async function startServer() {
   } else {
     const distDir = path.resolve(__dirname, 'dist');
     app.use(express.static(distDir));
-    app.get('/{*splat}', (_req, res) => {
+    app.get('*', (_req, res) => {
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }
