@@ -338,7 +338,7 @@ async function startServer() {
     }
   });
 
-  // Adapter Diagnostics Endpoint — tests Gemini (@google/genai), Anthropic Claude (/v1/messages), or Fable (OpenAI-compatible)
+  // Adapter Diagnostics Endpoint — tests Google's Gemini or Anthropic's Claude (Fabable) via direct/proxy adapters
   app.post('/api/gateway/test-adapter', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
     try {
       const { provider, config, apiKey } = req.body ?? {};
@@ -365,7 +365,7 @@ async function startServer() {
     }
   });
 
-  // Tier 2 Outbound Escalation Gateway (Gemini, Anthropic Claude, or Fable)
+  // Tier 2 Outbound Escalation Gateway (Google's Gemini or Anthropic's Claude)
   // Requires Man-in-the-Middle prompt approval AND vault passphrase key verification.
   // Strict literal pass-through: sends ONLY exactPrompt with zero hidden profile additions.
   app.post('/api/gateway/escalate', requireAuth, async (req: AuthenticatedRequest, res: Response) => {

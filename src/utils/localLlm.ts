@@ -512,7 +512,7 @@ export async function draftSanitizedEscalationLocally(
     : '- Generalize city/town names into broad regional descriptions without naming exact cities.';
 
   const systemPrompt = `You are Fresh Breath's Privacy Wall & Escalation Architect running inside the user's Local Private LLM.
-Your job is to inspect the ENTIRE thread context and the user's private profile, explain clearly WHY escalating to an external provider (Gemini, Anthropic Claude, or Fable) is useful right now, and draft a complete, ready-to-post outbound prompt that contains ZERO sensitive PII.
+Your job is to inspect the ENTIRE thread context and the user's private profile, explain clearly WHY escalating to an external provider (Google's Gemini or Anthropic's Claude) is useful right now, and draft a complete, ready-to-post outbound prompt that contains ZERO sensitive PII.
 STRICTLY REMOVE or GENERALIZE:
 - Names, aliases, exact salary, exact rent/deposit figures, sibling/family counts, employer names, health notes, exact street addresses, and personal document numbers.
 ${locationRule}
@@ -586,7 +586,7 @@ export async function prepareEscalationDraftLocally(
     return {
       cacheKey,
       whyEscalate: includeLiveLocations
-        ? 'Synthesized the full thread context while keeping public city/location names so the selected outbound provider (Gemini, Anthropic Claude, or Fable) can provide accurate route, rule, and analytical guidance.'
+        ? "Synthesized the full thread context while keeping public city/location names so the selected outbound provider (Google's Gemini or Anthropic's Claude) can provide accurate route, rule, and analytical guidance."
         : 'Synthesized the full thread context with city names generalized into broad regional tiers.',
       sanitizedPrompt: `${steerPrefix}${fallback.promptText}`,
       redactedFields: fallback.redactions.map((r) => `${r.field}: ${r.action}`),

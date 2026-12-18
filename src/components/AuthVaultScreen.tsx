@@ -124,10 +124,6 @@ export const AuthVaultScreen: React.FC<AuthVaultScreenProps> = ({ onAuthenticate
           baseUrl: 'http://localhost:11434',
           model: 'llama3.2',
         },
-        fableConfig: {
-          endpointUrl: '',
-          model: 'llama-3.3-70b-instruct',
-        },
         outboundProviders: createDefaultOutboundProviders(),
         updatedAt: now,
       };

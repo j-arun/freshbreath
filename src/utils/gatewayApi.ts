@@ -173,9 +173,11 @@ export async function testOutboundAdapter(
     provider: data.provider ?? params.provider,
     adapter: data.adapter ?? params.provider,
     model: data.model ?? params.config.model,
+    targetRoute: data.targetRoute,
     latencyMs: data.latencyMs ?? 0,
     message: data.message ?? data.error ?? 'Adapter test completed.',
     sampleOutput: data.sampleOutput,
+    testedAt: data.testedAt ?? new Date().toISOString(),
   };
 }
 

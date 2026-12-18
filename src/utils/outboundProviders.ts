@@ -15,7 +15,7 @@ export interface OutboundProviderMeta {
   endpointPlaceholder: string;
   defaultModel: string;
   recommendedModels: string[];
-  requiresExternalUrl: boolean;
+  modelHint: string;
   supportsTransientSessionKey: boolean;
   sessionKeyLabel: string;
 }
@@ -23,63 +23,46 @@ export interface OutboundProviderMeta {
 export const OUTBOUND_PROVIDER_CATALOG: Record<OutboundProviderId, OutboundProviderMeta> = {
   gemini: {
     id: 'gemini',
-    name: 'Gemini',
+    name: "Google's Gemini",
     category: 'Real-Time Experience & Live Solutions',
-    badge: 'Best for Real-Time',
+    badge: 'Real-Time Computing & Grounding',
     suggestion:
-      'Makes real-time experience, real-time computing, and real-time solutions far better — pairs fast reasoning with live Google Search grounding for current schedules, rules, pricing, and up-to-date local solutions.',
-    adapterLabel: 'Gemini Interactions Adapter (@google/genai)',
+      'Makes real-time experience, real-time computing, and real-time solutions far better — pairs fast reasoning with live Google Search grounding and supports Gemini 4 Hydrogen, Gemini 3.5 Flash-Lite, and upcoming Gemini models.',
+    adapterLabel: 'Google Gemini Proxy / Interactions Adapter (@google/genai)',
     defaultEndpointUrl: '',
-    endpointPlaceholder: 'Optional custom proxy URL (leave blank for native server @google/genai)',
+    endpointPlaceholder: 'Optional proxy URL (e.g. https://your-proxy.com/gemini or leave blank for direct)',
     defaultModel: 'gemini-4-hydrogen',
     recommendedModels: ['gemini-4-hydrogen', 'gemini-3.5-flash-lite'],
-    requiresExternalUrl: false,
+    modelHint: 'Supports Gemini 4 Hydrogen, Gemini 3.5 Flash-Lite, and any upcoming Gemini model ID.',
     supportsTransientSessionKey: false,
     sessionKeyLabel: '',
   },
   claude: {
     id: 'claude',
-    name: 'Anthropic Claude',
-    category: 'Structured Synthesis & Policy Reasoning',
-    badge: 'Nuanced Synthesis',
+    name: "Anthropic's Claude",
+    category: 'Fabable · Analytical Super-Thinker',
+    badge: 'Fabable Only',
     suggestion:
-      'Built for careful, structured synthesis, policy and contract breakdown, and balanced multi-constraint planning through the Anthropic Messages API adapter.',
-    adapterLabel: 'Anthropic Messages Adapter (/v1/messages)',
+      'Anthropic Claude (Fabable) — super best thinker in solving analytical problems, connecting directly to Anthropic or through your cyber proxy endpoint.',
+    adapterLabel: 'Anthropic Claude (Fabable) Proxy / Messages Adapter',
     defaultEndpointUrl: 'https://api.anthropic.com/v1/messages',
-    endpointPlaceholder: 'https://api.anthropic.com/v1/messages',
-    defaultModel: 'claude-sonnet-4-20250514',
-    recommendedModels: ['claude-sonnet-4-20250514', 'claude-3-7-sonnet-latest', 'claude-3-5-haiku-latest'],
-    requiresExternalUrl: true,
+    endpointPlaceholder: 'https://api.anthropic.com/v1/messages or your cyber proxy URL',
+    defaultModel: 'fabable',
+    recommendedModels: ['fabable'],
+    modelHint: 'Configured exclusively for Anthropic Claude Fabable (custom proxy model IDs also supported).',
     supportsTransientSessionKey: true,
-    sessionKeyLabel: 'Anthropic Session API Key (memory-only, optional if ANTHROPIC_API_KEY is set on server)',
-  },
-  fable: {
-    id: 'fable',
-    name: 'Fable',
-    category: 'Analytical Super-Thinker',
-    badge: 'Super Best Analytical Thinker',
-    suggestion:
-      'The super best thinker in solving analytical problems — our premier analytical super-thinker engineered for deep multi-variable reasoning, rigorous logic chains, and complex analytical problem solving.',
-    adapterLabel: 'Fable OpenAI-Compatible Adapter (/v1/chat/completions)',
-    defaultEndpointUrl: '',
-    endpointPlaceholder: 'https://api.your-fable-endpoint.com/v1/chat/completions',
-    defaultModel: 'llama-3.3-70b-instruct',
-    recommendedModels: ['llama-3.3-70b-instruct', 'deepseek-r1-distill-llama-70b'],
-    requiresExternalUrl: true,
-    supportsTransientSessionKey: true,
-    sessionKeyLabel: 'Fable Session Bearer Token (memory-only, optional if FABLE_API_KEY is set on server)',
+    sessionKeyLabel: 'Anthropic / Proxy Session Key (memory-only, optional if ANTHROPIC_API_KEY is set on server)',
   },
 };
 
-export const OUTBOUND_PROVIDER_ORDER: OutboundProviderId[] = ['gemini', 'claude', 'fable'];
+export const OUTBOUND_PROVIDER_ORDER: OutboundProviderId[] = ['gemini', 'claude'];
 
 export function createDefaultOutboundProviders(
   legacyFable?: { endpointUrl?: string; model?: string },
 ): OutboundProvidersConfig {
   const legacyUrl = legacyFable?.endpointUrl?.trim() ?? '';
-  const legacyModel = legacyFable?.model?.trim() ?? '';
   return {
-    activeProvider: legacyUrl ? 'fable' : 'gemini',
+    activeProvider: 'gemini',
     gemini: {
       enabled: true,
       endpointUrl: '',
@@ -88,13 +71,8 @@ export function createDefaultOutboundProviders(
     },
     claude: {
       enabled: true,
-      endpointUrl: OUTBOUND_PROVIDER_CATALOG.claude.defaultEndpointUrl,
+      endpointUrl: legacyUrl || OUTBOUND_PROVIDER_CATALOG.claude.defaultEndpointUrl,
       model: OUTBOUND_PROVIDER_CATALOG.claude.defaultModel,
-    },
-    fable: {
-      enabled: true,
-      endpointUrl: legacyUrl,
-      model: legacyModel || OUTBOUND_PROVIDER_CATALOG.fable.defaultModel,
     },
   };
 }
@@ -103,18 +81,32 @@ export function normalizeOutboundProviders(
   payload: Pick<EncryptedVaultPayload, 'outboundProviders' | 'fableConfig'>,
 ): OutboundProvidersConfig {
   const defaults = createDefaultOutboundProviders(payload.fableConfig);
-  const existing = payload.outboundProviders;
+  const existing = payload.outboundProviders as
+    | (Omit<Partial<OutboundProvidersConfig>, 'activeProvider'> & {
+        activeProvider?: string;
+        fable?: { endpointUrl?: string; model?: string };
+      })
+    | undefined;
+
   if (!existing) {
     return defaults;
   }
 
+  const rawClaudeModel = existing.claude?.model?.trim() || '';
+  const migratedClaudeModel =
+    !rawClaudeModel ||
+    rawClaudeModel.startsWith('claude-sonnet-') ||
+    rawClaudeModel.startsWith('claude-3-')
+      ? defaults.claude.model
+      : rawClaudeModel;
+
+  const activeProvider: OutboundProviderId =
+    existing.activeProvider === 'claude' || existing.activeProvider === 'fable'
+      ? 'claude'
+      : 'gemini';
+
   return {
-    activeProvider:
-      existing.activeProvider === 'claude' ||
-      existing.activeProvider === 'fable' ||
-      existing.activeProvider === 'gemini'
-        ? existing.activeProvider
-        : defaults.activeProvider,
+    activeProvider,
     gemini: {
       enabled: existing.gemini?.enabled ?? true,
       endpointUrl: existing.gemini?.endpointUrl ?? defaults.gemini.endpointUrl,
@@ -123,16 +115,11 @@ export function normalizeOutboundProviders(
     },
     claude: {
       enabled: existing.claude?.enabled ?? true,
-      endpointUrl: existing.claude?.endpointUrl ?? defaults.claude.endpointUrl,
-      model: existing.claude?.model?.trim() || defaults.claude.model,
-    },
-    fable: {
-      enabled: existing.fable?.enabled ?? true,
       endpointUrl:
-        existing.fable?.endpointUrl !== undefined
-          ? existing.fable.endpointUrl
-          : defaults.fable.endpointUrl,
-      model: existing.fable?.model?.trim() || defaults.fable.model,
+        existing.claude?.endpointUrl?.trim() ||
+        existing.fable?.endpointUrl?.trim() ||
+        defaults.claude.endpointUrl,
+      model: migratedClaudeModel,
     },
   };
 }
@@ -140,13 +127,11 @@ export function normalizeOutboundProviders(
 export function formatProviderDisplayName(provider: string): string {
   switch (provider) {
     case 'gemini':
-      return 'Gemini · Real-Time Intelligence';
+      return "Google's Gemini · Real-Time Intelligence";
     case 'claude':
-      return 'Anthropic Claude';
     case 'fable':
-      return 'Fable · Analytical Super-Thinker';
     case 'public-llama':
-      return 'Fable / Public Llama';
+      return "Anthropic's Claude · Fabable";
     default:
       return provider;
   }

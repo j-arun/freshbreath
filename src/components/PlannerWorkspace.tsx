@@ -570,10 +570,6 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
       ...prev,
       localLlmConfig: llmDraft,
       outboundProviders: outboundDraft,
-      fableConfig: {
-        endpointUrl: outboundDraft.fable.endpointUrl,
-        model: outboundDraft.fable.model,
-      },
       updatedAt: new Date().toISOString(),
     }));
     setSettingsSavedNotice('Settings encrypted & saved to your vault.');
@@ -618,8 +614,14 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
           provider: providerId,
           adapter: OUTBOUND_PROVIDER_CATALOG[providerId].adapterLabel,
           model: outboundDraft[providerId].model,
+          targetRoute:
+            outboundDraft[providerId].endpointUrl.trim() ||
+            (providerId === 'gemini'
+              ? 'Native @google/genai Server SDK'
+              : 'https://api.anthropic.com/v1/messages'),
           latencyMs: 0,
           message: err instanceof Error ? err.message : 'Adapter test failed.',
+          testedAt: new Date().toISOString(),
         },
       }));
     } finally {
@@ -2882,14 +2884,14 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                   <div className="pt-4 border-t border-white/60 flex flex-col gap-4">
                     <div>
                       <h3 className="text-sm font-bold text-slate-900">
-                        Secondary Outbound Providers (Passphrase + Man-in-the-Middle Required)
+                        Secondary Outbound Providers
                       </h3>
                       <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">
-                        All normal planning, profile storage, reasoning bubbles, summaries, and draft preparation run 100% locally. Configure and test each categorized outbound adapter below—nothing leaves your Private Local LLM unless you review the exact prompt and unlock with your passphrase key.
+                        Google&apos;s Gemini and Anthropic&apos;s Claude (Fabable). Configure direct or proxy URLs so your application can connect through each adapter, and run live connection tests below with formatted output.
                       </p>
                     </div>
 
-                    <div className="flex flex-col gap-3.5">
+                    <div className="flex flex-col gap-4">
                       {OUTBOUND_PROVIDER_ORDER.map((providerId) => {
                         const meta = OUTBOUND_PROVIDER_CATALOG[providerId];
                         const cfg = outboundDraft[providerId];
@@ -2900,16 +2902,9 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                         const categoryAccent =
                           providerId === 'gemini'
                             ? 'border-teal-300/80 bg-teal-50/60 text-teal-950'
-                            : providerId === 'fable'
-                              ? 'border-indigo-300/80 bg-indigo-50/60 text-indigo-950'
-                              : 'border-amber-300/80 bg-amber-50/60 text-amber-950';
+                            : 'border-indigo-300/80 bg-indigo-50/60 text-indigo-950';
 
-                        const ProviderIcon =
-                          providerId === 'gemini'
-                            ? Zap
-                            : providerId === 'fable'
-                              ? Brain
-                              : Sparkles;
+                        const ProviderIcon = providerId === 'gemini' ? Zap : Brain;
 
                         return (
                           <div
@@ -2984,8 +2979,8 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                                   className="block text-[11px] font-semibold text-slate-700 mb-1"
                                 >
                                   {providerId === 'gemini'
-                                    ? 'Custom Proxy Endpoint URL (optional)'
-                                    : 'Adapter Endpoint URL'}
+                                    ? 'Proxy / Cyber Gateway URL (optional)'
+                                    : 'Anthropic / Cyber Proxy URL'}
                                 </label>
                                 <input
                                   id={`outbound-url-${providerId}`}
@@ -3023,26 +3018,29 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                               </div>
                             </div>
 
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <span className="text-[11px] text-slate-500 mr-1">Presets:</span>
-                              {meta.recommendedModels.map((presetModel) => (
-                                <button
-                                  key={presetModel}
-                                  type="button"
-                                  onClick={() =>
-                                    updateOutboundProviderDraft(providerId, {
-                                      model: presetModel,
-                                    })
-                                  }
-                                  className={`px-2 py-0.5 rounded-md border text-[11px] font-mono cursor-pointer ${
-                                    cfg.model === presetModel
-                                      ? 'border-teal-700/75 bg-teal-50/85 text-teal-950 font-semibold'
-                                      : 'border-white/75 bg-white/55 text-slate-600 hover:bg-white/85'
-                                  }`}
-                                >
-                                  {presetModel}
-                                </button>
-                              ))}
+                            <div className="flex flex-col gap-1.5">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="text-[11px] text-slate-500 mr-1">Models:</span>
+                                {meta.recommendedModels.map((presetModel) => (
+                                  <button
+                                    key={presetModel}
+                                    type="button"
+                                    onClick={() =>
+                                      updateOutboundProviderDraft(providerId, {
+                                        model: presetModel,
+                                      })
+                                    }
+                                    className={`px-2 py-0.5 rounded-md border text-[11px] font-mono cursor-pointer ${
+                                      cfg.model === presetModel
+                                        ? 'border-teal-700/75 bg-teal-50/85 text-teal-950 font-semibold'
+                                        : 'border-white/75 bg-white/55 text-slate-600 hover:bg-white/85'
+                                    }`}
+                                  >
+                                    {presetModel}
+                                  </button>
+                                ))}
+                              </div>
+                              <p className="text-[11px] text-slate-500">{meta.modelHint}</p>
                             </div>
 
                             {providerId === 'gemini' && (
@@ -3088,35 +3086,76 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                               </div>
                             )}
 
-                            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-                              <button
-                                type="button"
-                                disabled={isTesting}
-                                onClick={() => void handleTestOutboundAdapter(providerId)}
-                                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-slate-900 bg-white/80 hover:bg-white border border-white/90 rounded-lg cursor-pointer"
-                              >
-                                <RefreshCw
-                                  className={`w-3.5 h-3.5 ${isTesting ? 'animate-spin' : ''}`}
-                                  aria-hidden="true"
-                                />
-                                <span>
-                                  {isTesting
-                                    ? `Testing ${meta.name} Adapter...`
-                                    : `Test ${meta.name} Adapter`}
+                            <div className="flex flex-col gap-2.5 pt-1">
+                              <div className="flex flex-wrap items-center justify-between gap-3">
+                                <button
+                                  type="button"
+                                  disabled={isTesting}
+                                  onClick={() => void handleTestOutboundAdapter(providerId)}
+                                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-slate-900 bg-white/80 hover:bg-white border border-white/90 rounded-lg cursor-pointer"
+                                >
+                                  <RefreshCw
+                                    className={`w-3.5 h-3.5 ${isTesting ? 'animate-spin' : ''}`}
+                                    aria-hidden="true"
+                                  />
+                                  <span>
+                                    {isTesting
+                                      ? `Testing ${meta.name} Adapter...`
+                                      : `Test ${meta.name} Adapter`}
+                                  </span>
+                                </button>
+                                <span className="text-[11px] font-mono text-slate-500">
+                                  Route:{' '}
+                                  {cfg.endpointUrl.trim() ||
+                                    (providerId === 'gemini'
+                                      ? 'Native @google/genai SDK'
+                                      : meta.defaultEndpointUrl)}
                                 </span>
-                              </button>
+                              </div>
 
                               {testResult && (
                                 <div
-                                  className={`text-xs font-medium flex-1 min-w-[200px] ${
-                                    testResult.ok ? 'text-teal-800' : 'text-red-700'
+                                  className={`rounded-xl border p-3.5 flex flex-col gap-2.5 ${
+                                    testResult.ok
+                                      ? 'border-teal-300/80 bg-teal-50/70 text-teal-950'
+                                      : 'border-red-300/80 bg-red-50/75 text-red-950'
                                   }`}
                                 >
-                                  <span>{testResult.message}</span>
+                                  <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <div className="inline-flex items-center gap-1.5 text-xs font-bold">
+                                      {testResult.ok ? (
+                                        <CheckCircle2 className="w-4 h-4 text-teal-700 shrink-0" aria-hidden="true" />
+                                      ) : (
+                                        <AlertTriangle className="w-4 h-4 text-red-700 shrink-0" aria-hidden="true" />
+                                      )}
+                                      <span>
+                                        {testResult.ok ? 'Adapter Connected & Verified' : 'Adapter Test Failed'}
+                                      </span>
+                                    </div>
+                                    <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono opacity-80">
+                                      <span>Model: {testResult.model}</span>
+                                      <span>·</span>
+                                      <span>{testResult.latencyMs}ms</span>
+                                    </div>
+                                  </div>
+
+                                  <div className="text-xs leading-relaxed">
+                                    {testResult.message}
+                                  </div>
+
+                                  <div className="text-[11px] font-mono text-slate-600 break-all">
+                                    Proxy / Target Route: {testResult.targetRoute || 'Default adapter route'}
+                                  </div>
+
                                   {testResult.sampleOutput && (
-                                    <span className="ml-2 font-mono text-[11px] text-slate-600">
-                                      [{testResult.sampleOutput}]
-                                    </span>
+                                    <div className="flex flex-col gap-1">
+                                      <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-600">
+                                        Formatted Adapter Output
+                                      </div>
+                                      <pre className="rounded-lg bg-white/80 border border-white/90 px-3 py-2.5 text-xs font-mono text-slate-900 whitespace-pre-wrap break-words leading-relaxed max-h-48 overflow-y-auto">
+                                        {testResult.sampleOutput}
+                                      </pre>
+                                    </div>
                                   )}
                                 </div>
                               )}

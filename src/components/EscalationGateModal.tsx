@@ -56,8 +56,7 @@ interface EscalationGateModalProps {
 
 const PROVIDER_ICON_MAP: Record<OutboundProviderId, React.ReactNode> = {
   gemini: <Zap className="w-3.5 h-3.5 text-teal-700 shrink-0" aria-hidden="true" />,
-  claude: <Sparkles className="w-3.5 h-3.5 text-amber-700 shrink-0" aria-hidden="true" />,
-  fable: <Brain className="w-3.5 h-3.5 text-indigo-700 shrink-0" aria-hidden="true" />,
+  claude: <Brain className="w-3.5 h-3.5 text-indigo-700 shrink-0" aria-hidden="true" />,
 };
 
 export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
@@ -86,7 +85,6 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
 
   const [providerSessionKeys, setProviderSessionKeys] = useState<Record<string, string>>({
     claude: sessionProviderKeys.claude ?? '',
-    fable: sessionProviderKeys.fable ?? '',
   });
   const [escalationPassphrase, setEscalationPassphrase] = useState('');
 
@@ -309,7 +307,7 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
                 Secondary Outbound Escalation Gate · Review &amp; Passphrase Key Required
               </h2>
               <p className="text-xs text-amber-900">
-                Nothing leaves your Private Local LLM automatically. Choose your categorized adapter (Gemini, Anthropic Claude, or Fable), review the exact prompt, and unlock with your passphrase key.
+                Nothing leaves your Private Local LLM automatically. Choose Google&apos;s Gemini or Anthropic&apos;s Claude (Fabable), review the exact prompt, and unlock with your passphrase key.
               </p>
             </div>
           </div>
@@ -499,7 +497,7 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
                   </span>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   {OUTBOUND_PROVIDER_ORDER.map((id) => {
                     const meta = OUTBOUND_PROVIDER_CATALOG[id];
                     const cfg = outboundProviders[id];
@@ -547,11 +545,11 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
                   <div className="text-xs font-mono text-slate-700 bg-white/55 border border-white/75 rounded-lg px-3 py-2 break-all">
                     Adapter: @google/genai ({activeConfig.model || activeMeta.defaultModel}) · Google Search Grounding{' '}
                     {activeConfig.useSearchGrounding !== false ? 'Enabled' : 'Disabled'}
-                    {activeConfig.endpointUrl.trim() ? ` · Proxy: ${activeConfig.endpointUrl.trim()}` : ''}
+                    {activeConfig.endpointUrl.trim() ? ` · Proxy: ${activeConfig.endpointUrl.trim()}` : ' · Direct SDK'}
                   </div>
                 ) : activeConfig.endpointUrl.trim() ? (
                   <div className="text-xs font-mono text-slate-700 bg-white/55 border border-white/75 rounded-lg px-3 py-2 break-all">
-                    Target URL: {activeConfig.endpointUrl}
+                    Model: {activeConfig.model || activeMeta.defaultModel} · Target / Proxy URL: {activeConfig.endpointUrl}
                   </div>
                 ) : (
                   <div className="text-xs text-amber-950 bg-amber-50/75 border border-amber-200/80 rounded-lg px-3 py-2">
@@ -712,11 +710,23 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
 
           {step === 'response' && (
             <>
-              <div className="rounded-xl glass-subpanel p-4 flex flex-col gap-2">
-                <div className="text-xs font-semibold text-slate-700">
-                  Response from {OUTBOUND_PROVIDER_CATALOG[lastUsedProvider].name} Gateway
+              <div className="rounded-xl glass-subpanel p-4 flex flex-col gap-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-white/60">
+                  <div>
+                    <div className="text-xs font-bold text-slate-900">
+                      {OUTBOUND_PROVIDER_CATALOG[lastUsedProvider].name} · Gateway Response
+                    </div>
+                    <div className="text-[11px] font-mono text-slate-500 mt-0.5">
+                      {OUTBOUND_PROVIDER_CATALOG[lastUsedProvider].adapterLabel} · Model:{' '}
+                      {outboundProviders[lastUsedProvider].model ||
+                        OUTBOUND_PROVIDER_CATALOG[lastUsedProvider].defaultModel}
+                    </div>
+                  </div>
+                  <span className="text-[11px] font-semibold text-teal-800 bg-teal-50/80 border border-teal-200/80 px-2 py-0.5 rounded-md">
+                    {OUTBOUND_PROVIDER_CATALOG[lastUsedProvider].category}
+                  </span>
                 </div>
-                <div className="text-sm text-slate-800 whitespace-pre-wrap leading-relaxed max-h-[300px] overflow-y-auto">
+                <div className="rounded-xl bg-white/65 border border-white/80 p-3.5 text-sm text-slate-800 whitespace-pre-wrap leading-relaxed max-h-[320px] overflow-y-auto">
                   {responseText}
                 </div>
 

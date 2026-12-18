@@ -150,7 +150,7 @@ export const LiveFeedInspector: React.FC<LiveFeedInspectorProps> = ({ draft }) =
             <Eye className="w-4 h-4 text-amber-800 shrink-0 mt-0.5" aria-hidden="true" />
             <div className="text-xs text-amber-950 leading-relaxed">
               <span className="font-semibold">Superior Thought Outbound Wall: </span>
-              When escalating to Gemini or Fable, sensitive PII is stripped first. You inspect and edit this exact literal prompt before anything is sent.
+              When escalating to Google&apos;s Gemini or Anthropic&apos;s Claude, sensitive PII is stripped first. You inspect and edit this exact literal prompt before anything is sent.
             </div>
           </div>
 

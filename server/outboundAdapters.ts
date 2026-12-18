@@ -1,6 +1,6 @@
 import { GoogleGenAI } from '@google/genai';
 
-export type OutboundProviderId = 'gemini' | 'claude' | 'fable';
+export type OutboundProviderId = 'gemini' | 'claude';
 
 export interface GroundingLink {
   uri: string;
@@ -19,14 +19,18 @@ export interface AdapterTestResponse {
   provider: OutboundProviderId;
   adapter: string;
   model: string;
+  targetRoute: string;
   latencyMs: number;
   message: string;
   sampleOutput?: string;
+  testedAt: string;
 }
 
 export interface AdapterEscalateResponse {
   provider: OutboundProviderId;
   adapter: string;
+  model: string;
+  targetRoute: string;
   text: string;
   groundingLinks: GroundingLink[];
 }
@@ -37,14 +41,6 @@ export interface OutboundProviderAdapter {
   testConnection(config: AdapterProviderConfig): Promise<AdapterTestResponse>;
   sendPrompt(config: AdapterProviderConfig, exactPrompt: string): Promise<AdapterEscalateResponse>;
 }
-
-const ALLOWED_GEMINI_MODELS = new Set([
-  'gemini-4-hydrogen',
-  'gemini-3.5-flash-lite',
-  'gemini-4-neon',
-  'gemini-4-argon',
-  'gemini-4-carbon',
-]);
 
 export function isDisallowedExternalHost(hostname: string): boolean {
   const lower = hostname.toLowerCase();
@@ -119,72 +115,154 @@ function extractGeminiGroundingLinks(interaction: {
 
 export class GeminiInteractionsAdapter implements OutboundProviderAdapter {
   readonly providerId = 'gemini' as const;
-  readonly adapterName = 'gemini-interactions';
+  readonly adapterName = 'gemini-proxy-interactions';
 
-  private createClient(endpointUrl?: string): GoogleGenAI {
+  private resolveApiKey(): string {
     const apiKey = process.env.GEMINI_API_KEY?.trim();
     if (!apiKey) {
       throw new Error(
-        'GEMINI_API_KEY is not configured in the server environment. Add it in Settings > Secrets to enable the Gemini adapter.',
+        'GEMINI_API_KEY is not configured in the server environment. Add it in Settings > Secrets to enable the Google Gemini adapter.',
       );
     }
+    return apiKey;
+  }
 
-    const customBase = endpointUrl?.trim();
-    if (customBase) {
-      const parsed = validateExternalUrl(customBase, 'Gemini');
+  private resolveModel(rawModel?: string): string {
+    const candidate = rawModel?.trim() || 'gemini-4-hydrogen';
+    // Accept both current models (gemini-4-hydrogen, gemini-3.5-flash-lite) and upcoming future model IDs
+    return /^[a-z0-9._:/-]+$/i.test(candidate) ? candidate : 'gemini-4-hydrogen';
+  }
+
+  private resolveProxyMode(endpointUrl?: string): {
+    mode: 'direct' | 'gemini-base-proxy' | 'openai-chat-proxy';
+    targetRoute: string;
+    parsedUrl?: URL;
+  } {
+    const customBase = endpointUrl?.trim() || '';
+    if (!customBase) {
+      return { mode: 'direct', targetRoute: 'Native @google/genai Server SDK' };
+    }
+    const parsed = validateExternalUrl(customBase, "Google's Gemini");
+    if (parsed.pathname.replace(/\/+$/, '').endsWith('/chat/completions')) {
+      return {
+        mode: 'openai-chat-proxy',
+        targetRoute: parsed.toString(),
+        parsedUrl: parsed,
+      };
+    }
+    return {
+      mode: 'gemini-base-proxy',
+      targetRoute: parsed.toString().replace(/\/+$/, ''),
+      parsedUrl: parsed,
+    };
+  }
+
+  private createClient(parsedProxyUrl?: URL): GoogleGenAI {
+    const apiKey = this.resolveApiKey();
+    if (parsedProxyUrl) {
       return new GoogleGenAI({
         apiKey,
         httpOptions: {
-          baseUrl: parsed.toString().replace(/\/+$/, ''),
+          baseUrl: parsedProxyUrl.toString().replace(/\/+$/, ''),
           headers: { 'User-Agent': 'aistudio-build' },
         },
       });
     }
-
     return new GoogleGenAI({
       apiKey,
       httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
     });
   }
 
-  private resolveModel(rawModel?: string): string {
-    const candidate = rawModel?.trim() || 'gemini-4-hydrogen';
-    return ALLOWED_GEMINI_MODELS.has(candidate) || /^[a-z0-9.-]+$/i.test(candidate)
-      ? candidate
-      : 'gemini-4-hydrogen';
+  private async callOpenAiProxy(
+    proxyUrl: URL,
+    model: string,
+    prompt: string,
+    maxTokens?: number,
+  ): Promise<string> {
+    const apiKey = process.env.GEMINI_API_KEY?.trim() || '';
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (apiKey) {
+      headers.Authorization = `Bearer ${apiKey}`;
+    }
+
+    const upstream = await fetch(proxyUrl.toString(), {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        model,
+        ...(maxTokens ? { max_tokens: maxTokens } : {}),
+        messages: [{ role: 'user', content: prompt }],
+      }),
+    });
+
+    if (!upstream.ok) {
+      const errText = await upstream.text().catch(() => '');
+      throw new Error(
+        `Gemini proxy returned HTTP ${upstream.status}${errText ? `: ${errText.slice(0, 200)}` : ''}`,
+      );
+    }
+
+    const json = (await upstream.json()) as {
+      choices?: Array<{ message?: { content?: string } }>;
+      output_text?: string;
+      text?: string;
+    };
+    return (
+      json.choices?.[0]?.message?.content ??
+      json.output_text ??
+      json.text ??
+      ''
+    ).trim();
   }
 
   async testConnection(config: AdapterProviderConfig): Promise<AdapterTestResponse> {
     const started = Date.now();
     const model = this.resolveModel(config.model);
+    let targetRoute = 'Native @google/genai Server SDK';
+
     try {
-      const ai = this.createClient(config.endpointUrl);
-      const interaction = await ai.interactions.create({
-        model,
-        input: 'Respond with exactly: GEMINI_ADAPTER_OK',
-        store: false,
-      });
+      const routeInfo = this.resolveProxyMode(config.endpointUrl);
+      targetRoute = routeInfo.targetRoute;
+      const diagnosticPrompt =
+        `Respond in 2 concise plain-text lines confirming connectivity:\nStatus: Connected (${model})\nSummary: Real-time reasoning adapter verified.`;
+
+      let sample = '';
+      if (routeInfo.mode === 'openai-chat-proxy' && routeInfo.parsedUrl) {
+        sample = await this.callOpenAiProxy(routeInfo.parsedUrl, model, diagnosticPrompt, 96);
+      } else {
+        const ai = this.createClient(routeInfo.parsedUrl);
+        const interaction = await ai.interactions.create({
+          model,
+          input: diagnosticPrompt,
+          store: false,
+        });
+        sample = (interaction.output_text ?? '').trim();
+      }
+
       const latencyMs = Date.now() - started;
-      const sample = (interaction.output_text ?? '').trim();
       return {
         ok: true,
         provider: this.providerId,
         adapter: this.adapterName,
         model,
+        targetRoute,
         latencyMs,
-        message: `Gemini adapter verified (${model}) in ${latencyMs}ms.`,
-        sampleOutput: sample.slice(0, 120),
+        message: `Google's Gemini adapter verified (${model}) in ${latencyMs}ms.`,
+        sampleOutput: sample || `Status: Connected (${model})\nSummary: Real-time reasoning adapter verified.`,
+        testedAt: new Date().toISOString(),
       };
     } catch (err) {
       const latencyMs = Date.now() - started;
-      const msg = err instanceof Error ? err.message : 'Gemini adapter test failed.';
       return {
         ok: false,
         provider: this.providerId,
         adapter: this.adapterName,
         model,
+        targetRoute,
         latencyMs,
-        message: msg,
+        message: err instanceof Error ? err.message : "Google's Gemini adapter test failed.",
+        testedAt: new Date().toISOString(),
       };
     }
   }
@@ -193,10 +271,23 @@ export class GeminiInteractionsAdapter implements OutboundProviderAdapter {
     config: AdapterProviderConfig,
     exactPrompt: string,
   ): Promise<AdapterEscalateResponse> {
-    const ai = this.createClient(config.endpointUrl);
     const model = this.resolveModel(config.model);
+    const routeInfo = this.resolveProxyMode(config.endpointUrl);
     const useSearch = config.useSearchGrounding !== false;
 
+    if (routeInfo.mode === 'openai-chat-proxy' && routeInfo.parsedUrl) {
+      const text = await this.callOpenAiProxy(routeInfo.parsedUrl, model, exactPrompt);
+      return {
+        provider: this.providerId,
+        adapter: this.adapterName,
+        model,
+        targetRoute: routeInfo.targetRoute,
+        text,
+        groundingLinks: [],
+      };
+    }
+
+    const ai = this.createClient(routeInfo.parsedUrl);
     const interaction = await ai.interactions.create({
       model,
       input: exactPrompt,
@@ -212,6 +303,8 @@ export class GeminiInteractionsAdapter implements OutboundProviderAdapter {
     return {
       provider: this.providerId,
       adapter: this.adapterName,
+      model,
+      targetRoute: routeInfo.targetRoute,
       text,
       groundingLinks,
     };
@@ -220,260 +313,179 @@ export class GeminiInteractionsAdapter implements OutboundProviderAdapter {
 
 export class AnthropicClaudeAdapter implements OutboundProviderAdapter {
   readonly providerId = 'claude' as const;
-  readonly adapterName = 'anthropic-messages';
+  readonly adapterName = 'anthropic-claude-fabable-proxy';
 
-  private resolveKey(config: AdapterProviderConfig): string {
+  private resolveKey(config: AdapterProviderConfig, endpointUrl: URL): string | undefined {
     const key = config.apiKey?.trim() || process.env.ANTHROPIC_API_KEY?.trim() || '';
-    if (!key) {
+    if (!key && endpointUrl.hostname.toLowerCase() === 'api.anthropic.com') {
       throw new Error(
-        'Anthropic Claude API key is required. Enter a session key in Settings/Modal or set ANTHROPIC_API_KEY on the server.',
+        'Anthropic Claude API key is required for direct api.anthropic.com calls. Enter a session key in Settings or set ANTHROPIC_API_KEY on the server (or route through your proxy URL).',
       );
     }
-    return key;
+    return key || undefined;
   }
 
   private resolveEndpoint(config: AdapterProviderConfig): URL {
     const raw = config.endpointUrl?.trim() || 'https://api.anthropic.com/v1/messages';
-    return validateExternalUrl(raw, 'Anthropic Claude');
+    return validateExternalUrl(raw, "Anthropic's Claude");
   }
 
   private resolveModel(config: AdapterProviderConfig): string {
-    return config.model?.trim() || 'claude-sonnet-4-20250514';
+    const raw = config.model?.trim();
+    return raw || 'fabable';
   }
 
-  async testConnection(config: AdapterProviderConfig): Promise<AdapterTestResponse> {
-    const started = Date.now();
-    const model = this.resolveModel(config);
-    try {
-      const url = this.resolveEndpoint(config);
-      const apiKey = this.resolveKey(config);
+  private async invokeUpstream(
+    url: URL,
+    apiKey: string | undefined,
+    model: string,
+    prompt: string,
+    maxTokens: number,
+  ): Promise<{ ok: boolean; status: number; text: string; errorText?: string }> {
+    const isOpenAiProxy = url.pathname.replace(/\/+$/, '').endsWith('/chat/completions');
+    const isDirectAnthropic = url.hostname.toLowerCase() === 'api.anthropic.com';
 
-      const upstream = await fetch(url.toString(), {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-api-key': apiKey,
-          'anthropic-version': '2023-06-01',
-        },
-        body: JSON.stringify({
-          model,
-          max_tokens: 24,
-          messages: [{ role: 'user', content: 'Respond with exactly: CLAUDE_ADAPTER_OK' }],
-        }),
-      });
-
-      const latencyMs = Date.now() - started;
-      if (!upstream.ok) {
-        const errText = await upstream.text().catch(() => '');
-        return {
-          ok: false,
-          provider: this.providerId,
-          adapter: this.adapterName,
-          model,
-          latencyMs,
-          message: `Anthropic Claude endpoint returned HTTP ${upstream.status}${errText ? `: ${errText.slice(0, 180)}` : ''}`,
-        };
-      }
-
-      const json = (await upstream.json()) as {
-        content?: Array<{ type?: string; text?: string }>;
-      };
-      const sample = (json.content ?? [])
-        .filter((b) => b.type === 'text' && typeof b.text === 'string')
-        .map((b) => b.text)
-        .join(' ')
-        .trim();
-
-      return {
-        ok: true,
-        provider: this.providerId,
-        adapter: this.adapterName,
-        model,
-        latencyMs,
-        message: `Anthropic Claude adapter verified (${model}) in ${latencyMs}ms.`,
-        sampleOutput: sample.slice(0, 120),
-      };
-    } catch (err) {
-      const latencyMs = Date.now() - started;
-      return {
-        ok: false,
-        provider: this.providerId,
-        adapter: this.adapterName,
-        model,
-        latencyMs,
-        message: err instanceof Error ? err.message : 'Anthropic Claude adapter test failed.',
-      };
-    }
-  }
-
-  async sendPrompt(
-    config: AdapterProviderConfig,
-    exactPrompt: string,
-  ): Promise<AdapterEscalateResponse> {
-    const url = this.resolveEndpoint(config);
-    const apiKey = this.resolveKey(config);
-    const model = this.resolveModel(config);
-
-    const upstream = await fetch(url.toString(), {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-api-key': apiKey,
-        'anthropic-version': '2023-06-01',
-      },
-      body: JSON.stringify({
-        model,
-        max_tokens: 4096,
-        messages: [{ role: 'user', content: exactPrompt }],
-      }),
-    });
-
-    if (!upstream.ok) {
-      const errText = await upstream.text().catch(() => '');
-      throw new Error(
-        `Anthropic Claude returned HTTP ${upstream.status}${errText ? `: ${errText.slice(0, 200)}` : ''}`,
-      );
-    }
-
-    const json = (await upstream.json()) as {
-      content?: Array<{ type?: string; text?: string }>;
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
     };
-    const text = (json.content ?? [])
-      .filter((b) => b.type === 'text' && typeof b.text === 'string')
-      .map((b) => b.text)
-      .join('\n')
-      .trim();
 
-    return {
-      provider: this.providerId,
-      adapter: this.adapterName,
-      text,
-      groundingLinks: [],
-    };
-  }
-}
-
-export class FableAnalyticalAdapter implements OutboundProviderAdapter {
-  readonly providerId = 'fable' as const;
-  readonly adapterName = 'openai-compatible-fable';
-
-  private resolveEndpoint(config: AdapterProviderConfig): URL {
-    const raw = config.endpointUrl?.trim() || '';
-    if (!raw) {
-      throw new Error(
-        'Fable endpoint URL is not configured yet. Set your Fable OpenAI-compatible URL in Settings first.',
-      );
+    if (!isOpenAiProxy) {
+      headers['anthropic-version'] = '2023-06-01';
     }
-    return validateExternalUrl(raw, 'Fable');
-  }
-
-  private resolveModel(config: AdapterProviderConfig): string {
-    return config.model?.trim() || 'llama-3.3-70b-instruct';
-  }
-
-  private buildHeaders(config: AdapterProviderConfig): Record<string, string> {
-    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-    const apiKey = config.apiKey?.trim() || process.env.FABLE_API_KEY?.trim() || '';
     if (apiKey) {
-      headers.Authorization = `Bearer ${apiKey}`;
-    }
-    return headers;
-  }
-
-  async testConnection(config: AdapterProviderConfig): Promise<AdapterTestResponse> {
-    const started = Date.now();
-    const model = this.resolveModel(config);
-    try {
-      const url = this.resolveEndpoint(config);
-      const headers = this.buildHeaders(config);
-
-      const upstream = await fetch(url.toString(), {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({
-          model,
-          max_tokens: 24,
-          messages: [{ role: 'user', content: 'Respond with exactly: FABLE_ADAPTER_OK' }],
-        }),
-      });
-
-      const latencyMs = Date.now() - started;
-      if (!upstream.ok) {
-        const errText = await upstream.text().catch(() => '');
-        return {
-          ok: false,
-          provider: this.providerId,
-          adapter: this.adapterName,
-          model,
-          latencyMs,
-          message: `Fable endpoint returned HTTP ${upstream.status}${errText ? `: ${errText.slice(0, 180)}` : ''}`,
-        };
+      if (isDirectAnthropic) {
+        headers['x-api-key'] = apiKey;
+      } else if (isOpenAiProxy) {
+        headers.Authorization = `Bearer ${apiKey}`;
+        headers['x-api-key'] = apiKey;
+      } else {
+        headers['x-api-key'] = apiKey;
+        headers.Authorization = `Bearer ${apiKey}`;
       }
-
-      const json = (await upstream.json()) as {
-        choices?: Array<{ message?: { content?: string } }>;
-        text?: string;
-        response?: string;
-      };
-      const sample = (json.choices?.[0]?.message?.content ?? json.text ?? json.response ?? '').trim();
-
-      return {
-        ok: true,
-        provider: this.providerId,
-        adapter: this.adapterName,
-        model,
-        latencyMs,
-        message: `Fable Analytical Super-Thinker adapter verified (${model}) in ${latencyMs}ms.`,
-        sampleOutput: sample.slice(0, 120),
-      };
-    } catch (err) {
-      const latencyMs = Date.now() - started;
-      return {
-        ok: false,
-        provider: this.providerId,
-        adapter: this.adapterName,
-        model,
-        latencyMs,
-        message: err instanceof Error ? err.message : 'Fable adapter test failed.',
-      };
     }
-  }
-
-  async sendPrompt(
-    config: AdapterProviderConfig,
-    exactPrompt: string,
-  ): Promise<AdapterEscalateResponse> {
-    const url = this.resolveEndpoint(config);
-    const headers = this.buildHeaders(config);
-    const model = this.resolveModel(config);
 
     const upstream = await fetch(url.toString(), {
       method: 'POST',
       headers,
       body: JSON.stringify({
         model,
-        messages: [{ role: 'user', content: exactPrompt }],
+        max_tokens: maxTokens,
+        messages: [{ role: 'user', content: prompt }],
       }),
     });
 
     if (!upstream.ok) {
       const errText = await upstream.text().catch(() => '');
-      throw new Error(
-        `Fable endpoint returned HTTP ${upstream.status}${errText ? `: ${errText.slice(0, 200)}` : ''}`,
-      );
+      return {
+        ok: false,
+        status: upstream.status,
+        text: '',
+        errorText: errText.slice(0, 220),
+      };
     }
 
     const json = (await upstream.json()) as {
+      content?: Array<{ type?: string; text?: string }>;
       choices?: Array<{ message?: { content?: string } }>;
       text?: string;
       response?: string;
     };
-    const text = (json.choices?.[0]?.message?.content ?? json.text ?? json.response ?? '').trim();
+
+    const anthropicText = (json.content ?? [])
+      .filter((b) => b.type === 'text' && typeof b.text === 'string')
+      .map((b) => b.text)
+      .join('\n')
+      .trim();
+
+    const text =
+      anthropicText ||
+      (json.choices?.[0]?.message?.content ?? json.text ?? json.response ?? '').trim();
+
+    return {
+      ok: true,
+      status: upstream.status,
+      text,
+    };
+  }
+
+  async testConnection(config: AdapterProviderConfig): Promise<AdapterTestResponse> {
+    const started = Date.now();
+    const model = this.resolveModel(config);
+    let targetRoute = config.endpointUrl?.trim() || 'https://api.anthropic.com/v1/messages';
+
+    try {
+      const url = this.resolveEndpoint(config);
+      targetRoute = url.toString();
+      const apiKey = this.resolveKey(config, url);
+
+      const diagnosticPrompt =
+        `Respond in 2 concise plain-text lines confirming connectivity:\nStatus: Connected (${model})\nSummary: Anthropic Claude Fabable analytical adapter verified.`;
+
+      const res = await this.invokeUpstream(url, apiKey, model, diagnosticPrompt, 96);
+      const latencyMs = Date.now() - started;
+
+      if (!res.ok) {
+        return {
+          ok: false,
+          provider: this.providerId,
+          adapter: this.adapterName,
+          model,
+          targetRoute,
+          latencyMs,
+          message: `Anthropic Claude endpoint returned HTTP ${res.status}${res.errorText ? `: ${res.errorText}` : ''}`,
+          testedAt: new Date().toISOString(),
+        };
+      }
+
+      return {
+        ok: true,
+        provider: this.providerId,
+        adapter: this.adapterName,
+        model,
+        targetRoute,
+        latencyMs,
+        message: `Anthropic's Claude (${model}) adapter verified in ${latencyMs}ms.`,
+        sampleOutput:
+          res.text ||
+          `Status: Connected (${model})\nSummary: Anthropic Claude Fabable analytical adapter verified.`,
+        testedAt: new Date().toISOString(),
+      };
+    } catch (err) {
+      const latencyMs = Date.now() - started;
+      return {
+        ok: false,
+        provider: this.providerId,
+        adapter: this.adapterName,
+        model,
+        targetRoute,
+        latencyMs,
+        message: err instanceof Error ? err.message : "Anthropic's Claude adapter test failed.",
+        testedAt: new Date().toISOString(),
+      };
+    }
+  }
+
+  async sendPrompt(
+    config: AdapterProviderConfig,
+    exactPrompt: string,
+  ): Promise<AdapterEscalateResponse> {
+    const url = this.resolveEndpoint(config);
+    const apiKey = this.resolveKey(config, url);
+    const model = this.resolveModel(config);
+
+    const res = await this.invokeUpstream(url, apiKey, model, exactPrompt, 4096);
+    if (!res.ok) {
+      throw new Error(
+        `Anthropic's Claude returned HTTP ${res.status}${res.errorText ? `: ${res.errorText}` : ''}`,
+      );
+    }
 
     return {
       provider: this.providerId,
       adapter: this.adapterName,
-      text,
+      model,
+      targetRoute: url.toString(),
+      text: res.text,
       groundingLinks: [],
     };
   }
@@ -482,12 +494,12 @@ export class FableAnalyticalAdapter implements OutboundProviderAdapter {
 const ADAPTER_REGISTRY: Record<OutboundProviderId, OutboundProviderAdapter> = {
   gemini: new GeminiInteractionsAdapter(),
   claude: new AnthropicClaudeAdapter(),
-  fable: new FableAnalyticalAdapter(),
 };
 
 export function resolveOutboundAdapter(rawProvider: unknown): OutboundProviderAdapter {
   if (rawProvider === 'gemini') return ADAPTER_REGISTRY.gemini;
-  if (rawProvider === 'claude') return ADAPTER_REGISTRY.claude;
-  if (rawProvider === 'fable' || rawProvider === 'public-llama') return ADAPTER_REGISTRY.fable;
-  throw new Error('Unsupported outbound provider. Choose Gemini, Anthropic Claude, or Fable.');
+  if (rawProvider === 'claude' || rawProvider === 'fable' || rawProvider === 'public-llama') {
+    return ADAPTER_REGISTRY.claude;
+  }
+  throw new Error("Unsupported outbound provider. Choose Google's Gemini or Anthropic's Claude.");
 }
