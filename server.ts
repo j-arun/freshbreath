@@ -17,7 +17,7 @@ import {
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const PORT = Number(process.env.PORT) || 3000;
+const PORT = Number(process.env.PORT) || 8001;
 const VAULT_DIR = path.resolve(__dirname, 'data', 'vaults');
 fs.mkdirSync(VAULT_DIR, { recursive: true });
 
