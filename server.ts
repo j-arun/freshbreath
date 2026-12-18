@@ -281,17 +281,13 @@ async function startServer() {
     res.json({ ok: true });
   });
 
-  // Verify passphrase before revealing stored profile text in Settings
-  app.post('/api/vault/verify-passphrase', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+  // Verify 6-digit Authenticator (TOTP) code before in-app transactions (view profile, edit profile, unlock thread)
+  app.post('/api/vault/verify-totp', requireAuth, (req: AuthenticatedRequest, res: Response) => {
     try {
       const username = req.authUsername;
-      const { passphrase } = req.body ?? {};
+      const { code, clientNowMs } = req.body ?? {};
       if (!username) {
         res.status(401).json({ error: 'Authentication required.' });
-        return;
-      }
-      if (typeof passphrase !== 'string' || !passphrase.trim()) {
-        res.status(400).json({ error: 'Please enter your passphrase.' });
         return;
       }
 
@@ -304,32 +300,35 @@ async function startServer() {
       const raw = fs.readFileSync(filePath, 'utf8');
       const record = JSON.parse(raw) as StoredVaultRecord;
 
-      const trimmedPassphrase = passphrase.trim();
-      const matches1 = verifySecret(trimmedPassphrase, record.passphrase1Salt, record.passphrase1Hash);
-      const matches2 = verifySecret(trimmedPassphrase, record.passphrase2Salt, record.passphrase2Hash);
-
-      if (!matches1 && !matches2) {
-        res.status(401).json({ error: 'Invalid passphrase.' });
+      if (!record.totp?.enabled || !record.totp?.secret) {
+        res.status(403).json({
+          error: 'Bind an Authenticator app first to verify in-app actions.',
+          needsTotpSetup: true,
+        });
+        return;
+      }
+      if (typeof code !== 'string' || !code.trim()) {
+        res.status(400).json({ error: 'Enter your 6-digit Authenticator code.' });
+        return;
+      }
+      if (!verifyTotpCode(record.totp.secret, code)) {
+        res.status(401).json({ error: buildTotpMismatchMessage(clientNowMs) });
         return;
       }
 
       res.json({ verified: true });
     } catch {
-      res.status(500).json({ error: 'Failed to verify passphrase.' });
+      res.status(500).json({ error: 'Failed to verify Authenticator code.' });
     }
   });
 
-  // Permanently delete the user's profile and encrypted vault file after verifying passphrase
+  // Permanently delete the user's profile and encrypted vault file after verifying Authenticator OTP
   app.delete('/api/vault', requireAuth, (req: AuthenticatedRequest, res: Response) => {
     try {
       const username = req.authUsername;
-      const { passphrase } = req.body ?? {};
+      const { code, clientNowMs } = req.body ?? {};
       if (!username) {
         res.status(401).json({ error: 'Authentication required.' });
-        return;
-      }
-      if (typeof passphrase !== 'string' || !passphrase.trim()) {
-        res.status(400).json({ error: 'Please enter your passphrase to confirm permanent deletion.' });
         return;
       }
 
@@ -342,12 +341,19 @@ async function startServer() {
       const raw = fs.readFileSync(filePath, 'utf8');
       const record = JSON.parse(raw) as StoredVaultRecord;
 
-      const trimmedPassphrase = passphrase.trim();
-      const matches1 = verifySecret(trimmedPassphrase, record.passphrase1Salt, record.passphrase1Hash);
-      const matches2 = verifySecret(trimmedPassphrase, record.passphrase2Salt, record.passphrase2Hash);
-
-      if (!matches1 && !matches2) {
-        res.status(401).json({ error: 'Invalid passphrase. Your profile and vault were not deleted.' });
+      if (!record.totp?.enabled || !record.totp?.secret) {
+        res.status(403).json({
+          error: 'Bind an Authenticator app before permanently deleting your profile and vault.',
+          needsTotpSetup: true,
+        });
+        return;
+      }
+      if (typeof code !== 'string' || !code.trim()) {
+        res.status(400).json({ error: 'Enter your 6-digit Authenticator code to confirm permanent deletion.' });
+        return;
+      }
+      if (!verifyTotpCode(record.totp.secret, code)) {
+        res.status(401).json({ error: buildTotpMismatchMessage(clientNowMs) });
         return;
       }
 
@@ -389,17 +395,13 @@ async function startServer() {
     }
   });
 
-  // Begin Authenticator (TOTP) enrollment (requires vault passphrase first)
+  // Begin Authenticator (TOTP) enrollment (session-authenticated; rotating an existing TOTP requires current 6-digit OTP)
   app.post('/api/vault/totp/begin-setup', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
     try {
       const username = req.authUsername;
-      const { passphrase } = req.body ?? {};
+      const { currentCode, clientNowMs } = req.body ?? {};
       if (!username) {
         res.status(401).json({ error: 'Authentication required.' });
-        return;
-      }
-      if (typeof passphrase !== 'string' || !passphrase.trim()) {
-        res.status(400).json({ error: 'Please enter your passphrase to configure Authenticator 2FA.' });
         return;
       }
       const filePath = resolveVaultFile(username);
@@ -408,13 +410,16 @@ async function startServer() {
         return;
       }
       const record = JSON.parse(fs.readFileSync(filePath, 'utf8')) as StoredVaultRecord;
-      const trimmed = passphrase.trim();
-      const matches =
-        verifySecret(trimmed, record.passphrase1Salt, record.passphrase1Hash) ||
-        verifySecret(trimmed, record.passphrase2Salt, record.passphrase2Hash);
-      if (!matches) {
-        res.status(401).json({ error: 'Invalid passphrase.' });
-        return;
+
+      if (record.totp?.enabled && record.totp?.secret) {
+        if (typeof currentCode !== 'string' || !currentCode.trim()) {
+          res.status(400).json({ error: 'Enter your current 6-digit Authenticator code to rotate.' });
+          return;
+        }
+        if (!verifyTotpCode(record.totp.secret, currentCode)) {
+          res.status(401).json({ error: buildTotpMismatchMessage(clientNowMs) });
+          return;
+        }
       }
 
       const pendingSecret = generateTotpSecret();
@@ -441,17 +446,17 @@ async function startServer() {
     }
   });
 
-  // Confirm Authenticator (TOTP) enrollment by verifying passphrase + first 6-digit code
+  // Confirm Authenticator (TOTP) enrollment by verifying the first 6-digit code
   app.post('/api/vault/totp/confirm-setup', requireAuth, (req: AuthenticatedRequest, res: Response) => {
     try {
       const username = req.authUsername;
-      const { passphrase, code, clientNowMs } = req.body ?? {};
+      const { code, clientNowMs } = req.body ?? {};
       if (!username) {
         res.status(401).json({ error: 'Authentication required.' });
         return;
       }
-      if (typeof passphrase !== 'string' || !passphrase.trim() || typeof code !== 'string') {
-        res.status(400).json({ error: 'Passphrase and 6-digit Authenticator code are required.' });
+      if (typeof code !== 'string' || !code.trim()) {
+        res.status(400).json({ error: '6-digit Authenticator code is required.' });
         return;
       }
       const filePath = resolveVaultFile(username);
@@ -460,14 +465,6 @@ async function startServer() {
         return;
       }
       const record = JSON.parse(fs.readFileSync(filePath, 'utf8')) as StoredVaultRecord;
-      const trimmed = passphrase.trim();
-      const matches =
-        verifySecret(trimmed, record.passphrase1Salt, record.passphrase1Hash) ||
-        verifySecret(trimmed, record.passphrase2Salt, record.passphrase2Hash);
-      if (!matches) {
-        res.status(401).json({ error: 'Invalid passphrase.' });
-        return;
-      }
 
       const pendingSecret = record.totp?.pendingSecret;
       if (!pendingSecret) {
@@ -494,11 +491,11 @@ async function startServer() {
     }
   });
 
-  // Unlock Sensitive Mode using BOTH Passphrase + 6-digit Authenticator (TOTP) code
+  // Unlock Sensitive Mode using ONLY the 6-digit Authenticator (TOTP) code
   app.post('/api/vault/sensitive-unlock', requireAuth, (req: AuthenticatedRequest, res: Response) => {
     try {
       const username = req.authUsername;
-      const { passphrase, code, clientNowMs } = req.body ?? {};
+      const { code, clientNowMs } = req.body ?? {};
       if (!username) {
         res.status(401).json({ error: 'Authentication required.' });
         return;
@@ -517,19 +514,11 @@ async function startServer() {
         });
         return;
       }
-      if (typeof passphrase !== 'string' || !passphrase.trim() || typeof code !== 'string' || !code.trim()) {
-        res.status(400).json({ error: 'Both your vault passphrase and 6-digit Authenticator code are required.' });
+      if (typeof code !== 'string' || !code.trim()) {
+        res.status(400).json({ error: 'Your 6-digit Authenticator code is required.' });
         return;
       }
 
-      const trimmed = passphrase.trim();
-      const matchesPassphrase =
-        verifySecret(trimmed, record.passphrase1Salt, record.passphrase1Hash) ||
-        verifySecret(trimmed, record.passphrase2Salt, record.passphrase2Hash);
-      if (!matchesPassphrase) {
-        res.status(401).json({ error: 'Invalid vault passphrase.' });
-        return;
-      }
       if (!verifyTotpCode(record.totp.secret, code)) {
         res.status(401).json({ error: buildTotpMismatchMessage(clientNowMs) });
         return;
@@ -537,7 +526,7 @@ async function startServer() {
 
       res.json({ unlocked: true, verifiedAt: new Date().toISOString() });
     } catch {
-      res.status(500).json({ error: 'Failed to verify Sensitive Mode credentials.' });
+      res.status(500).json({ error: 'Failed to verify Sensitive Mode Authenticator code.' });
     }
   });
 
@@ -633,14 +622,15 @@ async function startServer() {
   });
 
   // Tier 2 Outbound Escalation Gateway (Google's Gemini or Anthropic's Claude)
-  // Requires Man-in-the-Middle prompt approval AND vault passphrase key verification.
+  // Requires Man-in-the-Middle prompt approval AND 6-digit Authenticator OTP verification.
   // Strict literal pass-through: sends ONLY exactPrompt with zero hidden profile additions.
   app.post('/api/gateway/escalate', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
     try {
       const username = req.authUsername;
       const {
         provider,
-        passphrase,
+        code,
+        clientNowMs,
         exactPrompt,
         mitmApproved,
         providerConfig,
@@ -659,12 +649,6 @@ async function startServer() {
         });
         return;
       }
-      if (typeof passphrase !== 'string' || !passphrase.trim()) {
-        res.status(401).json({
-          error: 'Your vault passphrase key must be entered to authorize any outbound escalation. No data was sent.',
-        });
-        return;
-      }
 
       const filePath = resolveVaultFile(username);
       if (!fs.existsSync(filePath)) {
@@ -674,13 +658,22 @@ async function startServer() {
 
       const rawVault = fs.readFileSync(filePath, 'utf8');
       const record = JSON.parse(rawVault) as StoredVaultRecord;
-      const trimmedPassphrase = passphrase.trim();
-      const matches1 = verifySecret(trimmedPassphrase, record.passphrase1Salt, record.passphrase1Hash);
-      const matches2 = verifySecret(trimmedPassphrase, record.passphrase2Salt, record.passphrase2Hash);
-      if (!matches1 && !matches2) {
-        res.status(401).json({
-          error: 'Invalid vault passphrase key. Escalation was blocked and no data was sent.',
+
+      if (!record.totp?.enabled || !record.totp?.secret) {
+        res.status(403).json({
+          error: 'Bind an Authenticator app before authorizing any outbound escalation. No data was sent.',
+          needsTotpSetup: true,
         });
+        return;
+      }
+      if (typeof code !== 'string' || !code.trim()) {
+        res.status(401).json({
+          error: 'Your 6-digit Authenticator code is required to authorize any outbound escalation. No data was sent.',
+        });
+        return;
+      }
+      if (!verifyTotpCode(record.totp.secret, code)) {
+        res.status(401).json({ error: buildTotpMismatchMessage(clientNowMs) });
         return;
       }
 

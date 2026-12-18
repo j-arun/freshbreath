@@ -1,15 +1,18 @@
 import React, { useState } from 'react';
-import { Check, KeyRound, Lock, RefreshCw, ShieldCheck, X } from 'lucide-react';
+import { Check, Lock, RefreshCw, ShieldCheck, Smartphone, X } from 'lucide-react';
 import { PROFILE_QUESTIONS } from '../data/profileQuestions';
 import { LocalLlmConfig } from '../types/planner';
 import { AnswerValue, ProfileDraftState } from '../types/profile';
-import { verifyPassphraseOnServer } from '../utils/gatewayApi';
+import { SensitiveUnlockError, verifyTotpOnServer } from '../utils/gatewayApi';
 import { ParsedProfileUpgrade, parseProfileUpgradeWithLocalLlm } from '../utils/localLlm';
 import { formatAnswerValue } from '../utils/profileContext';
 import { formatElapsedDuration, useElapsedSeconds } from '../utils/useElapsedTimer';
+import { AuthenticatorEnrollmentPanel } from './SensitiveModeUnlockModal';
 
 interface ProfileUpdateModalProps {
   token: string;
+  totpEnabled: boolean;
+  onTotpEnrolled: () => void;
   profile: ProfileDraftState;
   localLlmConfig: LocalLlmConfig;
   saving: boolean;
@@ -19,16 +22,18 @@ interface ProfileUpdateModalProps {
 
 export const ProfileUpdateModal: React.FC<ProfileUpdateModalProps> = ({
   token,
+  totpEnabled,
+  onTotpEnrolled,
   profile,
   localLlmConfig,
   saving,
   onClose,
   onApplyUpgrade,
 }) => {
-  const [passphraseInput, setPassphraseInput] = useState('');
-  const [verifiedPassphrase, setVerifiedPassphrase] = useState('');
-  const [verifyingPassphrase, setVerifyingPassphrase] = useState(false);
-  const [passphraseUnlocked, setPassphraseUnlocked] = useState(false);
+  const [totpInput, setTotpInput] = useState('');
+  const [verifyingTotp, setVerifyingTotp] = useState(false);
+  const [totpUnlocked, setTotpUnlocked] = useState(false);
+  const [needsTotpSetup, setNeedsTotpSetup] = useState(!totpEnabled);
   const [unlockError, setUnlockError] = useState<string | null>(null);
 
   const [upgradeInput, setUpgradeInput] = useState('');
@@ -39,37 +44,38 @@ export const ProfileUpdateModal: React.FC<ProfileUpdateModalProps> = ({
   const [error, setError] = useState<string | null>(null);
 
   const handleClose = () => {
-    setPassphraseInput('');
-    setVerifiedPassphrase('');
-    setPassphraseUnlocked(false);
+    setTotpInput('');
+    setTotpUnlocked(false);
     setUnlockError(null);
     onClose();
   };
 
-  const handleVerifyPassphrase = async (e: React.FormEvent) => {
+  const handleVerifyTotp = async (e: React.FormEvent) => {
     e.preventDefault();
-    const trimmed = passphraseInput.trim();
-    if (!trimmed) {
-      setUnlockError('Enter your generated passphrase to unlock Profile Update.');
+    const trimmed = totpInput.trim();
+    if (trimmed.length !== 6) {
+      setUnlockError('Enter your 6-digit Authenticator code to unlock Profile Update.');
       return;
     }
     setUnlockError(null);
-    setVerifyingPassphrase(true);
+    setVerifyingTotp(true);
     try {
-      await verifyPassphraseOnServer(token, trimmed);
-      setVerifiedPassphrase(trimmed);
-      setPassphraseInput('');
-      setPassphraseUnlocked(true);
+      await verifyTotpOnServer(token, trimmed);
+      setTotpInput('');
+      setTotpUnlocked(true);
     } catch (err) {
-      setUnlockError(err instanceof Error ? err.message : 'Invalid passphrase.');
+      if (err instanceof SensitiveUnlockError && err.needsTotpSetup) {
+        setNeedsTotpSetup(true);
+      }
+      setUnlockError(err instanceof Error ? err.message : 'Invalid 6-digit Authenticator code.');
     } finally {
-      setVerifyingPassphrase(false);
+      setVerifyingTotp(false);
     }
   };
 
   const handleAnalyzeWithPrivateLlm = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!passphraseUnlocked) return;
+    if (!totpUnlocked) return;
     if (!upgradeInput.trim()) return;
     setError(null);
     setAnalyzing(true);
@@ -91,10 +97,9 @@ export const ProfileUpdateModal: React.FC<ProfileUpdateModalProps> = ({
   };
 
   const handleConfirmAndEncrypt = async () => {
-    if (!passphraseUnlocked || !verifiedPassphrase || !parsedDiff) return;
+    if (!totpUnlocked || !parsedDiff) return;
     setError(null);
     try {
-      await verifyPassphraseOnServer(token, verifiedPassphrase);
       const nextAnswers: Record<string, AnswerValue> = {
         ...profile.answers,
         ...parsedDiff.answerUpdates,
@@ -166,9 +171,9 @@ export const ProfileUpdateModal: React.FC<ProfileUpdateModalProps> = ({
                 Profile Update · Copy 1 (Original Explicit Profile)
               </h2>
               <p className="text-xs text-slate-600">
-                {passphraseUnlocked
-                  ? 'Passphrase verified—describe what changed and your Local Private LLM will re-encrypt Copy 1.'
-                  : 'Enter your vault passphrase first so only you can view diffs or modify Copy 1.'}
+                {totpUnlocked
+                  ? 'Authenticator verified—describe what changed and your Local Private LLM will re-encrypt Copy 1.'
+                  : 'Verify with your 6-digit Authenticator code first so only you can view diffs or modify Copy 1.'}
               </p>
             </div>
           </div>
@@ -184,68 +189,90 @@ export const ProfileUpdateModal: React.FC<ProfileUpdateModalProps> = ({
         </div>
 
         <div className="p-6 overflow-y-auto flex flex-col gap-4">
-          {!passphraseUnlocked ? (
-            <form onSubmit={handleVerifyPassphrase} className="flex flex-col gap-4">
-              <div className="rounded-xl border border-amber-200/80 bg-amber-50/70 backdrop-blur-md p-4 flex items-start gap-3">
-                <KeyRound className="w-4 h-4 text-amber-800 shrink-0 mt-0.5" aria-hidden="true" />
-                <div className="text-xs text-amber-950 leading-relaxed">
-                  <span className="font-semibold">Passphrase Verification Required: </span>
-                  Just like viewing or deleting your profile, updating your profile requires one of your generated passphrases so no one else using this device can modify your personal context.
+          {!totpUnlocked ? (
+            !totpEnabled || needsTotpSetup ? (
+              <div className="flex flex-col gap-3">
+                <div className="rounded-xl border border-amber-200/80 bg-amber-50/70 backdrop-blur-md p-4 flex items-start gap-3">
+                  <Smartphone className="w-4 h-4 text-amber-800 shrink-0 mt-0.5" aria-hidden="true" />
+                  <div className="text-xs text-amber-950 leading-relaxed">
+                    <span className="font-semibold">Authenticator Required: </span>
+                    Bind your Authenticator app once below so profile edits and other in-app actions use 6-digit OTP verification.
+                  </div>
                 </div>
-              </div>
-
-              <div>
-                <label
-                  htmlFor="profile-update-passphrase"
-                  className="block text-xs font-semibold text-slate-800 mb-1.5"
-                >
-                  Enter Your Generated Passphrase
-                </label>
-                <input
-                  id="profile-update-passphrase"
-                  type="password"
-                  required
-                  autoFocus
-                  autoComplete="off"
-                  value={passphraseInput}
-                  onChange={(e) => setPassphraseInput(e.target.value)}
-                  placeholder="word-word-word-word-word-word"
-                  className="w-full rounded-xl glass-input px-3.5 py-2.5 text-sm font-mono"
+                <AuthenticatorEnrollmentPanel
+                  token={token}
+                  totpEnabled={totpEnabled}
+                  onEnrolled={() => {
+                    onTotpEnrolled();
+                    setNeedsTotpSetup(false);
+                  }}
                 />
               </div>
-
-              {unlockError && (
-                <div className="rounded-xl bg-red-50/75 backdrop-blur-md border border-red-200/80 px-3.5 py-2.5 text-xs text-red-800">
-                  {unlockError}
+            ) : (
+              <form onSubmit={handleVerifyTotp} className="flex flex-col gap-4">
+                <div className="rounded-xl border border-amber-200/80 bg-amber-50/70 backdrop-blur-md p-4 flex items-start gap-3">
+                  <Smartphone className="w-4 h-4 text-amber-800 shrink-0 mt-0.5" aria-hidden="true" />
+                  <div className="text-xs text-amber-950 leading-relaxed">
+                    <span className="font-semibold">Authenticator Verification Required: </span>
+                    Updating your profile requires a 6-digit Authenticator code so no one else using this device can modify your personal context.
+                  </div>
                 </div>
-              )}
 
-              <div className="flex items-center justify-end gap-2.5">
-                <button
-                  type="button"
-                  disabled={verifyingPassphrase}
-                  onClick={handleClose}
-                  className="px-3.5 py-2 text-xs font-medium text-slate-600 hover:text-slate-900 cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={verifyingPassphrase || !passphraseInput.trim()}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-50 rounded-lg transition-colors cursor-pointer"
-                >
-                  <Lock className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>
-                    {verifyingPassphrase ? 'Verifying Passphrase...' : 'Verify & Unlock Profile Update'}
-                  </span>
-                </button>
-              </div>
-            </form>
+                <div>
+                  <label
+                    htmlFor="profile-update-totp"
+                    className="block text-xs font-semibold text-slate-800 mb-1.5"
+                  >
+                    Enter 6-Digit Authenticator Code
+                  </label>
+                  <input
+                    id="profile-update-totp"
+                    type="text"
+                    required
+                    autoFocus
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    maxLength={6}
+                    value={totpInput}
+                    onChange={(e) => setTotpInput(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                    placeholder="123456"
+                    className="w-full rounded-xl glass-input px-3.5 py-2.5 text-sm font-mono tracking-widest"
+                  />
+                </div>
+
+                {unlockError && (
+                  <div className="rounded-xl bg-red-50/75 backdrop-blur-md border border-red-200/80 px-3.5 py-2.5 text-xs text-red-800">
+                    {unlockError}
+                  </div>
+                )}
+
+                <div className="flex items-center justify-end gap-2.5">
+                  <button
+                    type="button"
+                    disabled={verifyingTotp}
+                    onClick={handleClose}
+                    className="px-3.5 py-2 text-xs font-medium text-slate-600 hover:text-slate-900 cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={verifyingTotp || totpInput.length !== 6}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-50 rounded-lg transition-colors cursor-pointer"
+                  >
+                    <Lock className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>
+                      {verifyingTotp ? 'Verifying OTP...' : 'Verify & Unlock Profile Update'}
+                    </span>
+                  </button>
+                </div>
+              </form>
+            )
           ) : (
             <>
               <div className="rounded-xl border border-teal-200/80 bg-teal-50/65 backdrop-blur-md px-3.5 py-2 text-xs text-teal-900 flex items-center gap-2">
                 <ShieldCheck className="w-4 h-4 text-teal-700 shrink-0" aria-hidden="true" />
-                <span>Passphrase verified for this profile update session.</span>
+                <span>Authenticator verified for this profile update session.</span>
               </div>
 
               <form onSubmit={handleAnalyzeWithPrivateLlm} className="flex flex-col gap-3">

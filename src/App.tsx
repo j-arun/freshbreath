@@ -107,10 +107,10 @@ export default function App() {
     setSetupError(null);
   };
 
-  const handleDeleteVault = async (passphrase: string) => {
+  const handleDeleteVault = async (code: string) => {
     const current = sessionRef.current;
     if (!current) return;
-    await deleteVaultOnServer(current.token, passphrase);
+    await deleteVaultOnServer(current.token, code);
     try {
       localStorage.removeItem('fresh_breath_profile_prototype_v1');
       localStorage.removeItem('fresh_breath_profile_prototype_v2');

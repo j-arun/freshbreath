@@ -3,7 +3,6 @@ import {
   CheckCircle2,
   Copy,
   Check,
-  KeyRound,
   Lock,
   QrCode,
   ShieldAlert,
@@ -29,7 +28,7 @@ export const AuthenticatorEnrollmentPanel: React.FC<AuthenticatorEnrollmentPanel
   totpEnabled,
   onEnrolled,
 }) => {
-  const [passphrase, setPassphrase] = useState('');
+  const [currentCode, setCurrentCode] = useState('');
   const [setupData, setSetupData] = useState<{
     qrDataUrl: string;
     manualSecret: string;
@@ -43,15 +42,18 @@ export const AuthenticatorEnrollmentPanel: React.FC<AuthenticatorEnrollmentPanel
 
   const handleBeginSetup = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!passphrase.trim()) {
-      setError('Enter your vault passphrase first.');
+    if (totpEnabled && currentCode.trim().length !== 6) {
+      setError('Enter your current 6-digit Authenticator code to rotate your key.');
       return;
     }
     setError(null);
     setSuccessMsg(null);
     setBusy(true);
     try {
-      const res = await beginTotpSetupOnServer(token, passphrase.trim());
+      const res = await beginTotpSetupOnServer(
+        token,
+        totpEnabled ? currentCode.trim() : undefined,
+      );
       setSetupData({
         qrDataUrl: res.qrDataUrl,
         manualSecret: res.manualSecret,
@@ -66,16 +68,16 @@ export const AuthenticatorEnrollmentPanel: React.FC<AuthenticatorEnrollmentPanel
 
   const handleConfirmSetup = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!passphrase.trim() || !code.trim()) {
-      setError('Enter your passphrase and the 6-digit code from your Authenticator app.');
+    if (code.trim().length !== 6) {
+      setError('Enter the 6-digit code from your Authenticator app.');
       return;
     }
     setError(null);
     setBusy(true);
     try {
-      await confirmTotpSetupOnServer(token, passphrase.trim(), code.trim());
+      await confirmTotpSetupOnServer(token, code.trim());
       setSetupData(null);
-      setPassphrase('');
+      setCurrentCode('');
       setCode('');
       setSuccessMsg('Authenticator app verified and bound to your encrypted vault.');
       onEnrolled();
@@ -103,7 +105,7 @@ export const AuthenticatorEnrollmentPanel: React.FC<AuthenticatorEnrollmentPanel
         <div className="rounded-xl border border-teal-200/80 bg-teal-50/70 px-3.5 py-2.5 text-xs text-teal-950 flex items-center gap-2">
           <CheckCircle2 className="w-4 h-4 text-teal-700 shrink-0" aria-hidden="true" />
           <span>
-            Authenticator App (TOTP 2FA) is active. Unlocking Sensitive Mode or managing Copy 2 requires your Passphrase + 6-digit code.
+            Authenticator App (TOTP) is active. Sensitive Mode and protected in-app actions use your 6-digit Authenticator code.
           </span>
         </div>
       )}
@@ -116,32 +118,49 @@ export const AuthenticatorEnrollmentPanel: React.FC<AuthenticatorEnrollmentPanel
 
       {!setupData ? (
         <form onSubmit={handleBeginSetup} className="flex flex-col gap-2.5">
-          <div>
-            <label htmlFor="totp-setup-passphrase" className="block text-[11px] font-semibold text-slate-700 mb-1">
-              {totpEnabled
-                ? 'Re-bind or rotate Authenticator (requires vault passphrase)'
-                : 'Enter vault passphrase to generate your Authenticator QR code'}
-            </label>
-            <div className="flex flex-col sm:flex-row gap-2">
-              <input
-                id="totp-setup-passphrase"
-                type="password"
-                autoComplete="off"
-                value={passphrase}
-                onChange={(e) => setPassphrase(e.target.value)}
-                placeholder="word-word-word-word-word-word"
-                className="flex-1 rounded-xl glass-input px-3 py-2 text-xs font-mono"
-              />
+          {totpEnabled ? (
+            <div>
+              <label htmlFor="totp-rotate-current-code" className="block text-[11px] font-semibold text-slate-700 mb-1">
+                Rotate Authenticator key (enter your current 6-digit code)
+              </label>
+              <div className="flex flex-col sm:flex-row gap-2">
+                <input
+                  id="totp-rotate-current-code"
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  maxLength={6}
+                  value={currentCode}
+                  onChange={(e) => setCurrentCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                  placeholder="Current 6-digit code"
+                  className="flex-1 rounded-xl glass-input px-3 py-2 text-xs font-mono tracking-widest"
+                />
+                <button
+                  type="submit"
+                  disabled={busy || currentCode.length !== 6}
+                  className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 disabled:opacity-50 rounded-lg whitespace-nowrap cursor-pointer"
+                >
+                  <QrCode className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>{busy ? 'Generating...' : 'Rotate Authenticator QR'}</span>
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <span className="text-xs text-slate-600">
+                Generate a local QR code to bind Google Authenticator, Microsoft Authenticator, or Authy.
+              </span>
               <button
                 type="submit"
-                disabled={busy || !passphrase.trim()}
+                disabled={busy}
                 className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 disabled:opacity-50 rounded-lg whitespace-nowrap cursor-pointer"
               >
                 <QrCode className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>{busy ? 'Generating...' : totpEnabled ? 'Rotate Authenticator QR' : 'Setup Authenticator QR'}</span>
+                <span>{busy ? 'Generating...' : 'Setup Authenticator QR'}</span>
               </button>
             </div>
-          </div>
+          )}
+
           {error && (
             <div className="rounded-xl bg-red-50/75 border border-red-200/80 px-3 py-2 text-xs text-red-800">
               {error}
@@ -252,7 +271,6 @@ export const SensitiveModeUnlockModal: React.FC<SensitiveModeUnlockModalProps> =
   onUnlocked,
   onClose,
 }) => {
-  const [passphrase, setPassphrase] = useState('');
   const [totpCode, setTotpCode] = useState('');
   const [needsSetup, setNeedsSetup] = useState(!totpEnabled);
   const [busy, setBusy] = useState(false);
@@ -260,15 +278,14 @@ export const SensitiveModeUnlockModal: React.FC<SensitiveModeUnlockModalProps> =
 
   const handleUnlockSensitiveMode = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!passphrase.trim() || totpCode.trim().length !== 6) {
-      setError('Enter both your Vault Passphrase and your 6-digit Authenticator code.');
+    if (totpCode.trim().length !== 6) {
+      setError('Enter your 6-digit Authenticator code.');
       return;
     }
     setError(null);
     setBusy(true);
     try {
-      await unlockSensitiveModeOnServer(token, passphrase.trim(), totpCode.trim());
-      setPassphrase('');
+      await unlockSensitiveModeOnServer(token, totpCode.trim());
       setTotpCode('');
       onUnlocked();
     } catch (err) {
@@ -294,10 +311,10 @@ export const SensitiveModeUnlockModal: React.FC<SensitiveModeUnlockModalProps> =
             <ShieldAlert className="w-5 h-5 text-amber-800 shrink-0" aria-hidden="true" />
             <div>
               <h2 id="sensitive-unlock-title" className="text-base font-bold text-slate-900">
-                Unlock Sensitive Mode · Two-Factor Guard
+                Unlock Sensitive Mode · Authenticator Guard
               </h2>
               <p className="text-xs text-amber-900">
-                Sensitive Mode activates Copy 2 (your Inferred Knowledge Profile). Passphrase + Authenticator verification is required.
+                Sensitive Mode activates Copy 2 (your Inferred Knowledge Profile). 6-digit Authenticator verification is required.
               </p>
             </div>
           </div>
@@ -336,28 +353,8 @@ export const SensitiveModeUnlockModal: React.FC<SensitiveModeUnlockModalProps> =
               </div>
 
               <div>
-                <label htmlFor="sensitive-passphrase" className="block text-xs font-semibold text-slate-800 mb-1.5">
-                  1. Vault Passphrase
-                </label>
-                <div className="relative">
-                  <KeyRound className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" aria-hidden="true" />
-                  <input
-                    id="sensitive-passphrase"
-                    type="password"
-                    required
-                    autoFocus
-                    autoComplete="off"
-                    value={passphrase}
-                    onChange={(e) => setPassphrase(e.target.value)}
-                    placeholder="word-word-word-word-word-word"
-                    className="w-full rounded-xl glass-input pl-9 pr-3.5 py-2.5 text-xs font-mono"
-                  />
-                </div>
-              </div>
-
-              <div>
                 <label htmlFor="sensitive-totp" className="block text-xs font-semibold text-slate-800 mb-1.5">
-                  2. 6-Digit Authenticator Code
+                  6-Digit Authenticator Code
                 </label>
                 <div className="relative">
                   <Smartphone className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" aria-hidden="true" />
@@ -365,12 +362,13 @@ export const SensitiveModeUnlockModal: React.FC<SensitiveModeUnlockModalProps> =
                     id="sensitive-totp"
                     type="text"
                     required
+                    autoFocus
                     inputMode="numeric"
                     autoComplete="one-time-code"
                     maxLength={6}
                     value={totpCode}
                     onChange={(e) => setTotpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                    placeholder="6-digit code"
+                    placeholder="123456"
                     className="w-full rounded-xl glass-input pl-9 pr-3.5 py-2.5 text-sm font-mono tracking-widest"
                   />
                 </div>
@@ -392,11 +390,11 @@ export const SensitiveModeUnlockModal: React.FC<SensitiveModeUnlockModalProps> =
                 </button>
                 <button
                   type="submit"
-                  disabled={busy || !passphrase.trim() || totpCode.length !== 6}
+                  disabled={busy || totpCode.length !== 6}
                   className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-amber-700 hover:bg-amber-800 disabled:opacity-50 rounded-lg cursor-pointer"
                 >
                   <Lock className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>{busy ? 'Verifying 2FA...' : 'Unlock Sensitive Mode'}</span>
+                  <span>{busy ? 'Verifying OTP...' : 'Unlock Sensitive Mode'}</span>
                 </button>
               </div>
             </form>

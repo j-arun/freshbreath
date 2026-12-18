@@ -8,14 +8,13 @@ import {
   ChevronRight,
   ExternalLink,
   Eye,
-  KeyRound,
   Lock,
   MapPin,
   RefreshCw,
   Send,
   ShieldAlert,
   ShieldCheck,
-  Sparkles,
+  Smartphone,
   X,
   Zap,
 } from 'lucide-react';
@@ -29,7 +28,10 @@ import {
   PreparedEscalationDraft,
 } from '../types/planner';
 import { InferredProfileState, ProfileDraftState } from '../types/profile';
-import { escalateToSuperiorThought } from '../utils/gatewayApi';
+import {
+  escalateToSuperiorThought,
+  SensitiveUnlockError,
+} from '../utils/gatewayApi';
 import { prepareEscalationDraftLocally } from '../utils/localLlm';
 import {
   OUTBOUND_PROVIDER_CATALOG,
@@ -40,9 +42,12 @@ import {
   redactDetectedProfileLeaks,
 } from '../utils/profileContext';
 import { formatElapsedDuration, useElapsedSeconds } from '../utils/useElapsedTimer';
+import { AuthenticatorEnrollmentPanel } from './SensitiveModeUnlockModal';
 
 interface EscalationGateModalProps {
   token: string;
+  totpEnabled: boolean;
+  onTotpEnrolled: () => void;
   challenge: ChallengeItem;
   profile: ProfileDraftState;
   inferredProfile?: InferredProfileState;
@@ -64,6 +69,8 @@ const PROVIDER_ICON_MAP: Record<OutboundProviderId, React.ReactNode> = {
 
 export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
   token,
+  totpEnabled,
+  onTotpEnrolled,
   challenge,
   profile,
   inferredProfile,
@@ -92,7 +99,8 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
   const [providerSessionKeys, setProviderSessionKeys] = useState<Record<string, string>>({
     claude: sessionProviderKeys.claude ?? '',
   });
-  const [escalationPassphrase, setEscalationPassphrase] = useState('');
+  const [totpCode, setTotpCode] = useState('');
+  const [needsTotpSetup, setNeedsTotpSetup] = useState(!totpEnabled);
 
   const [redactedFields, setRedactedFields] = useState<string[]>(
     initialPreparedDraft?.redactedFields ?? [],
@@ -134,7 +142,7 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
       setError(null);
       setNotice(null);
       setMitmApproved(false);
-      setEscalationPassphrase('');
+      setTotpCode('');
       setBusy(true);
       setStep('preparing');
 
@@ -173,7 +181,7 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
   const handleToggleLocations = (checked: boolean) => {
     setIncludeLiveLocations(checked);
     setMitmApproved(false);
-    setEscalationPassphrase('');
+    setTotpCode('');
     void runContextDraft(goalNote, checked);
   };
 
@@ -202,9 +210,13 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
       );
       return;
     }
-    if (!escalationPassphrase.trim()) {
+    if (!totpEnabled || needsTotpSetup) {
+      setError('Bind your Authenticator app first to unlock the outbound escalation gateway.');
+      return;
+    }
+    if (totpCode.trim().length !== 6) {
       setError(
-        `Please enter your vault passphrase key to unlock the ${activeMeta.name} escalation gateway.`,
+        `Please enter your 6-digit Authenticator code to unlock the ${activeMeta.name} escalation gateway.`,
       );
       return;
     }
@@ -218,7 +230,7 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
     try {
       const result = await escalateToSuperiorThought(token, {
         provider: selectedProvider,
-        passphrase: escalationPassphrase.trim(),
+        totpCode: totpCode.trim(),
         exactPrompt: literalPrompt,
         mitmApproved: true,
         providerConfig: activeConfig,
@@ -227,12 +239,15 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
             ? undefined
             : providerSessionKeys[selectedProvider]?.trim() || undefined,
       });
-      setEscalationPassphrase('');
+      setTotpCode('');
       setLastUsedProvider(result.provider);
       setResponseText(result.text);
       setGroundingLinks(result.groundingLinks);
       setStep('response');
     } catch (err) {
+      if (err instanceof SensitiveUnlockError && err.needsTotpSetup) {
+        setNeedsTotpSetup(true);
+      }
       setError(err instanceof Error ? err.message : `${activeMeta.name} escalation failed.`);
     } finally {
       setBusy(false);
@@ -276,7 +291,7 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
             ? { useSearchGrounding: activeConfig.useSearchGrounding !== false }
             : {}),
           mitmApproved,
-          passphraseKeyProvided: Boolean(escalationPassphrase.trim()),
+          authenticatorCodeProvided: totpCode.length === 6,
           exactPrompt: literalPrompt,
         },
         null,
@@ -289,10 +304,10 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
       activeMeta.adapterLabel,
       activeMeta.category,
       activeMeta.defaultModel,
-      escalationPassphrase,
       literalPrompt,
       mitmApproved,
       selectedProvider,
+      totpCode,
     ],
   );
 
@@ -304,16 +319,16 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
       aria-labelledby="escalation-gate-title"
     >
       <div className="w-full max-w-2xl glass-modal rounded-2xl overflow-hidden flex flex-col max-h-[92vh]">
-        {/* Header clearly signaling Outbound Man-in-the-Middle + Passphrase Boundary */}
+        {/* Header clearly signaling Outbound Man-in-the-Middle + Authenticator OTP Boundary */}
         <div className="px-6 py-4 bg-amber-50/75 backdrop-blur-md border-b border-amber-200/75 flex items-center justify-between gap-4">
           <div className="flex items-center gap-2.5">
             <AlertTriangle className="w-5 h-5 text-amber-800 shrink-0" aria-hidden="true" />
             <div>
               <h2 id="escalation-gate-title" className="text-base font-bold text-slate-900">
-                Secondary Outbound Escalation Gate · Review &amp; Passphrase Key Required
+                Secondary Outbound Escalation Gate · Review &amp; Authenticator OTP Required
               </h2>
               <p className="text-xs text-amber-900">
-                Nothing leaves your Private Local LLM automatically. Choose Google&apos;s Gemini or Anthropic&apos;s Claude (Fable), review the exact prompt, and unlock with your passphrase key.
+                Nothing leaves your Private Local LLM automatically. Choose Google&apos;s Gemini or Anthropic&apos;s Claude (Fable), review the exact prompt, and unlock with your 6-digit Authenticator code.
               </p>
             </div>
           </div>
@@ -340,7 +355,7 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
           </span>
           <span aria-hidden="true">→</span>
           <span className={step === 'review' ? 'text-amber-900 font-bold underline underline-offset-4' : 'text-slate-700'}>
-            2. Man-in-the-Middle + Passphrase Key (You)
+            2. Man-in-the-Middle + Authenticator OTP (You)
           </span>
           <span aria-hidden="true">→</span>
           <span className={step === 'response' ? 'text-teal-800 font-semibold' : ''}>
@@ -358,7 +373,7 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
                 Private LLM is reading the entire thread &amp; preparing your outbound prompt... ({formattedThinkingTime})
               </div>
               <p className="text-xs text-slate-500 max-w-md">
-                Drafting a PII-scrubbed prompt locally and stopping at the Man-in-the-Middle + Passphrase gate so nothing leaves your device without your key.
+                Drafting a PII-scrubbed prompt locally and stopping at the Man-in-the-Middle + Authenticator gate so nothing leaves your device without your 6-digit OTP.
               </p>
             </div>
           )}
@@ -369,7 +384,7 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
               <div className="rounded-xl border border-teal-200/80 bg-teal-50/60 backdrop-blur-md p-3.5 flex flex-col gap-1.5">
                 <div className="text-xs font-semibold text-teal-950 flex items-center gap-1.5">
                   <Eye className="w-4 h-4 text-teal-800 shrink-0" aria-hidden="true" />
-                  <span>How to Review Before Sending (Man-in-the-Middle + Passphrase Gate)</span>
+                  <span>How to Review Before Sending (Man-in-the-Middle + Authenticator Gate)</span>
                 </div>
                 <ol className="text-xs text-teal-900 space-y-1 list-decimal list-inside leading-relaxed">
                   <li>
@@ -379,7 +394,7 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
                     <span className="font-semibold">Edit verbatim &amp; choose provider:</span> Modify any line inside the prompt box below—strictly that text goes to {activeMeta.name}.
                   </li>
                   <li>
-                    <span className="font-semibold">Enter your passphrase key:</span> Nothing can leave your local boundary without your vault passphrase key.
+                    <span className="font-semibold">Enter your 6-digit Authenticator code:</span> Nothing can leave your local boundary without your Authenticator OTP.
                   </li>
                 </ol>
               </div>
@@ -641,10 +656,10 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
                 )}
               </div>
 
-              {/* Mandatory Two-Lock Gate: Man-in-the-Middle Approval + Vault Passphrase Key */}
+              {/* Mandatory Two-Lock Gate: Man-in-the-Middle Approval + 6-Digit Authenticator OTP */}
               <div
                 className={`rounded-xl border p-4 backdrop-blur-md flex flex-col gap-3 ${
-                  mitmApproved && escalationPassphrase.trim()
+                  mitmApproved && totpCode.length === 6 && totpEnabled && !needsTotpSetup
                     ? 'border-teal-300/80 bg-teal-50/70'
                     : 'border-amber-300/80 bg-amber-50/70'
                 }`}
@@ -666,26 +681,47 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
                   </span>
                 </label>
 
-                <div className="pt-2.5 border-t border-amber-200/75 flex flex-col gap-1.5">
-                  <label
-                    htmlFor="escalation-passphrase"
-                    className="text-xs font-semibold text-slate-900 flex items-center gap-1.5"
-                  >
-                    <KeyRound className="w-3.5 h-3.5 text-amber-800 shrink-0" aria-hidden="true" />
-                    <span>2. Vault Passphrase Key Required to Send to {activeMeta.name}</span>
-                  </label>
-                  <p className="text-[11px] text-slate-600">
-                    Enter your vault passphrase key to unlock this one-time outbound gateway call. Prevents accidental escalations.
-                  </p>
-                  <input
-                    id="escalation-passphrase"
-                    type="password"
-                    autoComplete="off"
-                    value={escalationPassphrase}
-                    onChange={(e) => setEscalationPassphrase(e.target.value)}
-                    placeholder="word-word-word-word-word-word"
-                    className="w-full rounded-xl glass-input px-3.5 py-2 text-xs font-mono"
-                  />
+                <div className="pt-2.5 border-t border-amber-200/75 flex flex-col gap-2">
+                  {!totpEnabled || needsTotpSetup ? (
+                    <>
+                      <div className="text-xs font-semibold text-slate-900 flex items-center gap-1.5">
+                        <Smartphone className="w-3.5 h-3.5 text-amber-800 shrink-0" aria-hidden="true" />
+                        <span>2. Bind Authenticator App Required to Send to {activeMeta.name}</span>
+                      </div>
+                      <AuthenticatorEnrollmentPanel
+                        token={token}
+                        totpEnabled={totpEnabled}
+                        onEnrolled={() => {
+                          onTotpEnrolled();
+                          setNeedsTotpSetup(false);
+                        }}
+                      />
+                    </>
+                  ) : (
+                    <>
+                      <label
+                        htmlFor="escalation-totp"
+                        className="text-xs font-semibold text-slate-900 flex items-center gap-1.5"
+                      >
+                        <Smartphone className="w-3.5 h-3.5 text-amber-800 shrink-0" aria-hidden="true" />
+                        <span>2. 6-Digit Authenticator Code Required to Send to {activeMeta.name}</span>
+                      </label>
+                      <p className="text-[11px] text-slate-600">
+                        Enter your live 6-digit Authenticator code to authorize this one-time outbound gateway call. Prevents accidental escalations.
+                      </p>
+                      <input
+                        id="escalation-totp"
+                        type="text"
+                        inputMode="numeric"
+                        autoComplete="one-time-code"
+                        maxLength={6}
+                        value={totpCode}
+                        onChange={(e) => setTotpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                        placeholder="123456"
+                        className="w-full rounded-xl glass-input px-3.5 py-2 text-sm font-mono tracking-widest"
+                      />
+                    </>
+                  )}
                 </div>
               </div>
 
@@ -709,7 +745,9 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
                     busy ||
                     !isProviderReady ||
                     !mitmApproved ||
-                    !escalationPassphrase.trim() ||
+                    !totpEnabled ||
+                    needsTotpSetup ||
+                    totpCode.length !== 6 ||
                     !literalPrompt.trim()
                   }
                   onClick={handleSubmitLiteralPrompt}
@@ -719,7 +757,7 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
                   <span>
                     {busy
                       ? `Sending to ${activeMeta.name}... (${formattedThinkingTime})`
-                      : `Unlock with Passphrase & Send to ${activeMeta.name}`}
+                      : `Verify OTP & Send to ${activeMeta.name}`}
                   </span>
                 </button>
               </div>
@@ -780,7 +818,7 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
                   type="button"
                   onClick={() => {
                     setMitmApproved(false);
-                    setEscalationPassphrase('');
+                    setTotpCode('');
                     setStep('review');
                   }}
                   className="px-3 py-2 text-xs font-medium text-slate-600 hover:text-slate-900 cursor-pointer"

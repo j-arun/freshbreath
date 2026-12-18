@@ -620,7 +620,7 @@ export async function prepareEscalationDraftLocally(
       sanitizedPrompt: `${steerPrefix}${fallback.promptText}`,
       redactedFields: fallback.redactions.map((r) => `${r.field}: ${r.action}`),
       includeLiveLocations,
-      notice: `${err instanceof Error ? err.message : 'Local Private LLM is offline.'} Built the PII-scrubbed prompt from your full thread locally so you can review, edit, approve, and unlock with your passphrase key before anything goes outbound.`,
+      notice: `${err instanceof Error ? err.message : 'Local Private LLM is offline.'} Built the PII-scrubbed prompt from your full thread locally so you can review, edit, approve, and unlock with your 6-digit Authenticator code before anything goes outbound.`,
       durationSeconds: Math.max(1, Math.round((Date.now() - startedAt) / 1000)),
     };
   }

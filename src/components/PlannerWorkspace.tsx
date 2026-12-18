@@ -24,6 +24,7 @@ import {
   RotateCcw,
   Shield,
   ShieldCheck,
+  Smartphone,
   Sparkles,
   Square,
   Star,
@@ -49,7 +50,6 @@ import {
 } from '../types/planner';
 import {
   AppOperatingMode,
-  AvatarPresetId,
   PendingInferencePrompt,
   ProfileDraftState,
 } from '../types/profile';
@@ -57,8 +57,9 @@ import {
   clearPendingInferenceBlob,
   fetchPendingInferenceBlob,
   savePendingInferenceBlob,
+  SensitiveUnlockError,
   testOutboundAdapter,
-  verifyPassphraseOnServer,
+  verifyTotpOnServer,
 } from '../utils/gatewayApi';
 import {
   applyInferredFactsWithWeeklyVersion,
@@ -99,8 +100,6 @@ import {
 import { EscalationGateModal } from './EscalationGateModal';
 import { ProfileUpdateModal } from './ProfileUpdateModal';
 import {
-  AVATAR_PRESETS,
-  DEFAULT_AVATAR_ID,
   formatVaultOwnerName,
   ProfileAvatar,
 } from './ProfileAvatar';
@@ -120,7 +119,7 @@ interface PlannerWorkspaceProps {
   onTotpEnrolled: () => void;
   onUpdatePayload: (next: PayloadUpdater) => Promise<void>;
   onLockVault: () => void;
-  onDeleteVault: (passphrase: string) => Promise<void>;
+  onDeleteVault: (code: string) => Promise<void>;
 }
 
 type WorkspaceView = 'challenges' | 'daily' | 'settings';
@@ -150,17 +149,17 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
   const preEncryptedPendingRef = useRef<WrappedPendingQueueBlob | null>(null);
   const [inferringProfile, setInferringProfile] = useState(false);
   const [inferenceNotice, setInferenceNotice] = useState<string | null>(null);
-  const inferSeconds = useElapsedSeconds(inferringProfile);
 
-  // Pre-existing/stored threads start locked behind passphrase so nobody can see old discussions without unlocking
+  // Pre-existing/stored threads start locked behind Authenticator OTP so nobody can see old discussions without unlocking
   const [lockedThreadIds, setLockedThreadIds] = useState<string[]>(() =>
     payload.challenges.map((c) => c.id),
   );
   const [activeChallengeId, setActiveChallengeId] = useState<string | null>(null);
   const [creatingNew, setCreatingNew] = useState(payload.challenges.length === 0);
 
-  // Passphrase prompt state for unlocking an old encrypted thread
-  const [threadUnlockPassphrase, setThreadUnlockPassphrase] = useState('');
+  // Authenticator OTP prompt state for unlocking an old encrypted thread
+  const [threadUnlockCode, setThreadUnlockCode] = useState('');
+  const [threadNeedsTotpSetup, setThreadNeedsTotpSetup] = useState(!totpEnabled);
   const [unlockingThread, setUnlockingThread] = useState(false);
   const [threadUnlockError, setThreadUnlockError] = useState<string | null>(null);
   const [confirmDeleteThreadId, setConfirmDeleteThreadId] = useState<string | null>(null);
@@ -224,20 +223,22 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
   } | null>(null);
   const [testingConn, setTestingConn] = useState(false);
 
-  // Settings > View & Delete Profile (passphrase-protected) + Copy 2 weekly version controls
+  // Settings > View & Delete Profile (Authenticator-protected) + Copy 2 weekly version controls
   const [profileViewPromptOpen, setProfileViewPromptOpen] = useState(false);
   const [profileViewUnlocked, setProfileViewUnlocked] = useState(false);
   const [profileViewTab, setProfileViewTab] = useState<'copy1' | 'copy2'>('copy1');
   const [exportIncludeCopy2, setExportIncludeCopy2] = useState(true);
   const [pendingCopy2Action, setPendingCopy2Action] = useState<string | null>(null);
   const [copy2Notice, setCopy2Notice] = useState<string | null>(null);
-  const [viewPassphrase, setViewPassphrase] = useState('');
+  const [viewTotpCode, setViewTotpCode] = useState('');
+  const [viewNeedsTotpSetup, setViewNeedsTotpSetup] = useState(!totpEnabled);
   const [verifyingView, setVerifyingView] = useState(false);
   const [viewError, setViewError] = useState<string | null>(null);
   const [copiedProfileText, setCopiedProfileText] = useState(false);
 
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
-  const [deletePassphrase, setDeletePassphrase] = useState('');
+  const [deleteTotpCode, setDeleteTotpCode] = useState('');
+  const [deleteNeedsTotpSetup, setDeleteNeedsTotpSetup] = useState(!totpEnabled);
   const [deletingVault, setDeletingVault] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
@@ -926,18 +927,23 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
   const handleUnlockThread = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeChallenge) return;
-    if (!threadUnlockPassphrase.trim()) {
-      setThreadUnlockError('Enter your passphrase to unlock and view this encrypted thread.');
+    if (threadUnlockCode.trim().length !== 6) {
+      setThreadUnlockError('Enter your 6-digit Authenticator code to unlock and view this encrypted thread.');
       return;
     }
     setThreadUnlockError(null);
     setUnlockingThread(true);
     try {
-      await verifyPassphraseOnServer(token, threadUnlockPassphrase.trim());
+      await verifyTotpOnServer(token, threadUnlockCode.trim());
       setLockedThreadIds((prev) => prev.filter((id) => id !== activeChallenge.id));
-      setThreadUnlockPassphrase('');
+      setThreadUnlockCode('');
     } catch (err) {
-      setThreadUnlockError(err instanceof Error ? err.message : 'Invalid passphrase.');
+      if (err instanceof SensitiveUnlockError && err.needsTotpSetup) {
+        setThreadNeedsTotpSetup(true);
+      }
+      setThreadUnlockError(
+        err instanceof Error ? err.message : 'Invalid 6-digit Authenticator code.',
+      );
     } finally {
       setUnlockingThread(false);
     }
@@ -945,7 +951,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
 
   const handleLockThread = (threadId: string) => {
     setLockedThreadIds((prev) => (prev.includes(threadId) ? prev : [...prev, threadId]));
-    setThreadUnlockPassphrase('');
+    setThreadUnlockCode('');
     setThreadUnlockError(null);
   };
 
@@ -1150,7 +1156,10 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
       <header className="sticky top-0 z-30 glass-header px-6 py-3.5">
         <div className="max-w-[1440px] mx-auto flex items-center justify-between gap-8">
           <div className="flex items-center gap-2.5 whitespace-nowrap shrink-0">
-            <ProfileAvatar avatarId={payload.profile.avatarId} size="sm" />
+            <ProfileAvatar
+              avatarId={operatingMode === 'sensitive' ? 'compass' : 'breeze'}
+              size="sm"
+            />
             <span className="text-lg font-bold tracking-tight text-slate-900">
               Fresh Breath
             </span>
@@ -1203,33 +1212,25 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
             </button>
           </nav>
 
-          {/* Mode Switcher, Manual Inference Trigger & Log Out */}
-          <div className="shrink-0 flex items-center gap-2.5">
+          {/* Icon-only Manual Inference Trigger, Sensitive Mode Toggle & Log Out */}
+          <div className="shrink-0 flex items-center gap-2">
             <button
               type="button"
               disabled={pendingQueue.length === 0 || inferringProfile}
               onClick={() => void handleRunManualInference()}
-              title={
-                pendingQueue.length === 0
-                  ? 'No pending prompts in RAM cache or encrypted queue to infer into Copy 2'
-                  : `Manually infer ${pendingQueue.length} pending prompt(s) into Copy 2`
-              }
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors whitespace-nowrap ${
-                pendingQueue.length > 0
-                  ? 'border-teal-700/75 bg-teal-50/85 text-teal-950 hover:bg-teal-100/85 cursor-pointer'
+              aria-label="Infer the profile"
+              title="Infer the profile"
+              className={`inline-flex items-center justify-center p-2 rounded-lg border transition-colors ${
+                pendingQueue.length > 0 && !inferringProfile
+                  ? 'border-teal-700/75 bg-teal-50/85 text-teal-900 hover:bg-teal-100/85 cursor-pointer'
                   : 'border-white/70 bg-white/45 text-slate-400 cursor-not-allowed'
               }`}
             >
               {inferringProfile ? (
-                <RefreshCw className="w-3.5 h-3.5 animate-spin text-teal-700 shrink-0" aria-hidden="true" />
+                <RefreshCw className="w-4 h-4 animate-spin text-teal-700" aria-hidden="true" />
               ) : (
-                <Sparkles className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <Sparkles className="w-4 h-4" aria-hidden="true" />
               )}
-              <span>
-                {inferringProfile
-                  ? `Inferring... (${formatElapsedDuration(inferSeconds)})`
-                  : `Infer Profile (${pendingQueue.length})`}
-              </span>
             </button>
 
             <button
@@ -1241,25 +1242,28 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                   setShowSensitiveUnlockModal(true);
                 }
               }}
+              aria-pressed={operatingMode === 'sensitive'}
+              aria-label={
+                operatingMode === 'sensitive'
+                  ? 'Security Sensitive Mode active — click to switch to Normal Mode'
+                  : 'You are going to run on a security sensitive mode'
+              }
               title={
                 operatingMode === 'sensitive'
-                  ? 'Sensitive Mode active (Copy 1 + Copy 2). Click to return to Normal Mode.'
-                  : 'Normal Mode active (Copy 1 only). Click to unlock Sensitive Mode with Passphrase + Authenticator.'
+                  ? 'Security Sensitive Mode active — click to switch to Normal Mode'
+                  : 'You are going to run on a security sensitive mode'
               }
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors whitespace-nowrap cursor-pointer ${
+              className={`inline-flex items-center justify-center p-2 rounded-lg border transition-colors cursor-pointer ${
                 operatingMode === 'sensitive'
-                  ? 'border-amber-600/80 bg-amber-100/85 text-amber-950 hover:bg-amber-200/80'
+                  ? 'border-amber-600/80 bg-amber-100/85 text-amber-900 hover:bg-amber-200/80'
                   : 'border-white/75 bg-white/60 text-slate-700 hover:bg-white/85'
               }`}
             >
               {operatingMode === 'sensitive' ? (
-                <ShieldCheck className="w-3.5 h-3.5 text-amber-800 shrink-0" aria-hidden="true" />
+                <ShieldCheck className="w-4 h-4 text-amber-800" aria-hidden="true" />
               ) : (
-                <Shield className="w-3.5 h-3.5 text-slate-600 shrink-0" aria-hidden="true" />
+                <Shield className="w-4 h-4" aria-hidden="true" />
               )}
-              <span>
-                {operatingMode === 'sensitive' ? 'Sensitive Mode' : 'Normal Mode'}
-              </span>
             </button>
 
             <button
@@ -1290,7 +1294,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                     type="button"
                     onClick={() => {
                       setLockedThreadIds(payload.challenges.map((c) => c.id));
-                      setThreadUnlockPassphrase('');
+                      setThreadUnlockCode('');
                       setThreadUnlockError(null);
                     }}
                     className="text-[11px] font-medium text-slate-500 hover:text-slate-800 cursor-pointer"
@@ -1327,7 +1331,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                             setView('challenges');
                             setCreatingNew(false);
                             setActiveChallengeId(ch.id);
-                            setThreadUnlockPassphrase('');
+                            setThreadUnlockCode('');
                             setThreadUnlockError(null);
                             setConfirmDeleteThreadId(null);
                             setError(null);
@@ -1345,7 +1349,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                           </div>
                           <div className="text-[11px] text-slate-500 mt-0.5">
                             {isLocked
-                              ? `Passphrase required · ${new Date(ch.updatedAt).toLocaleDateString()}`
+                              ? `Authenticator code required · ${new Date(ch.updatedAt).toLocaleDateString()}`
                               : `${ch.kind === 'daily' ? 'Daily' : 'Project'} · ${
                                   ch.stage === 'discovering'
                                     ? `${ch.bubbles.filter((b) => b.resolved).length} bubbles`
@@ -1580,7 +1584,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                   Fresh Breath of {ownerName}
                 </h1>
                 <p className="text-xs text-slate-600 max-w-md leading-relaxed">
-                  Your saved threads are stored encrypted inside your profile vault on the left. Click any encrypted thread and enter your passphrase to view what was discussed, or start a new thread.
+                  Your saved threads are stored encrypted inside your profile vault on the left. Click any encrypted thread and enter your 6-digit Authenticator code to view what was discussed, or start a new thread.
                 </p>
                 <button
                   type="button"
@@ -1599,54 +1603,78 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                   <Lock className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" aria-hidden="true" />
                   <div>
                     <h1 className="text-lg font-bold text-slate-900">
-                      Passphrase Required to Open Stored Thread
+                      Authenticator Code Required to Open Stored Thread
                     </h1>
                     <p className="text-xs text-slate-600 mt-1 leading-relaxed">
-                      Old threads are kept encrypted inside your profile vault so nobody else can view their topics, discussions, or agreed summaries. Enter your passphrase to unlock this thread.
+                      Old threads are kept encrypted inside your profile vault so nobody else can view their topics, discussions, or agreed summaries. Enter your 6-digit Authenticator code to unlock this thread.
                     </p>
                   </div>
                 </div>
 
-                <form onSubmit={handleUnlockThread} className="flex flex-col gap-3">
-                  <div>
-                    <label htmlFor="thread-unlock-passphrase" className="block text-xs font-semibold text-slate-700 mb-1.5">
-                      Generated Passphrase
-                    </label>
-                    <input
-                      id="thread-unlock-passphrase"
-                      type="password"
-                      required
-                      value={threadUnlockPassphrase}
-                      onChange={(e) => setThreadUnlockPassphrase(e.target.value)}
-                      placeholder="word-word-word-word-word-word"
-                      className="w-full rounded-xl glass-input px-3.5 py-2.5 text-sm font-mono"
+                {!totpEnabled || threadNeedsTotpSetup ? (
+                  <div className="flex flex-col gap-3">
+                    <div className="rounded-xl border border-amber-200/80 bg-amber-50/65 px-3.5 py-2.5 text-xs text-amber-950 leading-relaxed">
+                      <span className="font-semibold">Authenticator Setup Needed: </span>
+                      Bind your Authenticator app once below to unlock stored threads with 6-digit OTP verification.
+                    </div>
+                    <AuthenticatorEnrollmentPanel
+                      token={token}
+                      totpEnabled={totpEnabled}
+                      onEnrolled={() => {
+                        onTotpEnrolled();
+                        setThreadNeedsTotpSetup(false);
+                      }}
                     />
                   </div>
-
-                  {threadUnlockError && (
-                    <div className="rounded-xl bg-red-50/75 backdrop-blur-md border border-red-200/80 px-3.5 py-2 text-xs text-red-800">
-                      {threadUnlockError}
+                ) : (
+                  <form onSubmit={handleUnlockThread} className="flex flex-col gap-3">
+                    <div>
+                      <label htmlFor="thread-unlock-totp" className="block text-xs font-semibold text-slate-700 mb-1.5">
+                        6-Digit Authenticator Code
+                      </label>
+                      <div className="relative">
+                        <Smartphone className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" aria-hidden="true" />
+                        <input
+                          id="thread-unlock-totp"
+                          type="text"
+                          required
+                          autoFocus
+                          inputMode="numeric"
+                          autoComplete="one-time-code"
+                          maxLength={6}
+                          value={threadUnlockCode}
+                          onChange={(e) => setThreadUnlockCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                          placeholder="123456"
+                          className="w-full rounded-xl glass-input pl-9 pr-3.5 py-2.5 text-sm font-mono tracking-widest"
+                        />
+                      </div>
                     </div>
-                  )}
 
-                  <div className="flex items-center justify-end gap-2.5">
-                    <button
-                      type="button"
-                      onClick={() => setActiveChallengeId(null)}
-                      className="px-3.5 py-2 text-xs font-medium text-slate-600 hover:text-slate-900 cursor-pointer"
-                    >
-                      Cancel
-                    </button>
-                    <button
-                      type="submit"
-                      disabled={unlockingThread || !threadUnlockPassphrase.trim()}
-                      className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-50 rounded-lg cursor-pointer"
-                    >
-                      <Lock className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>{unlockingThread ? 'Unlocking...' : 'Unlock & Open Thread'}</span>
-                    </button>
-                  </div>
-                </form>
+                    {threadUnlockError && (
+                      <div className="rounded-xl bg-red-50/75 backdrop-blur-md border border-red-200/80 px-3.5 py-2 text-xs text-red-800">
+                        {threadUnlockError}
+                      </div>
+                    )}
+
+                    <div className="flex items-center justify-end gap-2.5">
+                      <button
+                        type="button"
+                        onClick={() => setActiveChallengeId(null)}
+                        className="px-3.5 py-2 text-xs font-medium text-slate-600 hover:text-slate-900 cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={unlockingThread || threadUnlockCode.length !== 6}
+                        className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-50 rounded-lg cursor-pointer"
+                      >
+                        <Lock className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>{unlockingThread ? 'Verifying OTP...' : 'Unlock & Open Thread'}</span>
+                      </button>
+                    </div>
+                  </form>
+                )}
               </div>
             )}
 
@@ -1726,7 +1754,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                       <button
                         type="button"
                         onClick={() => handleLockThread(activeChallenge.id)}
-                        title="Lock thread behind passphrase"
+                        title="Lock thread behind Authenticator code"
                         className="inline-flex items-center gap-1 px-2.5 py-2 text-xs font-medium text-slate-700 hover:text-slate-900 hover:bg-white/60 rounded-lg cursor-pointer"
                       >
                         <Lock className="w-3.5 h-3.5" aria-hidden="true" />
@@ -2908,62 +2936,14 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                     </div>
                   </div>
 
-                  {/* In-App Avatar Selection (Private to Fresh Breath Only) */}
+                  {/* Authenticator App (OTP Guard for Sensitive Mode & In-App Actions) */}
                   <div className="pt-4 border-t border-white/60 flex flex-col gap-3">
                     <div>
                       <h2 className="text-sm font-bold text-slate-900">
-                        In-App Avatar
+                        Authenticator App (Sensitive Mode &amp; In-App Guard)
                       </h2>
                       <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">
-                        Displayed beside Fresh Breath while logged in. Stays strictly inside this app and is never uploaded or sent outside.
-                      </p>
-                    </div>
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                      {AVATAR_PRESETS.map((preset) => {
-                        const selected =
-                          (payload.profile.avatarId ?? DEFAULT_AVATAR_ID) === preset.id;
-                        return (
-                          <button
-                            key={preset.id}
-                            type="button"
-                            onClick={() => {
-                              const nextAvatarId: AvatarPresetId = preset.id;
-                              void onUpdatePayload((prev) => ({
-                                ...prev,
-                                profile: {
-                                  ...prev.profile,
-                                  avatarId: nextAvatarId,
-                                  updatedAt: new Date().toISOString(),
-                                },
-                                updatedAt: new Date().toISOString(),
-                              }));
-                            }}
-                            aria-pressed={selected}
-                            className={`flex items-center gap-2.5 p-2.5 rounded-xl border text-left transition-colors cursor-pointer ${
-                              selected
-                                ? 'border-teal-700 bg-teal-50/85 text-teal-950'
-                                : 'border-white/75 bg-white/55 hover:bg-white/85 text-slate-800'
-                            }`}
-                          >
-                            <ProfileAvatar avatarId={preset.id} size="md" />
-                            <div className="min-w-0">
-                              <div className="text-xs font-semibold truncate">{preset.label}</div>
-                              <div className="text-[11px] text-slate-500 truncate">{preset.subtitle}</div>
-                            </div>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  {/* Sensitive Mode Authenticator (2FA) Settings */}
-                  <div className="pt-4 border-t border-white/60 flex flex-col gap-3">
-                    <div>
-                      <h2 className="text-sm font-bold text-slate-900">
-                        Authenticator App (2FA for Sensitive Mode)
-                      </h2>
-                      <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">
-                        Entering Sensitive Mode (which enables Copy 2 Inferred Knowledge) requires both your Vault Passphrase and a live 6-digit Authenticator code.
+                        Sensitive Mode and all protected in-app actions (viewing dual profiles, updating or deleting your profile, unlocking stored threads, and outbound escalation) use your 6-digit Authenticator code.
                       </p>
                     </div>
                     <AuthenticatorEnrollmentPanel
@@ -2973,7 +2953,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                     />
                   </div>
 
-                  {/* Passphrase-Protected View Dual Profiles (Copy 1 & Copy 2 Weekly Versions) + Portable Backup */}
+                  {/* Authenticator-Protected View Dual Profiles (Copy 1 & Copy 2 Weekly Versions) + Portable Backup */}
                   <div className="pt-4 border-t border-white/60 flex flex-col gap-3">
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div>
@@ -2981,7 +2961,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                           View Dual Profiles, Weekly Versions &amp; Portable Backup
                         </h2>
                         <p className="text-xs text-slate-600 mt-0.5">
-                          Inspect Copy 1 (Original), manage Copy 2 (Inferred Knowledge &amp; weekly snapshots), or export a portable <code className="font-mono text-[11px]">.fbprofile.json</code> backup for re-onboarding. Passphrase protected.
+                          Inspect Copy 1 (Original), manage Copy 2 (Inferred Knowledge &amp; weekly snapshots), or export a portable <code className="font-mono text-[11px]">.fbprofile.json</code> backup for re-onboarding. Protected by your 6-digit Authenticator code.
                         </p>
                       </div>
 
@@ -2991,7 +2971,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                           onClick={() => {
                             setProfileViewPromptOpen(true);
                             setViewError(null);
-                            setViewPassphrase('');
+                            setViewTotpCode('');
                           }}
                           className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-800 glass-subpanel hover:bg-white/80 rounded-lg cursor-pointer whitespace-nowrap"
                         >
@@ -3017,7 +2997,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                               setProfileViewPromptOpen(false);
                               setPendingCopy2Action(null);
                               setCopy2Notice(null);
-                              setViewPassphrase('');
+                              setViewTotpCode('');
                             }}
                             className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg cursor-pointer"
                           >
@@ -3029,73 +3009,99 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                     </div>
 
                     {profileViewPromptOpen && !profileViewUnlocked && (
-                      <form
-                        onSubmit={async (e) => {
-                          e.preventDefault();
-                          if (!viewPassphrase.trim()) {
-                            setViewError('Enter your generated passphrase to view your profile.');
-                            return;
-                          }
-                          setViewError(null);
-                          setVerifyingView(true);
-                          try {
-                            await verifyPassphraseOnServer(token, viewPassphrase.trim());
-                            setProfileViewUnlocked(true);
-                            setProfileViewPromptOpen(false);
-                            setViewPassphrase('');
-                          } catch (err) {
-                            setViewError(
-                              err instanceof Error ? err.message : 'Invalid passphrase.',
-                            );
-                          } finally {
-                            setVerifyingView(false);
-                          }
-                        }}
-                        className="rounded-xl glass-subpanel p-4 flex flex-col gap-3"
-                      >
-                        <label
-                          htmlFor="view-profile-passphrase"
-                          className="text-xs font-semibold text-slate-800"
-                        >
-                          Enter your passphrase to unlock Copy 1, Copy 2 Weekly Versions &amp; Portable Backup
-                        </label>
-                        <input
-                          id="view-profile-passphrase"
-                          type="password"
-                          required
-                          value={viewPassphrase}
-                          onChange={(e) => setViewPassphrase(e.target.value)}
-                          placeholder="word-word-word-word-word-word"
-                          className="w-full rounded-xl glass-input px-3.5 py-2 text-sm font-mono"
-                        />
-
-                        {viewError && (
-                          <div className="text-xs font-medium text-red-700">{viewError}</div>
-                        )}
-
-                        <div className="flex items-center justify-end gap-2.5">
-                          <button
-                            type="button"
-                            disabled={verifyingView}
-                            onClick={() => {
-                              setProfileViewPromptOpen(false);
-                              setViewPassphrase('');
-                              setViewError(null);
+                      !totpEnabled || viewNeedsTotpSetup ? (
+                        <div className="rounded-xl glass-subpanel p-4 flex flex-col gap-3">
+                          <div className="text-xs text-amber-950 font-medium">
+                            Bind your Authenticator app first to inspect Copy 1, Copy 2 Weekly Versions &amp; Portable Backup.
+                          </div>
+                          <AuthenticatorEnrollmentPanel
+                            token={token}
+                            totpEnabled={totpEnabled}
+                            onEnrolled={() => {
+                              onTotpEnrolled();
+                              setViewNeedsTotpSetup(false);
                             }}
-                            className="px-3.5 py-2 text-xs font-medium text-slate-600 hover:text-slate-900 cursor-pointer"
-                          >
-                            Cancel
-                          </button>
-                          <button
-                            type="submit"
-                            disabled={verifyingView || !viewPassphrase.trim()}
-                            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-50 rounded-lg cursor-pointer"
-                          >
-                            <Lock className="w-3.5 h-3.5" aria-hidden="true" />
-                            <span>{verifyingView ? 'Verifying...' : 'Unlock Profile View'}</span>
-                          </button>
+                          />
                         </div>
-                      </form>
+                      ) : (
+                        <form
+                          onSubmit={async (e) => {
+                            e.preventDefault();
+                            if (viewTotpCode.trim().length !== 6) {
+                              setViewError('Enter your 6-digit Authenticator code to view your profile.');
+                              return;
+                            }
+                            setViewError(null);
+                            setVerifyingView(true);
+                            try {
+                              await verifyTotpOnServer(token, viewTotpCode.trim());
+                              setProfileViewUnlocked(true);
+                              setProfileViewPromptOpen(false);
+                              setViewTotpCode('');
+                            } catch (err) {
+                              if (err instanceof SensitiveUnlockError && err.needsTotpSetup) {
+                                setViewNeedsTotpSetup(true);
+                              }
+                              setViewError(
+                                err instanceof Error ? err.message : 'Invalid 6-digit Authenticator code.',
+                              );
+                            } finally {
+                              setVerifyingView(false);
+                            }
+                          }}
+                          className="rounded-xl glass-subpanel p-4 flex flex-col gap-3"
+                        >
+                          <label
+                            htmlFor="view-profile-totp"
+                            className="text-xs font-semibold text-slate-800"
+                          >
+                            Enter your 6-digit Authenticator code to unlock Copy 1, Copy 2 Weekly Versions &amp; Portable Backup
+                          </label>
+                          <div className="relative">
+                            <Smartphone className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" aria-hidden="true" />
+                            <input
+                              id="view-profile-totp"
+                              type="text"
+                              required
+                              autoFocus
+                              inputMode="numeric"
+                              autoComplete="one-time-code"
+                              maxLength={6}
+                              value={viewTotpCode}
+                              onChange={(e) => setViewTotpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                              placeholder="123456"
+                              className="w-full rounded-xl glass-input pl-9 pr-3.5 py-2 text-sm font-mono tracking-widest"
+                            />
+                          </div>
+
+                          {viewError && (
+                            <div className="text-xs font-medium text-red-700">{viewError}</div>
+                          )}
+
+                          <div className="flex items-center justify-end gap-2.5">
+                            <button
+                              type="button"
+                              disabled={verifyingView}
+                              onClick={() => {
+                                setProfileViewPromptOpen(false);
+                                setViewTotpCode('');
+                                setViewError(null);
+                              }}
+                              className="px-3.5 py-2 text-xs font-medium text-slate-600 hover:text-slate-900 cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                            <button
+                              type="submit"
+                              disabled={verifyingView || viewTotpCode.length !== 6}
+                              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-50 rounded-lg cursor-pointer"
+                            >
+                              <Lock className="w-3.5 h-3.5" aria-hidden="true" />
+                              <span>{verifyingView ? 'Verifying OTP...' : 'Unlock Profile View'}</span>
+                            </button>
+                          </div>
+                        </form>
+                      )
                     )}
 
                     {profileViewUnlocked && (
@@ -3355,7 +3361,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                     )}
                   </div>
 
-                  {/* Passphrase-Protected Delete Profile & Vault */}
+                  {/* Authenticator-Protected Delete Profile & Vault */}
                   <div className="pt-4 border-t border-white/60 flex flex-col gap-3">
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div>
@@ -3363,7 +3369,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                           Delete Profile & Vault
                         </h2>
                         <p className="text-xs text-slate-600 mt-0.5">
-                          Permanently erase all captured profile answers, threads, bubbles, and your encrypted vault file. Requires your generated passphrase.
+                          Permanently erase all captured profile answers, threads, bubbles, and your encrypted vault file. Requires your 6-digit Authenticator code.
                         </p>
                       </div>
                       {!confirmDeleteOpen && (
@@ -3372,7 +3378,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                           onClick={() => {
                             setConfirmDeleteOpen(true);
                             setDeleteError(null);
-                            setDeletePassphrase('');
+                            setDeleteTotpCode('');
                           }}
                           className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-red-800 bg-red-50/80 backdrop-blur-sm hover:bg-red-100/85 border border-red-200/80 rounded-lg cursor-pointer whitespace-nowrap"
                         >
@@ -3383,72 +3389,98 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                     </div>
 
                     {confirmDeleteOpen && (
-                      <form
-                        onSubmit={async (e) => {
-                          e.preventDefault();
-                          if (!deletePassphrase.trim()) {
-                            setDeleteError('Enter one of your generated passphrases to confirm deletion.');
-                            return;
-                          }
-                          setDeleteError(null);
-                          setDeletingVault(true);
-                          try {
-                            await onDeleteVault(deletePassphrase.trim());
-                          } catch (err) {
-                            setDeleteError(
-                              err instanceof Error ? err.message : 'Passphrase verification failed.',
-                            );
-                          } finally {
-                            setDeletingVault(false);
-                          }
-                        }}
-                        className="rounded-xl border border-red-200/80 bg-red-50/70 backdrop-blur-md p-4 flex flex-col gap-3"
-                      >
-                        <label
-                          htmlFor="delete-passphrase-confirm"
-                          className="text-xs font-semibold text-red-950"
-                        >
-                          Enter your passphrase to permanently delete your profile and vault
-                        </label>
-                        <input
-                          id="delete-passphrase-confirm"
-                          type="password"
-                          required
-                          value={deletePassphrase}
-                          onChange={(e) => setDeletePassphrase(e.target.value)}
-                          placeholder="word-word-word-word-word-word"
-                          className="w-full rounded-xl glass-input border-red-200/80 px-3.5 py-2 text-sm font-mono focus:border-red-600"
-                        />
-
-                        {deleteError && (
-                          <div className="text-xs font-medium text-red-800">{deleteError}</div>
-                        )}
-
-                        <div className="flex items-center justify-end gap-2.5">
-                          <button
-                            type="button"
-                            disabled={deletingVault}
-                            onClick={() => {
-                              setConfirmDeleteOpen(false);
-                              setDeletePassphrase('');
-                              setDeleteError(null);
+                      !totpEnabled || deleteNeedsTotpSetup ? (
+                        <div className="rounded-xl border border-red-200/80 bg-red-50/70 backdrop-blur-md p-4 flex flex-col gap-3">
+                          <div className="text-xs font-semibold text-red-950">
+                            Bind your Authenticator app first to confirm permanent deletion with a 6-digit OTP.
+                          </div>
+                          <AuthenticatorEnrollmentPanel
+                            token={token}
+                            totpEnabled={totpEnabled}
+                            onEnrolled={() => {
+                              onTotpEnrolled();
+                              setDeleteNeedsTotpSetup(false);
                             }}
-                            className="px-3.5 py-2 text-xs font-medium text-slate-600 hover:text-slate-900 cursor-pointer"
-                          >
-                            Cancel
-                          </button>
-                          <button
-                            type="submit"
-                            disabled={deletingVault || !deletePassphrase.trim()}
-                            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-red-700 hover:bg-red-800 disabled:opacity-50 rounded-lg cursor-pointer"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                            <span>
-                              {deletingVault ? 'Deleting Vault...' : 'Confirm Permanent Delete'}
-                            </span>
-                          </button>
+                          />
                         </div>
-                      </form>
+                      ) : (
+                        <form
+                          onSubmit={async (e) => {
+                            e.preventDefault();
+                            if (deleteTotpCode.trim().length !== 6) {
+                              setDeleteError('Enter your 6-digit Authenticator code to confirm deletion.');
+                              return;
+                            }
+                            setDeleteError(null);
+                            setDeletingVault(true);
+                            try {
+                              await onDeleteVault(deleteTotpCode.trim());
+                            } catch (err) {
+                              if (err instanceof SensitiveUnlockError && err.needsTotpSetup) {
+                                setDeleteNeedsTotpSetup(true);
+                              }
+                              setDeleteError(
+                                err instanceof Error ? err.message : 'Authenticator verification failed.',
+                              );
+                            } finally {
+                              setDeletingVault(false);
+                            }
+                          }}
+                          className="rounded-xl border border-red-200/80 bg-red-50/70 backdrop-blur-md p-4 flex flex-col gap-3"
+                        >
+                          <label
+                            htmlFor="delete-totp-confirm"
+                            className="text-xs font-semibold text-red-950"
+                          >
+                            Enter your 6-digit Authenticator code to permanently delete your profile and vault
+                          </label>
+                          <div className="relative">
+                            <Smartphone className="w-3.5 h-3.5 text-red-500 absolute left-3 top-1/2 -translate-y-1/2" aria-hidden="true" />
+                            <input
+                              id="delete-totp-confirm"
+                              type="text"
+                              required
+                              autoFocus
+                              inputMode="numeric"
+                              autoComplete="one-time-code"
+                              maxLength={6}
+                              value={deleteTotpCode}
+                              onChange={(e) => setDeleteTotpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                              placeholder="123456"
+                              className="w-full rounded-xl glass-input border-red-200/80 pl-9 pr-3.5 py-2 text-sm font-mono tracking-widest focus:border-red-600"
+                            />
+                          </div>
+
+                          {deleteError && (
+                            <div className="text-xs font-medium text-red-800">{deleteError}</div>
+                          )}
+
+                          <div className="flex items-center justify-end gap-2.5">
+                            <button
+                              type="button"
+                              disabled={deletingVault}
+                              onClick={() => {
+                                setConfirmDeleteOpen(false);
+                                setDeleteTotpCode('');
+                                setDeleteError(null);
+                              }}
+                              className="px-3.5 py-2 text-xs font-medium text-slate-600 hover:text-slate-900 cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                            <button
+                              type="submit"
+                              disabled={deletingVault || deleteTotpCode.length !== 6}
+                              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-red-700 hover:bg-red-800 disabled:opacity-50 rounded-lg cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                              <span>
+                                {deletingVault ? 'Deleting Vault...' : 'Confirm Permanent Delete'}
+                              </span>
+                            </button>
+                          </div>
+                        </form>
+                      )
                     )}
                   </div>
                 </div>
@@ -3875,6 +3907,8 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
       {showProfileUpdateModal && (
         <ProfileUpdateModal
           token={token}
+          totpEnabled={totpEnabled}
+          onTotpEnrolled={onTotpEnrolled}
           profile={payload.profile}
           localLlmConfig={payload.localLlmConfig}
           saving={savingVault}
@@ -3887,6 +3921,8 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
       {escalationModalState !== null && activeChallenge && (
         <EscalationGateModal
           token={token}
+          totpEnabled={totpEnabled}
+          onTotpEnrolled={onTotpEnrolled}
           challenge={activeChallenge}
           profile={payload.profile}
           inferredProfile={currentInferredProfile}
@@ -3902,7 +3938,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
         />
       )}
 
-      {/* Dual-Factor Sensitive Mode Unlock Modal (Passphrase + Authenticator 2FA) */}
+      {/* Authenticator Sensitive Mode Unlock Modal */}
       {showSensitiveUnlockModal && (
         <SensitiveModeUnlockModal
           token={token}

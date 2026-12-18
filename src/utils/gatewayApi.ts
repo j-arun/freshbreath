@@ -113,33 +113,55 @@ export async function logoutVaultOnServer(token: string): Promise<void> {
   }).catch(() => {});
 }
 
-export async function deleteVaultOnServer(token: string, passphrase: string): Promise<void> {
+export class SensitiveUnlockError extends Error {
+  needsTotpSetup?: boolean;
+  constructor(message: string, needsTotpSetup?: boolean) {
+    super(message);
+    this.needsTotpSetup = needsTotpSetup;
+  }
+}
+
+export async function deleteVaultOnServer(token: string, code: string): Promise<void> {
   const res = await fetch('/api/vault', {
     method: 'DELETE',
     headers: {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${token}`,
     },
-    body: JSON.stringify({ passphrase }),
+    body: JSON.stringify({ code, clientNowMs: Date.now() }),
   });
-  const data = (await res.json()) as { error?: string; deleted?: boolean };
+  const data = (await res.json()) as {
+    error?: string;
+    deleted?: boolean;
+    needsTotpSetup?: boolean;
+  };
   if (!res.ok || !data.deleted) {
-    throw new Error(data.error || 'Could not delete profile and encrypted vault.');
+    throw new SensitiveUnlockError(
+      data.error || 'Could not delete profile and encrypted vault.',
+      data.needsTotpSetup,
+    );
   }
 }
 
-export async function verifyPassphraseOnServer(token: string, passphrase: string): Promise<void> {
-  const res = await fetch('/api/vault/verify-passphrase', {
+export async function verifyTotpOnServer(token: string, code: string): Promise<void> {
+  const res = await fetch('/api/vault/verify-totp', {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${token}`,
     },
-    body: JSON.stringify({ passphrase }),
+    body: JSON.stringify({ code, clientNowMs: Date.now() }),
   });
-  const data = (await res.json()) as { error?: string; verified?: boolean };
+  const data = (await res.json()) as {
+    error?: string;
+    verified?: boolean;
+    needsTotpSetup?: boolean;
+  };
   if (!res.ok || !data.verified) {
-    throw new Error(data.error || 'Invalid passphrase.');
+    throw new SensitiveUnlockError(
+      data.error || 'Invalid 6-digit Authenticator code.',
+      data.needsTotpSetup,
+    );
   }
 }
 
@@ -165,7 +187,7 @@ export async function fetchTotpStatus(
 
 export async function beginTotpSetupOnServer(
   token: string,
-  passphrase: string,
+  currentCode?: string,
 ): Promise<{ otpauthUri: string; manualSecret: string; qrDataUrl: string; serverUtc: string }> {
   const res = await fetch('/api/vault/totp/begin-setup', {
     method: 'POST',
@@ -173,7 +195,10 @@ export async function beginTotpSetupOnServer(
       'Content-Type': 'application/json',
       Authorization: `Bearer ${token}`,
     },
-    body: JSON.stringify({ passphrase }),
+    body: JSON.stringify({
+      ...(currentCode ? { currentCode } : {}),
+      clientNowMs: Date.now(),
+    }),
   });
   const data = (await res.json()) as {
     error?: string;
@@ -195,7 +220,6 @@ export async function beginTotpSetupOnServer(
 
 export async function confirmTotpSetupOnServer(
   token: string,
-  passphrase: string,
   code: string,
 ): Promise<{ enabled: boolean; enrolledAt: string }> {
   const res = await fetch('/api/vault/totp/confirm-setup', {
@@ -204,7 +228,7 @@ export async function confirmTotpSetupOnServer(
       'Content-Type': 'application/json',
       Authorization: `Bearer ${token}`,
     },
-    body: JSON.stringify({ passphrase, code, clientNowMs: Date.now() }),
+    body: JSON.stringify({ code, clientNowMs: Date.now() }),
   });
   const data = (await res.json()) as {
     error?: string;
@@ -220,17 +244,8 @@ export async function confirmTotpSetupOnServer(
   };
 }
 
-export class SensitiveUnlockError extends Error {
-  needsTotpSetup?: boolean;
-  constructor(message: string, needsTotpSetup?: boolean) {
-    super(message);
-    this.needsTotpSetup = needsTotpSetup;
-  }
-}
-
 export async function unlockSensitiveModeOnServer(
   token: string,
-  passphrase: string,
   code: string,
 ): Promise<void> {
   const res = await fetch('/api/vault/sensitive-unlock', {
@@ -239,7 +254,7 @@ export async function unlockSensitiveModeOnServer(
       'Content-Type': 'application/json',
       Authorization: `Bearer ${token}`,
     },
-    body: JSON.stringify({ passphrase, code, clientNowMs: Date.now() }),
+    body: JSON.stringify({ code, clientNowMs: Date.now() }),
   });
   const data = (await res.json()) as {
     error?: string;
@@ -248,7 +263,7 @@ export async function unlockSensitiveModeOnServer(
   };
   if (!res.ok || !data.unlocked) {
     throw new SensitiveUnlockError(
-      data.error || 'Could not verify Passphrase + Authenticator code.',
+      data.error || 'Could not verify 6-digit Authenticator code.',
       data.needsTotpSetup,
     );
   }
@@ -336,7 +351,7 @@ export async function escalateToSuperiorThought(
   token: string,
   params: {
     provider: OutboundProviderId;
-    passphrase: string;
+    totpCode: string;
     exactPrompt: string;
     mitmApproved: boolean;
     providerConfig: OutboundProviderEndpointConfig;
@@ -356,7 +371,8 @@ export async function escalateToSuperiorThought(
     },
     body: JSON.stringify({
       provider: params.provider,
-      passphrase: params.passphrase,
+      code: params.totpCode,
+      clientNowMs: Date.now(),
       exactPrompt: params.exactPrompt,
       mitmApproved: params.mitmApproved,
       providerConfig: {
@@ -373,9 +389,13 @@ export async function escalateToSuperiorThought(
     adapter?: string;
     text?: string;
     groundingLinks?: GroundingLink[];
+    needsTotpSetup?: boolean;
   };
   if (!res.ok) {
-    throw new Error(data.error || 'Outbound gateway escalation failed.');
+    throw new SensitiveUnlockError(
+      data.error || 'Outbound gateway escalation failed.',
+      data.needsTotpSetup,
+    );
   }
   return {
     provider: data.provider ?? params.provider,
