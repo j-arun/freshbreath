@@ -39,6 +39,7 @@ export interface SolutionPathOption {
   label: string;
   summary: string;
   biggerPicture?: string;
+  appliedEscalationNarrative?: string;
   timeline: string;
   effortLevel: 'Low' | 'Balanced' | 'Intensive';
   tradeOffs: string[];
@@ -62,6 +63,7 @@ export interface ActionTask {
   donts?: string[];
   howToSteps: string[];
   workaroundNote: string;
+  whySuggestedTip?: string;
   completed: boolean;
   dailyFocus: boolean;
   googleTaskId?: string;
