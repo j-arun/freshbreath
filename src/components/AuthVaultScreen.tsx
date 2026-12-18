@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Lock, KeyRound, Copy, Check, RefreshCw, ShieldCheck, ArrowRight } from 'lucide-react';
 import { EMPTY_PROFILE_DRAFT } from '../utils/profileDefaults';
+import { createDefaultOutboundProviders } from '../utils/outboundProviders';
 import { EncryptedVaultPayload } from '../types/planner';
 import {
   createEncryptedVaultBlob,
@@ -125,8 +126,9 @@ export const AuthVaultScreen: React.FC<AuthVaultScreenProps> = ({ onAuthenticate
         },
         fableConfig: {
           endpointUrl: '',
-          model: '',
+          model: 'llama-3.3-70b-instruct',
         },
+        outboundProviders: createDefaultOutboundProviders(),
         updatedAt: now,
       };
 

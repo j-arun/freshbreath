@@ -1,4 +1,4 @@
-import { PROFILE_QUESTIONS } from '../data/profileQuestions';
+import { PROFILE_QUESTIONS, PROFILE_SECTIONS } from '../data/profileQuestions';
 import { AnswerValue, ProfileDraftState } from '../types/profile';
 
 export function formatAnswerValue(value: AnswerValue | undefined): string {
@@ -60,27 +60,97 @@ export function computeProfileStats(draft: ProfileDraftState) {
 export function buildPrivateLocalPromptContext(draft: ProfileDraftState): string {
   const lines: string[] = [
     '[LOCAL PRIVATE PROFILE CONTEXT — IN-MEMORY ONLY]',
-    'Injected automatically between Fresh Breath and your Local Private LLM:',
+    'Complete decrypted state of the user profile vault (organized by section):',
     '',
   ];
 
   let hasAny = false;
-  for (const q of PROFILE_QUESTIONS) {
-    if (draft.skippedIds.includes(q.id)) continue;
-    const formatted = formatAnswerValue(draft.answers[q.id]);
-    if (!formatted) continue;
-    hasAny = true;
-    lines.push(`- Q${String(q.number).padStart(2, '0')} (${q.id}): ${formatted}`);
-  }
-
+  const customBySection = new Map<string, typeof draft.customFacts>();
   for (const fact of draft.customFacts) {
     if (!fact.label.trim() || !fact.value.trim()) continue;
+    const secKey = (fact.section?.trim() || 'Additional Personal Facts').toLowerCase();
+    const list = customBySection.get(secKey) ?? [];
+    list.push(fact);
+    customBySection.set(secKey, list);
+  }
+
+  const consumedCustomKeys = new Set<string>();
+
+  for (const section of PROFILE_SECTIONS) {
+    const sectionQuestions = PROFILE_QUESTIONS.filter((q) => q.section === section.id);
+    const matchingCustom = customBySection.get(section.title.toLowerCase()) ?? [];
+    if (matchingCustom.length > 0) {
+      consumedCustomKeys.add(section.title.toLowerCase());
+    }
+
+    const sectionLines: string[] = [];
+    for (const q of sectionQuestions) {
+      if (draft.skippedIds.includes(q.id)) continue;
+      const formatted = formatAnswerValue(draft.answers[q.id]);
+      if (!formatted) continue;
+      hasAny = true;
+      sectionLines.push(`  - Q${String(q.number).padStart(2, '0')} (${q.id} — ${q.prompt}): ${formatted}`);
+    }
+
+    for (const fact of matchingCustom) {
+      hasAny = true;
+      sectionLines.push(`  - Custom (${fact.label.trim()}): ${fact.value.trim()}`);
+    }
+
+    if (sectionLines.length > 0) {
+      lines.push(`[Section ${section.indexLabel}: ${section.title}]`);
+      lines.push(...sectionLines);
+    }
+  }
+
+  for (const [secKey, facts] of customBySection.entries()) {
+    if (consumedCustomKeys.has(secKey)) continue;
+    const displaySection = facts[0]?.section?.trim() || 'Additional Personal Facts';
     hasAny = true;
-    lines.push(`- Custom (${fact.label.trim()}): ${fact.value.trim()}`);
+    lines.push(`[Custom Section: ${displaySection}]`);
+    for (const fact of facts) {
+      lines.push(`  - (${fact.label.trim()}): ${fact.value.trim()}`);
+    }
   }
 
   if (!hasAny) {
-    lines.push('(No profile fields answered yet. Answer or load the Varanasi sample on the left to inspect your Local LLM context.)');
+    lines.push('(No profile fields answered yet. Answer or update your profile so your Local LLM has full personal context.)');
+  }
+
+  return lines.join('\n');
+}
+
+export function buildFullVaultStateForUpgrade(draft: ProfileDraftState): string {
+  const lines: string[] = [];
+
+  for (const section of PROFILE_SECTIONS) {
+    lines.push(`### SECTION ${section.indexLabel}: ${section.title} (${section.subtitle})`);
+    const sectionQuestions = PROFILE_QUESTIONS.filter((q) => q.section === section.id);
+    for (const q of sectionQuestions) {
+      const currentVal = formatAnswerValue(draft.answers[q.id]);
+      const skipped = draft.skippedIds.includes(q.id);
+      const opts = q.options ? ` | options: ${JSON.stringify(q.options)}` : '';
+      const sub = q.subFields
+        ? ` | subFields: ${q.subFields.map((s) => `${s.id} (${s.options.join(' / ')})`).join('; ')}`
+        : '';
+      lines.push(
+        `- id="${q.id}" | prompt="${q.prompt}" | topic="${q.llmUsageHint}" | type="${q.inputType}" | current=${
+          skipped ? '"[skipped]"' : currentVal ? JSON.stringify(currentVal) : '"(empty)"'
+        }${opts}${sub}`,
+      );
+    }
+    lines.push('');
+  }
+
+  lines.push('### EXISTING CUSTOM VAULT FACTS');
+  if (draft.customFacts.length === 0) {
+    lines.push('(None yet)');
+  } else {
+    for (const fact of draft.customFacts) {
+      lines.push(
+        `- factId="${fact.id}" | section="${fact.section?.trim() || 'Additional Personal Facts'}" | label="${fact.label}" | currentValue=${JSON.stringify(fact.value)} | privacyPolicy="${fact.privacyPolicy}"`,
+      );
+    }
   }
 
   return lines.join('\n');

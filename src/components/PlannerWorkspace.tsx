@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
+  Brain,
   CalendarCheck,
   Check,
   CheckCircle2,
@@ -25,22 +26,26 @@ import {
   Star,
   Trash2,
   UserCog,
+  Zap,
 } from 'lucide-react';
 import type { PayloadUpdater } from '../App';
-import { PROFILE_QUESTIONS } from '../data/profileQuestions';
+import { PROFILE_QUESTIONS, PROFILE_SECTIONS } from '../data/profileQuestions';
 import {
   ActionTask,
+  AdapterTestResult,
   ChallengeItem,
   ChallengeKind,
   EncryptedVaultPayload,
   EscalationRecord,
-  FableConfig,
   LocalLlmConfig,
+  OutboundProviderEndpointConfig,
+  OutboundProviderId,
+  OutboundProvidersConfig,
   PreparedEscalationDraft,
   SolutionPathOption,
 } from '../types/planner';
 import { ProfileDraftState } from '../types/profile';
-import { verifyPassphraseOnServer } from '../utils/gatewayApi';
+import { testOutboundAdapter, verifyPassphraseOnServer } from '../utils/gatewayApi';
 import {
   buildFallbackDailyFocusEventsFromThread,
   buildStructuredThreadSummary,
@@ -53,6 +58,12 @@ import {
   proposeSolutionPaths,
   testLocalLlmConnection,
 } from '../utils/localLlm';
+import {
+  formatProviderDisplayName,
+  normalizeOutboundProviders,
+  OUTBOUND_PROVIDER_CATALOG,
+  OUTBOUND_PROVIDER_ORDER,
+} from '../utils/outboundProviders';
 import { formatAnswerValue } from '../utils/profileContext';
 import { formatElapsedDuration, useElapsedSeconds } from '../utils/useElapsedTimer';
 import { WrappedVaultBlob } from '../utils/vaultCrypto';
@@ -134,9 +145,18 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
   const [preparingDraftKey, setPreparingDraftKey] = useState<string | null>(null);
   const draftPrepSeqRef = useRef(0);
 
-  // Local LLM Settings & diagnostics
+  // Local LLM & Secondary Outbound Providers Settings + diagnostics
+  const normalizedOutbound = normalizeOutboundProviders(payload);
   const [llmDraft, setLlmDraft] = useState<LocalLlmConfig>(payload.localLlmConfig);
-  const [fableDraft, setFableDraft] = useState<FableConfig>(payload.fableConfig);
+  const [outboundDraft, setOutboundDraft] = useState<OutboundProvidersConfig>(normalizedOutbound);
+  const [sessionProviderKeys, setSessionProviderKeys] = useState<
+    Partial<Record<OutboundProviderId, string>>
+  >({});
+  const [adapterTestResults, setAdapterTestResults] = useState<
+    Partial<Record<OutboundProviderId, AdapterTestResult>>
+  >({});
+  const [testingAdapterId, setTestingAdapterId] = useState<OutboundProviderId | null>(null);
+  const [settingsSavedNotice, setSettingsSavedNotice] = useState<string | null>(null);
   const [connectionStatus, setConnectionStatus] = useState<{
     ok: boolean;
     models: string[];
@@ -545,12 +565,18 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
 
   const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
+    setSettingsSavedNotice(null);
     await onUpdatePayload((prev) => ({
       ...prev,
       localLlmConfig: llmDraft,
-      fableConfig: fableDraft,
+      outboundProviders: outboundDraft,
+      fableConfig: {
+        endpointUrl: outboundDraft.fable.endpointUrl,
+        model: outboundDraft.fable.model,
+      },
       updatedAt: new Date().toISOString(),
     }));
+    setSettingsSavedNotice('Settings encrypted & saved to your vault.');
   };
 
   const handleTestConnection = async () => {
@@ -558,6 +584,47 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
     const res = await testLocalLlmConnection(llmDraft);
     setConnectionStatus(res);
     setTestingConn(false);
+  };
+
+  const updateOutboundProviderDraft = (
+    providerId: OutboundProviderId,
+    patch: Partial<OutboundProviderEndpointConfig>,
+  ) => {
+    setOutboundDraft((prev) => ({
+      ...prev,
+      [providerId]: {
+        ...prev[providerId],
+        ...patch,
+      },
+    }));
+    setSettingsSavedNotice(null);
+  };
+
+  const handleTestOutboundAdapter = async (providerId: OutboundProviderId) => {
+    setTestingAdapterId(providerId);
+    try {
+      const result = await testOutboundAdapter(token, {
+        provider: providerId,
+        config: outboundDraft[providerId],
+        apiKey:
+          providerId === 'gemini' ? undefined : sessionProviderKeys[providerId]?.trim() || undefined,
+      });
+      setAdapterTestResults((prev) => ({ ...prev, [providerId]: result }));
+    } catch (err) {
+      setAdapterTestResults((prev) => ({
+        ...prev,
+        [providerId]: {
+          ok: false,
+          provider: providerId,
+          adapter: OUTBOUND_PROVIDER_CATALOG[providerId].adapterLabel,
+          model: outboundDraft[providerId].model,
+          latencyMs: 0,
+          message: err instanceof Error ? err.message : 'Adapter test failed.',
+        },
+      }));
+    } finally {
+      setTestingAdapterId(null);
+    }
   };
 
   const handleApplyProfileUpgrade = async (updatedProfile: ProfileDraftState) => {
@@ -1314,7 +1381,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                   >
                     <div className="font-semibold text-amber-900">
                       Superior Thought Consolidation #{idx + 1} ·{' '}
-                      {esc.provider === 'gemini' ? 'Gemini (Legacy)' : 'Public Llama'}
+                      {formatProviderDisplayName(esc.provider)}
                     </div>
                     <div className="text-slate-700 leading-relaxed">
                       {esc.consolidatedSummary || esc.responseText.slice(0, 320)}
@@ -2376,25 +2443,51 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
             )}
 
             {view === 'settings' && (() => {
+              const customBySection = new Map<string, typeof payload.profile.customFacts>();
+              for (const fact of payload.profile.customFacts) {
+                const secKey = (fact.section?.trim() || 'Additional Personal Facts').toLowerCase();
+                const list = customBySection.get(secKey) ?? [];
+                list.push(fact);
+                customBySection.set(secKey, list);
+              }
+              const consumedCustomKeys = new Set<string>();
+
               const formattedProfileText = [
                 `FRESH BREATH — ENCRYPTED PROFILE RECORD (${username})`,
                 `Last Updated: ${new Date(payload.profile.updatedAt).toLocaleString()}`,
                 '------------------------------------------------------------',
-                ...PROFILE_QUESTIONS.map((q) => {
-                  const skipped = payload.profile.skippedIds.includes(q.id);
-                  const val = formatAnswerValue(payload.profile.answers[q.id]);
-                  const display = skipped ? '[Skipped]' : val || '[Not provided]';
-                  return `Q${String(q.number).padStart(2, '0')}. ${q.prompt}\n    -> ${display}`;
+                ...PROFILE_SECTIONS.flatMap((section) => {
+                  const secQuestions = PROFILE_QUESTIONS.filter((q) => q.section === section.id);
+                  const matchingCustom = customBySection.get(section.title.toLowerCase()) ?? [];
+                  if (matchingCustom.length > 0) {
+                    consumedCustomKeys.add(section.title.toLowerCase());
+                  }
+                  return [
+                    '',
+                    `${section.indexLabel}. ${section.title.toUpperCase()}`,
+                    ...secQuestions.map((q) => {
+                      const skipped = payload.profile.skippedIds.includes(q.id);
+                      const val = formatAnswerValue(payload.profile.answers[q.id]);
+                      const display = skipped ? '[Skipped]' : val || '[Not provided]';
+                      return `Q${String(q.number).padStart(2, '0')}. ${q.prompt}\n    -> ${display}`;
+                    }),
+                    ...matchingCustom.map(
+                      (f) => `- ${f.label}: ${f.value} (${f.privacyPolicy})`,
+                    ),
+                  ];
                 }),
-                ...(payload.profile.customFacts.length > 0
-                  ? [
-                      '',
-                      'CUSTOM FACTS',
-                      ...payload.profile.customFacts.map(
-                        (f) => `- ${f.label}: ${f.value} (${f.privacyPolicy})`,
-                      ),
-                    ]
-                  : []),
+                ...(() => {
+                  const lines: string[] = [];
+                  for (const [secKey, facts] of customBySection.entries()) {
+                    if (consumedCustomKeys.has(secKey)) continue;
+                    const displayTitle = (facts[0]?.section?.trim() || 'Additional Personal Facts').toUpperCase();
+                    lines.push('', displayTitle);
+                    for (const f of facts) {
+                      lines.push(`- ${f.label}: ${f.value} (${f.privacyPolicy})`);
+                    }
+                  }
+                  return lines;
+                })(),
               ].join('\n');
 
               return (
@@ -2786,34 +2879,262 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                     </div>
                   )}
 
-                  <div className="pt-4 border-t border-white/60 flex flex-col gap-3">
+                  <div className="pt-4 border-t border-white/60 flex flex-col gap-4">
                     <div>
                       <h3 className="text-sm font-bold text-slate-900">
-                        Public Llama Outbound Gateway (Passphrase + Man-in-the-Middle Required)
+                        Secondary Outbound Providers (Passphrase + Man-in-the-Middle Required)
                       </h3>
                       <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">
-                        All normal planning, profile storage, reasoning bubbles, summaries, and draft preparation run 100% locally. Nothing is sent to Gemini or Anthropic Claude. Configure your Public Llama OpenAI-compatible endpoint below if you want to escalate after reviewing the prompt and entering your vault passphrase key.
+                        All normal planning, profile storage, reasoning bubbles, summaries, and draft preparation run 100% locally. Configure and test each categorized outbound adapter below—nothing leaves your Private Local LLM unless you review the exact prompt and unlock with your passphrase key.
                       </p>
                     </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <input
-                        type="text"
-                        value={fableDraft.endpointUrl}
-                        onChange={(e) => setFableDraft({ ...fableDraft, endpointUrl: e.target.value })}
-                        placeholder="https://api.example.com/v1/chat/completions"
-                        className="rounded-xl glass-input px-3 py-2 text-xs font-mono"
-                      />
-                      <input
-                        type="text"
-                        value={fableDraft.model}
-                        onChange={(e) => setFableDraft({ ...fableDraft, model: e.target.value })}
-                        placeholder="llama-3.3-70b-instruct"
-                        className="rounded-xl glass-input px-3 py-2 text-xs font-mono"
-                      />
+
+                    <div className="flex flex-col gap-3.5">
+                      {OUTBOUND_PROVIDER_ORDER.map((providerId) => {
+                        const meta = OUTBOUND_PROVIDER_CATALOG[providerId];
+                        const cfg = outboundDraft[providerId];
+                        const isDefault = outboundDraft.activeProvider === providerId;
+                        const testResult = adapterTestResults[providerId];
+                        const isTesting = testingAdapterId === providerId;
+
+                        const categoryAccent =
+                          providerId === 'gemini'
+                            ? 'border-teal-300/80 bg-teal-50/60 text-teal-950'
+                            : providerId === 'fable'
+                              ? 'border-indigo-300/80 bg-indigo-50/60 text-indigo-950'
+                              : 'border-amber-300/80 bg-amber-50/60 text-amber-950';
+
+                        const ProviderIcon =
+                          providerId === 'gemini'
+                            ? Zap
+                            : providerId === 'fable'
+                              ? Brain
+                              : Sparkles;
+
+                        return (
+                          <div
+                            key={providerId}
+                            className={`rounded-2xl glass-subpanel p-4 flex flex-col gap-3 border transition-colors ${
+                              isDefault ? 'border-teal-700/60 bg-white/65' : 'border-white/75'
+                            }`}
+                          >
+                            <div className="flex flex-wrap items-start justify-between gap-3">
+                              <div className="flex flex-col gap-1">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className="inline-flex items-center gap-1.5 text-sm font-bold text-slate-900">
+                                    <ProviderIcon className="w-4 h-4 text-teal-800 shrink-0" aria-hidden="true" />
+                                    <span>{meta.name}</span>
+                                  </span>
+                                  <span
+                                    className={`text-[11px] font-semibold px-2 py-0.5 rounded-md border ${categoryAccent}`}
+                                  >
+                                    {meta.category}
+                                  </span>
+                                  <span className="text-[11px] font-medium text-slate-600">
+                                    · {meta.badge}
+                                  </span>
+                                </div>
+                                <div className="text-[11px] font-mono text-slate-500">
+                                  Adapter: {meta.adapterLabel}
+                                </div>
+                              </div>
+
+                              <div className="flex flex-wrap items-center gap-3 shrink-0">
+                                <label className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 cursor-pointer select-none">
+                                  <input
+                                    type="checkbox"
+                                    checked={cfg.enabled}
+                                    onChange={(e) =>
+                                      updateOutboundProviderDraft(providerId, {
+                                        enabled: e.target.checked,
+                                      })
+                                    }
+                                    className="rounded border-slate-300 text-teal-700"
+                                  />
+                                  <span>Enabled</span>
+                                </label>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setOutboundDraft((prev) => ({
+                                      ...prev,
+                                      activeProvider: providerId,
+                                    }));
+                                    setSettingsSavedNotice(null);
+                                  }}
+                                  className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer ${
+                                    isDefault
+                                      ? 'border-teal-700 bg-teal-700 text-white'
+                                      : 'border-white/80 bg-white/70 text-slate-700 hover:bg-white'
+                                  }`}
+                                >
+                                  {isDefault ? 'Default Outbound' : 'Set as Default'}
+                                </button>
+                              </div>
+                            </div>
+
+                            <div className={`rounded-xl border px-3 py-2 text-xs leading-relaxed ${categoryAccent}`}>
+                              {meta.suggestion}
+                            </div>
+
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                              <div>
+                                <label
+                                  htmlFor={`outbound-url-${providerId}`}
+                                  className="block text-[11px] font-semibold text-slate-700 mb-1"
+                                >
+                                  {providerId === 'gemini'
+                                    ? 'Custom Proxy Endpoint URL (optional)'
+                                    : 'Adapter Endpoint URL'}
+                                </label>
+                                <input
+                                  id={`outbound-url-${providerId}`}
+                                  type="text"
+                                  value={cfg.endpointUrl}
+                                  onChange={(e) =>
+                                    updateOutboundProviderDraft(providerId, {
+                                      endpointUrl: e.target.value,
+                                    })
+                                  }
+                                  placeholder={meta.endpointPlaceholder}
+                                  className="w-full rounded-xl glass-input px-3 py-2 text-xs font-mono"
+                                />
+                              </div>
+
+                              <div>
+                                <label
+                                  htmlFor={`outbound-model-${providerId}`}
+                                  className="block text-[11px] font-semibold text-slate-700 mb-1"
+                                >
+                                  Model Name
+                                </label>
+                                <input
+                                  id={`outbound-model-${providerId}`}
+                                  type="text"
+                                  value={cfg.model}
+                                  onChange={(e) =>
+                                    updateOutboundProviderDraft(providerId, {
+                                      model: e.target.value,
+                                    })
+                                  }
+                                  placeholder={meta.defaultModel}
+                                  className="w-full rounded-xl glass-input px-3 py-2 text-xs font-mono"
+                                />
+                              </div>
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="text-[11px] text-slate-500 mr-1">Presets:</span>
+                              {meta.recommendedModels.map((presetModel) => (
+                                <button
+                                  key={presetModel}
+                                  type="button"
+                                  onClick={() =>
+                                    updateOutboundProviderDraft(providerId, {
+                                      model: presetModel,
+                                    })
+                                  }
+                                  className={`px-2 py-0.5 rounded-md border text-[11px] font-mono cursor-pointer ${
+                                    cfg.model === presetModel
+                                      ? 'border-teal-700/75 bg-teal-50/85 text-teal-950 font-semibold'
+                                      : 'border-white/75 bg-white/55 text-slate-600 hover:bg-white/85'
+                                  }`}
+                                >
+                                  {presetModel}
+                                </button>
+                              ))}
+                            </div>
+
+                            {providerId === 'gemini' && (
+                              <label className="inline-flex items-center gap-2 text-xs text-slate-800 cursor-pointer select-none">
+                                <input
+                                  type="checkbox"
+                                  checked={cfg.useSearchGrounding !== false}
+                                  onChange={(e) =>
+                                    updateOutboundProviderDraft('gemini', {
+                                      useSearchGrounding: e.target.checked,
+                                    })
+                                  }
+                                  className="rounded border-slate-300 text-teal-700"
+                                />
+                                <span>
+                                  Enable live Google Search grounding for real-time schedules, rules, and solutions
+                                </span>
+                              </label>
+                            )}
+
+                            {meta.supportsTransientSessionKey && (
+                              <div>
+                                <label
+                                  htmlFor={`outbound-key-${providerId}`}
+                                  className="block text-[11px] font-semibold text-slate-700 mb-1"
+                                >
+                                  {meta.sessionKeyLabel}
+                                </label>
+                                <input
+                                  id={`outbound-key-${providerId}`}
+                                  type="password"
+                                  autoComplete="off"
+                                  value={sessionProviderKeys[providerId] ?? ''}
+                                  onChange={(e) =>
+                                    setSessionProviderKeys((prev) => ({
+                                      ...prev,
+                                      [providerId]: e.target.value,
+                                    }))
+                                  }
+                                  placeholder={`Optional memory-only key for testing ${meta.name}`}
+                                  className="w-full rounded-xl glass-input px-3 py-2 text-xs font-mono"
+                                />
+                              </div>
+                            )}
+
+                            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                              <button
+                                type="button"
+                                disabled={isTesting}
+                                onClick={() => void handleTestOutboundAdapter(providerId)}
+                                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-slate-900 bg-white/80 hover:bg-white border border-white/90 rounded-lg cursor-pointer"
+                              >
+                                <RefreshCw
+                                  className={`w-3.5 h-3.5 ${isTesting ? 'animate-spin' : ''}`}
+                                  aria-hidden="true"
+                                />
+                                <span>
+                                  {isTesting
+                                    ? `Testing ${meta.name} Adapter...`
+                                    : `Test ${meta.name} Adapter`}
+                                </span>
+                              </button>
+
+                              {testResult && (
+                                <div
+                                  className={`text-xs font-medium flex-1 min-w-[200px] ${
+                                    testResult.ok ? 'text-teal-800' : 'text-red-700'
+                                  }`}
+                                >
+                                  <span>{testResult.message}</span>
+                                  {testResult.sampleOutput && (
+                                    <span className="ml-2 font-mono text-[11px] text-slate-600">
+                                      [{testResult.sampleOutput}]
+                                    </span>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
                     </div>
                   </div>
 
-                  <div className="flex justify-end">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    {settingsSavedNotice ? (
+                      <span className="text-xs font-medium text-teal-800">
+                        {settingsSavedNotice}
+                      </span>
+                    ) : (
+                      <span />
+                    )}
                     <button
                       type="submit"
                       disabled={savingVault}
@@ -2834,6 +3155,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
       {/* Corner "Profile Update" Modal */}
       {showProfileUpdateModal && (
         <ProfileUpdateModal
+          token={token}
           profile={payload.profile}
           localLlmConfig={payload.localLlmConfig}
           saving={savingVault}
@@ -2849,7 +3171,8 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
           challenge={activeChallenge}
           profile={payload.profile}
           localLlmConfig={payload.localLlmConfig}
-          fableConfig={payload.fableConfig}
+          outboundProviders={normalizedOutbound}
+          sessionProviderKeys={sessionProviderKeys}
           initialGoalNote={escalationModalState.goalNote}
           initialPreparedDraft={escalationModalState.preparedDraft ?? null}
           onClose={() => setEscalationModalState(null)}

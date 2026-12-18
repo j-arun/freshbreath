@@ -52,6 +52,7 @@ export type AnswerValue = string | string[] | Record<string, string>;
 
 export interface CustomProfileFact {
   id: string;
+  section?: string;
   label: string;
   value: string;
   privacyPolicy: PrivacyPolicy;

@@ -5,11 +5,12 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { resolveOutboundAdapter } from './server/outboundAdapters';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const PORT = Number(process.env.PORT) || 3000;
+const PORT = Number(process.env.PORT) || 8001;
 const VAULT_DIR = path.resolve(__dirname, 'data', 'vaults');
 fs.mkdirSync(VAULT_DIR, { recursive: true });
 
@@ -93,26 +94,6 @@ function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunctio
   req.authUsername = entry.username;
   req.authToken = token;
   next();
-}
-
-function isDisallowedExternalHost(hostname: string): boolean {
-  const lower = hostname.toLowerCase();
-  if (
-    lower === 'localhost' ||
-    lower === '127.0.0.1' ||
-    lower === '::1' ||
-    lower === '0.0.0.0' ||
-    lower.endsWith('.local') ||
-    lower.startsWith('169.254.') ||
-    lower.startsWith('10.') ||
-    lower.startsWith('192.168.')
-  ) {
-    return true;
-  }
-  if (/^172\.(1[6-9]|2\d|3[0-1])\./.test(lower)) {
-    return true;
-  }
-  return false;
 }
 
 async function startServer() {
@@ -357,14 +338,49 @@ async function startServer() {
     }
   });
 
-  // Tier 2 Outbound Escalation Gateway (Public Llama Only)
+  // Adapter Diagnostics Endpoint — tests Gemini (@google/genai), Anthropic Claude (/v1/messages), or Fable (OpenAI-compatible)
+  app.post('/api/gateway/test-adapter', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const { provider, config, apiKey } = req.body ?? {};
+      const adapter = resolveOutboundAdapter(provider);
+      const cfg = typeof config === 'object' && config !== null ? config : {};
+
+      const result = await adapter.testConnection({
+        endpointUrl: typeof cfg.endpointUrl === 'string' ? cfg.endpointUrl : undefined,
+        model: typeof cfg.model === 'string' ? cfg.model : undefined,
+        useSearchGrounding:
+          typeof cfg.useSearchGrounding === 'boolean' ? cfg.useSearchGrounding : true,
+        apiKey:
+          adapter.providerId === 'gemini'
+            ? undefined
+            : typeof apiKey === 'string'
+              ? apiKey
+              : undefined,
+      });
+
+      res.status(result.ok ? 200 : 400).json(result);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Outbound adapter test failed.';
+      res.status(400).json({ ok: false, message });
+    }
+  });
+
+  // Tier 2 Outbound Escalation Gateway (Gemini, Anthropic Claude, or Fable)
   // Requires Man-in-the-Middle prompt approval AND vault passphrase key verification.
-  // Strict literal pass-through: sends ONLY exactPrompt with zero hidden profile additions and never calls Gemini or Claude.
+  // Strict literal pass-through: sends ONLY exactPrompt with zero hidden profile additions.
   app.post('/api/gateway/escalate', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
     try {
       const username = req.authUsername;
-      const { provider, passphrase, exactPrompt, mitmApproved, publicLlamaConfig, fableConfig } =
-        req.body ?? {};
+      const {
+        provider,
+        passphrase,
+        exactPrompt,
+        mitmApproved,
+        providerConfig,
+        publicLlamaConfig,
+        fableConfig,
+        apiKey,
+      } = req.body ?? {};
 
       if (!username) {
         res.status(401).json({ error: 'Authentication required.' });
@@ -372,13 +388,13 @@ async function startServer() {
       }
       if (mitmApproved !== true) {
         res.status(400).json({
-          error: 'Man-in-the-Middle prompt review approval is required before sending to Public Llama.',
+          error: 'Man-in-the-Middle prompt review approval is required before escalating.',
         });
         return;
       }
       if (typeof passphrase !== 'string' || !passphrase.trim()) {
         res.status(401).json({
-          error: 'Your vault passphrase key must be entered to authorize any escalation to Public Llama. No data was sent.',
+          error: 'Your vault passphrase key must be entered to authorize any outbound escalation. No data was sent.',
         });
         return;
       }
@@ -396,17 +412,12 @@ async function startServer() {
       const matches2 = verifySecret(trimmedPassphrase, record.passphrase2Salt, record.passphrase2Hash);
       if (!matches1 && !matches2) {
         res.status(401).json({
-          error: 'Invalid vault passphrase key. Escalation to Public Llama was blocked and no data was sent.',
+          error: 'Invalid vault passphrase key. Escalation was blocked and no data was sent.',
         });
         return;
       }
 
-      if (provider !== 'public-llama' && provider !== 'fable') {
-        res.status(400).json({
-          error: 'Only Public Llama escalation is permitted. Gemini and Anthropic Claude are disabled.',
-        });
-        return;
-      }
+      const adapter = resolveOutboundAdapter(provider);
 
       if (typeof exactPrompt !== 'string' || exactPrompt.trim().length < 8) {
         res.status(400).json({ error: 'A reviewed outbound prompt is required before escalation.' });
@@ -417,75 +428,40 @@ async function startServer() {
         return;
       }
 
-      const cfg = publicLlamaConfig ?? fableConfig ?? {};
-      const endpointUrl = typeof cfg?.endpointUrl === 'string' ? cfg.endpointUrl.trim() : '';
-      const model =
-        typeof cfg?.model === 'string' && cfg.model.trim()
-          ? cfg.model.trim()
-          : 'llama-3.3-70b-instruct';
-      const apiKey = typeof cfg?.apiKey === 'string' ? cfg.apiKey.trim() : '';
+      const rawCfg = providerConfig ?? publicLlamaConfig ?? fableConfig ?? {};
+      const cfg = typeof rawCfg === 'object' && rawCfg !== null ? rawCfg : {};
+      const resolvedSessionKey =
+        adapter.providerId === 'gemini'
+          ? undefined
+          : typeof apiKey === 'string' && apiKey.trim()
+            ? apiKey.trim()
+            : typeof cfg.apiKey === 'string' && cfg.apiKey.trim()
+              ? cfg.apiKey.trim()
+              : undefined;
 
-      if (!endpointUrl) {
-        res.status(400).json({
-          error: 'Public Llama endpoint URL is not configured yet. Configure your Public Llama URL in Settings before escalating. No data was sent.',
-        });
-        return;
-      }
+      const result = await adapter.sendPrompt(
+        {
+          endpointUrl: typeof cfg.endpointUrl === 'string' ? cfg.endpointUrl : undefined,
+          model: typeof cfg.model === 'string' ? cfg.model : undefined,
+          useSearchGrounding:
+            typeof cfg.useSearchGrounding === 'boolean' ? cfg.useSearchGrounding : true,
+          apiKey: resolvedSessionKey,
+        },
+        exactPrompt,
+      );
 
-      let parsedUrl: URL;
-      try {
-        parsedUrl = new URL(endpointUrl);
-      } catch {
-        res.status(400).json({ error: 'Invalid Public Llama endpoint URL.' });
-        return;
-      }
-
-      if (
-        (parsedUrl.protocol !== 'https:' && parsedUrl.protocol !== 'http:') ||
-        isDisallowedExternalHost(parsedUrl.hostname)
-      ) {
-        res.status(400).json({
-          error: 'Public Llama endpoint must be a valid external public HTTP/HTTPS URL.',
-        });
-        return;
-      }
-
-      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-      if (apiKey) {
-        headers.Authorization = `Bearer ${apiKey}`;
-      }
-
-      const upstream = await fetch(parsedUrl.toString(), {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({
-          model,
-          messages: [{ role: 'user', content: exactPrompt }],
-        }),
-      });
-
-      if (!upstream.ok) {
-        const errText = await upstream.text().catch(() => '');
-        res.status(upstream.status).json({
-          error: `Public Llama endpoint returned HTTP ${upstream.status}${errText ? `: ${errText.slice(0, 200)}` : ''}`,
-        });
-        return;
-      }
-
-      const json = (await upstream.json()) as {
-        choices?: Array<{ message?: { content?: string } }>;
-        text?: string;
-        response?: string;
-      };
-      const text = json.choices?.[0]?.message?.content ?? json.text ?? json.response ?? '';
-      res.json({
-        provider: 'public-llama',
-        text: text.trim(),
-        groundingLinks: [],
-      });
+      res.json(result);
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Outbound gateway request failed.';
-      res.status(500).json({ error: message });
+      const status =
+        message.includes('not configured') ||
+        message.includes('Invalid') ||
+        message.includes('required') ||
+        message.includes('valid public') ||
+        message.includes('Unsupported')
+          ? 400
+          : 500;
+      res.status(status).json({ error: message });
     }
   });
 

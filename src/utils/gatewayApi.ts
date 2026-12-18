@@ -1,4 +1,9 @@
-import { FableConfig, GroundingLink } from '../types/planner';
+import {
+  AdapterTestResult,
+  GroundingLink,
+  OutboundProviderEndpointConfig,
+  OutboundProviderId,
+} from '../types/planner';
 import { WrappedVaultBlob } from './vaultCrypto';
 
 export interface VaultStatusResponse {
@@ -135,16 +140,58 @@ export async function verifyPassphraseOnServer(token: string, passphrase: string
   }
 }
 
+export async function testOutboundAdapter(
+  token: string,
+  params: {
+    provider: OutboundProviderId;
+    config: OutboundProviderEndpointConfig;
+    apiKey?: string;
+  },
+): Promise<AdapterTestResult> {
+  const res = await fetch('/api/gateway/test-adapter', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({
+      provider: params.provider,
+      config: {
+        endpointUrl: params.config.endpointUrl,
+        model: params.config.model,
+        useSearchGrounding: params.config.useSearchGrounding,
+      },
+      apiKey: params.apiKey?.trim() || undefined,
+    }),
+  });
+  const data = (await res.json()) as Partial<AdapterTestResult> & { error?: string };
+  if (!res.ok && !data.message) {
+    throw new Error(data.error || `Failed to test ${params.provider} adapter.`);
+  }
+  return {
+    ok: Boolean(data.ok),
+    provider: data.provider ?? params.provider,
+    adapter: data.adapter ?? params.provider,
+    model: data.model ?? params.config.model,
+    latencyMs: data.latencyMs ?? 0,
+    message: data.message ?? data.error ?? 'Adapter test completed.',
+    sampleOutput: data.sampleOutput,
+  };
+}
+
 export async function escalateToSuperiorThought(
   token: string,
   params: {
+    provider: OutboundProviderId;
     passphrase: string;
     exactPrompt: string;
     mitmApproved: boolean;
-    publicLlamaConfig: FableConfig & { apiKey?: string };
+    providerConfig: OutboundProviderEndpointConfig;
+    apiKey?: string;
   },
 ): Promise<{
-  provider: 'public-llama';
+  provider: OutboundProviderId;
+  adapter: string;
   text: string;
   groundingLinks: GroundingLink[];
 }> {
@@ -155,24 +202,31 @@ export async function escalateToSuperiorThought(
       Authorization: `Bearer ${token}`,
     },
     body: JSON.stringify({
-      provider: 'public-llama',
+      provider: params.provider,
       passphrase: params.passphrase,
       exactPrompt: params.exactPrompt,
       mitmApproved: params.mitmApproved,
-      publicLlamaConfig: params.publicLlamaConfig,
+      providerConfig: {
+        endpointUrl: params.providerConfig.endpointUrl,
+        model: params.providerConfig.model,
+        useSearchGrounding: params.providerConfig.useSearchGrounding,
+      },
+      apiKey: params.apiKey?.trim() || undefined,
     }),
   });
   const data = (await res.json()) as {
     error?: string;
-    provider?: 'public-llama';
+    provider?: OutboundProviderId;
+    adapter?: string;
     text?: string;
     groundingLinks?: GroundingLink[];
   };
   if (!res.ok) {
-    throw new Error(data.error || 'Public Llama escalation failed.');
+    throw new Error(data.error || 'Outbound gateway escalation failed.');
   }
   return {
-    provider: data.provider ?? 'public-llama',
+    provider: data.provider ?? params.provider,
+    adapter: data.adapter ?? params.provider,
     text: data.text ?? '',
     groundingLinks: Array.isArray(data.groundingLinks) ? data.groundingLinks : [],
   };

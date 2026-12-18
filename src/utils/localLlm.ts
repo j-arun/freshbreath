@@ -1,4 +1,4 @@
-import { PROFILE_QUESTIONS } from '../data/profileQuestions';
+import { PROFILE_QUESTIONS, PROFILE_SECTIONS } from '../data/profileQuestions';
 import {
   ActionTask,
   ChallengeItem,
@@ -10,12 +10,19 @@ import {
   ThreadSummaryItem,
   ThreadSummaryRecord,
 } from '../types/planner';
-import { AnswerValue, CustomProfileFact, ProfileDraftState } from '../types/profile';
 import {
+  AnswerValue,
+  CustomProfileFact,
+  PrivacyPolicy,
+  ProfileDraftState,
+} from '../types/profile';
+import {
+  buildFullVaultStateForUpgrade,
   buildPrivateLocalPromptContext,
   buildScrubbedEscalationDraft,
   formatAnswerValue,
 } from './profileContext';
+import { formatProviderDisplayName } from './outboundProviders';
 
 function normalizeBaseUrl(raw: string): string {
   return raw.trim().replace(/\/+$/, '');
@@ -501,18 +508,18 @@ export async function draftSanitizedEscalationLocally(
   const fullThreadContext = buildFullThreadContextSummary(challenge);
 
   const locationRule = includeLiveLocations
-    ? '- KEEP public city, town, state, and route/place names (e.g., Varanasi, Kumudipundi, Chennai) so Public Llama has real-world geographic context.'
+    ? '- KEEP public city, town, state, and route/place names (e.g., Varanasi, Kumudipundi, Chennai) so the outbound provider has real-world geographic context.'
     : '- Generalize city/town names into broad regional descriptions without naming exact cities.';
 
   const systemPrompt = `You are Fresh Breath's Privacy Wall & Escalation Architect running inside the user's Local Private LLM.
-Your job is to inspect the ENTIRE thread context and the user's private profile, explain clearly WHY escalating to Public Llama is useful right now, and draft a complete, ready-to-post outbound prompt that contains ZERO sensitive PII.
+Your job is to inspect the ENTIRE thread context and the user's private profile, explain clearly WHY escalating to an external provider (Gemini, Anthropic Claude, or Fable) is useful right now, and draft a complete, ready-to-post outbound prompt that contains ZERO sensitive PII.
 STRICTLY REMOVE or GENERALIZE:
 - Names, aliases, exact salary, exact rent/deposit figures, sibling/family counts, employer names, health notes, exact street addresses, and personal document numbers.
 ${locationRule}
 Respond ONLY with valid JSON:
 {
-  "whyEscalate": "1-2 sentences explaining what broader synthesis or external info this escalation to Public Llama will fetch based on the entire thread",
-  "sanitizedPrompt": "The clean, complete, anonymous outbound prompt ready to send to Public Llama (grounded in the full thread and live locations if allowed)",
+  "whyEscalate": "1-2 sentences explaining what broader synthesis, real-time lookup, or analytical breakdown this escalation will fetch based on the entire thread",
+  "sanitizedPrompt": "The clean, complete, anonymous outbound prompt ready to send (grounded in the full thread and live locations if allowed)",
   "redactedFields": ["List of personal/sensitive items stripped or generalized"]
 }`;
 
@@ -535,7 +542,7 @@ Explain why to escalate and draft the cleanest zero-PII outbound prompt.`;
   return {
     whyEscalate:
       parsed.whyEscalate?.trim() ||
-      'Use live web search across the relevant locations and current real-world constraints in this thread to get concrete, up-to-date options.',
+      'Use an outbound provider across the relevant locations and current real-world constraints in this thread to get concrete, up-to-date options.',
     sanitizedPrompt: parsed.sanitizedPrompt || specificQuestion,
     redactedFields: Array.isArray(parsed.redactedFields) ? parsed.redactedFields : [],
   };
@@ -579,12 +586,12 @@ export async function prepareEscalationDraftLocally(
     return {
       cacheKey,
       whyEscalate: includeLiveLocations
-        ? 'Synthesized the full thread context while keeping public city/location names so Public Llama can provide accurate route, rule, and regional guidance.'
+        ? 'Synthesized the full thread context while keeping public city/location names so the selected outbound provider (Gemini, Anthropic Claude, or Fable) can provide accurate route, rule, and analytical guidance.'
         : 'Synthesized the full thread context with city names generalized into broad regional tiers.',
       sanitizedPrompt: `${steerPrefix}${fallback.promptText}`,
       redactedFields: fallback.redactions.map((r) => `${r.field}: ${r.action}`),
       includeLiveLocations,
-      notice: `${err instanceof Error ? err.message : 'Local Private LLM is offline.'} Built the PII-scrubbed prompt from your full thread locally so you can review, edit, approve, and unlock with your passphrase key before anything goes to Public Llama.`,
+      notice: `${err instanceof Error ? err.message : 'Local Private LLM is offline.'} Built the PII-scrubbed prompt from your full thread locally so you can review, edit, approve, and unlock with your passphrase key before anything goes outbound.`,
       durationSeconds: Math.max(1, Math.round((Date.now() - startedAt) / 1000)),
     };
   }
@@ -661,10 +668,435 @@ Consolidate privately with the user's profile and return the next bubble.`;
   };
 }
 
+export interface CustomFactUpdateItem {
+  id: string;
+  section: string;
+  label: string;
+  previousValue: string;
+  value: string;
+  privacyPolicy: PrivacyPolicy;
+}
+
 export interface ParsedProfileUpgrade {
   summary: string;
+  matchedSections: string[];
+  maintenanceNote: string;
   answerUpdates: Record<string, AnswerValue>;
+  updatedCustomFacts: CustomFactUpdateItem[];
   newCustomFacts: CustomProfileFact[];
+  notice?: string | null;
+}
+
+const MULTI_TOPIC_TEXT_FIELDS = new Set([
+  'eating_habits',
+  'sleeping_quality',
+  'health_climate_notes',
+  'places_lived',
+  'financial_commitments',
+]);
+
+function splitClauses(value: string): string[] {
+  return value
+    .split(/[;\n]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+function mergeVaultTextField(
+  existingRaw: string,
+  incomingClause: string,
+  aspectPattern?: RegExp,
+): string {
+  const cleanIncoming = incomingClause.trim().replace(/[.;]+$/, '').trim();
+  if (!cleanIncoming) return existingRaw.trim();
+  const cleanExisting = existingRaw.trim();
+  if (!cleanExisting) return cleanIncoming;
+
+  const existingClauses = splitClauses(cleanExisting);
+  const incomingLower = cleanIncoming.toLowerCase();
+
+  // If the exact clause is already captured, keep cleanly
+  if (existingClauses.some((c) => c.toLowerCase() === incomingLower)) {
+    return cleanExisting;
+  }
+
+  if (aspectPattern) {
+    let replaced = false;
+    const updated = existingClauses.map((clause) => {
+      if (!replaced && aspectPattern.test(clause.toLowerCase())) {
+        replaced = true;
+        return cleanIncoming;
+      }
+      return clause;
+    });
+    if (replaced) {
+      return updated.join('; ');
+    }
+  }
+
+  return `${existingClauses.join('; ')}; ${cleanIncoming}`;
+}
+
+function reconcileLlmAnswerMaintenance(
+  questionId: string,
+  currentVal: AnswerValue | undefined,
+  llmNextVal: AnswerValue,
+): AnswerValue {
+  if (!MULTI_TOPIC_TEXT_FIELDS.has(questionId)) return llmNextVal;
+  if (typeof llmNextVal !== 'string') return llmNextVal;
+
+  const prevStr = formatAnswerValue(currentVal);
+  if (!prevStr) return llmNextVal.trim();
+
+  const nextStr = llmNextVal.trim();
+  if (!nextStr) return prevStr;
+
+  const prevClauses = splitClauses(prevStr);
+  const nextLower = nextStr.toLowerCase();
+
+  // Preserve unrelated prior clauses if a smaller local model accidentally omitted them
+  const preservedUnrelated = prevClauses.filter((clause) => {
+    const clauseWords = clause
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+      .filter((w) => w.length >= 4);
+    if (clauseWords.length === 0) return false;
+    const overlapCount = clauseWords.filter((w) => nextLower.includes(w)).length;
+    return overlapCount === 0;
+  });
+
+  if (preservedUnrelated.length === 0) {
+    return nextStr;
+  }
+
+  return `${preservedUnrelated.join('; ')}; ${nextStr}`;
+}
+
+function extractRequestClauses(text: string): string[] {
+  const normalized = text
+    .replace(/\band also\b/gi, ';')
+    .replace(/\balso\b/gi, ';')
+    .replace(/[\n;]+/g, ';')
+    .replace(/\.\s+(?=[A-Za-z])/g, ';');
+  const rawParts = normalized
+    .split(';')
+    .map((p) => p.trim())
+    .filter(Boolean);
+  return rawParts.length > 0 ? rawParts : [text.trim()];
+}
+
+function inferAutoCategorizedProfileUpgrade(
+  currentProfile: ProfileDraftState,
+  upgradeRequestText: string,
+  notice: string | null = null,
+): ParsedProfileUpgrade {
+  const clauses = extractRequestClauses(upgradeRequestText);
+  const answerUpdates: Record<string, AnswerValue> = {};
+  const workingCustom = currentProfile.customFacts.map((f) => ({ ...f }));
+  const updatedFactMap = new Map<string, CustomFactUpdateItem>();
+  const newCustomFacts: CustomProfileFact[] = [];
+  const matchedSections = new Set<string>();
+  const maintenanceActions: string[] = [];
+
+  const sectionTitleById = new Map(PROFILE_SECTIONS.map((s) => [s.id, s.title]));
+  const questionById = new Map(PROFILE_QUESTIONS.map((q) => [q.id, q]));
+
+  const getWorkingAnswer = (qId: string): string => {
+    if (answerUpdates[qId] !== undefined) {
+      return formatAnswerValue(answerUpdates[qId]);
+    }
+    return formatAnswerValue(currentProfile.answers[qId]);
+  };
+
+  const applyFieldMerge = (
+    qId: string,
+    formattedClause: string,
+    aspectPattern: RegExp | undefined,
+    actionDesc: string,
+  ) => {
+    const prev = getWorkingAnswer(qId);
+    const merged = mergeVaultTextField(prev, formattedClause, aspectPattern);
+    if (merged !== prev) {
+      answerUpdates[qId] = merged;
+      const q = questionById.get(qId);
+      const secTitle = q ? sectionTitleById.get(q.section) : undefined;
+      if (secTitle) matchedSections.add(secTitle);
+      maintenanceActions.push(actionDesc);
+    }
+  };
+
+  const upsertMatchingCustomFact = (
+    matchPattern: RegExp,
+    targetSection: string,
+    targetLabel: string,
+    newValue: string,
+    aspectPattern: RegExp | undefined,
+    createIfMissing: boolean,
+  ) => {
+    matchedSections.add(targetSection);
+    const existingIdx = workingCustom.findIndex(
+      (f) =>
+        matchPattern.test(`${f.section ?? ''} ${f.label} ${f.value}`.toLowerCase()) ||
+        ((f.section ?? '').trim().toLowerCase() === targetSection.toLowerCase() &&
+          f.label.trim().toLowerCase() === targetLabel.toLowerCase()),
+    );
+
+    if (existingIdx !== -1) {
+      const target = workingCustom[existingIdx];
+      const originalSnapshot = currentProfile.customFacts.find((f) => f.id === target.id);
+      const mergedVal = mergeVaultTextField(target.value, newValue, aspectPattern);
+      workingCustom[existingIdx] = { ...target, value: mergedVal };
+      updatedFactMap.set(target.id, {
+        id: target.id,
+        section: target.section || targetSection,
+        label: target.label,
+        previousValue: originalSnapshot?.value ?? target.value,
+        value: mergedVal,
+        privacyPolicy: target.privacyPolicy,
+      });
+      maintenanceActions.push(`Updated existing "${target.label}" under ${target.section || targetSection}`);
+      return;
+    }
+
+    if (createIfMissing) {
+      const pendingNewIdx = newCustomFacts.findIndex(
+        (f) =>
+          (f.section || '').toLowerCase() === targetSection.toLowerCase() &&
+          f.label.toLowerCase() === targetLabel.toLowerCase(),
+      );
+      if (pendingNewIdx !== -1) {
+        newCustomFacts[pendingNewIdx] = {
+          ...newCustomFacts[pendingNewIdx],
+          value: mergeVaultTextField(newCustomFacts[pendingNewIdx].value, newValue, aspectPattern),
+        };
+      } else {
+        newCustomFacts.push({
+          id: `custom-${Date.now()}-${newCustomFacts.length}`,
+          section: targetSection,
+          label: targetLabel,
+          value: newValue,
+          privacyPolicy: 'private_only',
+        });
+        maintenanceActions.push(`Added "${targetLabel}" under ${targetSection}`);
+      }
+    }
+  };
+
+  for (const rawClause of clauses) {
+    const clause = rawClause.trim();
+    if (!clause) continue;
+    const lower = clause.toLowerCase();
+    let handled = false;
+
+    // 1. Water / Hydration intake -> matches Eating Habits AND Health & Climate (+ any hydration custom facts)
+    if (
+      /\b(water|hydration|hydrate|dehydrated|fluid|fluids|liters|litres|glasses)\b/.test(lower) ||
+      (/\bintaker\b/.test(lower) && /\bwater\b/.test(lower))
+    ) {
+      const waterPattern = /\b(water|hydration|hydrate|dehydrated|fluid|liters|litres)\b/i;
+      const isPoor = /\b(poor|low|less|little|rarely|forget|hardly|bad|weak|insufficient)\b/.test(lower);
+      const isGood = /\b(good|great|high|strong|plenty|well|enough|3l|4l|2l)\b/.test(lower);
+      const normalizedEatingNote = isPoor
+        ? `Low daily water intake (${clause})`
+        : isGood
+          ? `Good daily water intake (${clause})`
+          : clause;
+      const normalizedHealthNote = isPoor
+        ? 'Hydration habit: low water intake (needs daily hydration reminders during travel/heat)'
+        : isGood
+          ? 'Hydration habit: consistent daily water intake'
+          : `Hydration note: ${clause}`;
+
+      applyFieldMerge(
+        'eating_habits',
+        normalizedEatingNote,
+        waterPattern,
+        'Merged hydration detail into Eating Habits (Q19)',
+      );
+      applyFieldMerge(
+        'health_climate_notes',
+        normalizedHealthNote,
+        waterPattern,
+        'Updated Health & Climate notes (Q18) with hydration context',
+      );
+      upsertMatchingCustomFact(
+        waterPattern,
+        'Health, Habits & Climate',
+        'Hydration Habit',
+        normalizedEatingNote,
+        waterPattern,
+        false,
+      );
+      handled = true;
+    }
+
+    // 2. Protein / Macronutrients / Nutrition -> matches Eating Habits AND Fitness & Daily Routine
+    if (
+      /\b(protein|macros|macronutrient|carbs|carbohydrate|fiber|fibre|vitamin|vitamins|iron|calcium|omega|creatine|supplement|nutrition)\b/.test(
+        lower,
+      )
+    ) {
+      const proteinPattern = /\b(protein|macros|macronutrient|nutrition|supplement)\b/i;
+      const isGood = /\b(good|very good|high|strong|plenty|rich|adequate|sufficient|great)\b/.test(lower);
+      const isLow = /\b(poor|low|deficient|lacking|little|insufficient|weak)\b/.test(lower);
+      const normalizedProteinNote = isGood
+        ? `Strong daily protein intake (${clause})`
+        : isLow
+          ? `Low daily protein intake (${clause})`
+          : clause;
+
+      applyFieldMerge(
+        'eating_habits',
+        normalizedProteinNote,
+        proteinPattern,
+        'Merged protein/nutrition detail into Eating Habits (Q19)',
+      );
+      upsertMatchingCustomFact(
+        /\b(protein|nutrition|macro|fitness|workout|diet)\b/i,
+        'Fitness & Daily Routine',
+        'Nutrition & Protein Intake',
+        normalizedProteinNote,
+        proteinPattern,
+        true,
+      );
+      handled = true;
+    }
+
+    // 3. General Eating Habits / Diet / Meals
+    if (
+      /\b(vegetarian|vegan|non-veg|non veg|eggetarian|pescatarian|diet|eat|eating|food|meal|meals|breakfast|lunch|dinner|fasting|gluten|lactose|caffeine|tea|coffee|sugar|spicy|oily)\b/.test(
+        lower,
+      )
+    ) {
+      const dietPattern = /\b(vegetarian|vegan|non-veg|non veg|eggetarian|pescatarian|home-cooked|diet)\b/i;
+      applyFieldMerge(
+        'eating_habits',
+        clause,
+        dietPattern,
+        'Updated dietary preference in Eating Habits (Q19) while preserving existing habits',
+      );
+      handled = true;
+    }
+
+    // 4. Sleeping Quality / Rest
+    if (
+      /\b(sleep|sleeping|bedtime|wake up|waking|insomnia|nap|naps|snoring|snore|night owl|early bird|rest|mattress|pillow|hours of sleep)\b/.test(
+        lower,
+      )
+    ) {
+      const sleepPattern = /\b(sleep|bedtime|wake|insomnia|hours)\b/i;
+      applyFieldMerge(
+        'sleeping_quality',
+        clause,
+        sleepPattern,
+        'Updated Sleeping Quality (Q20) while preserving existing rest context',
+      );
+      upsertMatchingCustomFact(
+        /\b(sleep|rest|bedtime|insomnia)\b/i,
+        'Health, Habits & Climate',
+        'Sleep Routine',
+        clause,
+        sleepPattern,
+        false,
+      );
+      handled = true;
+    }
+
+    // 5. Health & Climate Sensitivities
+    if (
+      /\b(dust|humid|humidity|heat|cold|allergy|allergies|asthma|migraine|back pain|knee|health|medical|bp|blood pressure|diabetes|thyroid|sinus)\b/.test(
+        lower,
+      )
+    ) {
+      applyFieldMerge(
+        'health_climate_notes',
+        clause,
+        undefined,
+        'Updated Health & Climate notes (Q18)',
+      );
+      handled = true;
+    }
+
+    // 6. Fitness & Daily Routine
+    if (
+      /\b(gym|workout|exercise|run|running|walk|walking|yoga|meditation|fitness|sport|swim|steps|cardio|strength)\b/.test(
+        lower,
+      )
+    ) {
+      upsertMatchingCustomFact(
+        /\b(gym|workout|exercise|yoga|fitness|routine)\b/i,
+        'Fitness & Daily Routine',
+        'Exercise & Daily Routine',
+        clause,
+        /\b(gym|workout|exercise|yoga|run|walk|cardio)\b/i,
+        true,
+      );
+      handled = true;
+    }
+
+    if (handled) continue;
+
+    // 7. Match against any existing Custom Facts by section/label/value keywords
+    const clauseKeywords = lower.split(/[^a-z0-9]+/).filter((w) => w.length >= 4);
+    const matchedFact = workingCustom.find((fact) => {
+      const hay = `${fact.section ?? ''} ${fact.label} ${fact.value}`.toLowerCase();
+      return clauseKeywords.some((kw) => hay.includes(kw));
+    });
+
+    if (matchedFact) {
+      upsertMatchingCustomFact(
+        new RegExp(matchedFact.label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'),
+        matchedFact.section || 'Lifestyle & Personal Preferences',
+        matchedFact.label,
+        clause,
+        undefined,
+        false,
+      );
+      continue;
+    }
+
+    // 8. Auto-categorize into an appropriate custom section
+    let section = 'Lifestyle & Personal Preferences';
+    let label = 'Personal Preference';
+    if (/\b(hobby|hobbies|music|reading|books|gaming|travel|photography|garden|cook|cooking)\b/.test(lower)) {
+      section = 'Hobbies & Interests';
+      label = 'Personal Interest';
+    } else if (/\b(pet|dog|cat|bird|fish)\b/.test(lower)) {
+      section = 'Household & Pets';
+      label = 'Pet / Care Detail';
+    } else if (/\b(language|languages|speak|tamil|hindi|english|telugu|kannada|malayalam)\b/.test(lower)) {
+      section = 'Languages & Communication';
+      label = 'Spoken Languages';
+    }
+
+    upsertMatchingCustomFact(
+      new RegExp(label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'),
+      section,
+      label,
+      clause,
+      undefined,
+      true,
+    );
+  }
+
+  const updatedCustomFacts = Array.from(updatedFactMap.values());
+  const sectionList = Array.from(matchedSections);
+
+  return {
+    summary:
+      sectionList.length > 0
+        ? `Matched against ${sectionList.join(', ')} and maintained your existing encrypted vault facts.`
+        : 'Categorized and maintained this update in your encrypted vault.',
+    matchedSections: sectionList,
+    maintenanceNote:
+      maintenanceActions.length > 0
+        ? maintenanceActions.join(' · ')
+        : 'Merged cleanly with existing profile entries without overwriting unrelated facts.',
+    answerUpdates,
+    updatedCustomFacts,
+    newCustomFacts,
+    notice,
+  };
 }
 
 export async function parseProfileUpgradeWithLocalLlm(
@@ -672,29 +1104,43 @@ export async function parseProfileUpgradeWithLocalLlm(
   currentProfile: ProfileDraftState,
   upgradeRequestText: string,
 ): Promise<ParsedProfileUpgrade> {
-  const schemaSummary = PROFILE_QUESTIONS.map((q) => {
-    const currentVal = formatAnswerValue(currentProfile.answers[q.id]);
-    const opts = q.options ? ` | options: ${JSON.stringify(q.options)}` : '';
-    const sub = q.subFields
-      ? ` | subFields object keys: ${q.subFields.map((s) => `${s.id} (${s.options.join(' / ')})`).join('; ')}`
-      : '';
-    return `- id="${q.id}" | type="${q.inputType}" | prompt="${q.prompt}" | current="${currentVal || '(empty)'}"${opts}${sub}`;
-  }).join('\n');
+  const fullVaultState = buildFullVaultStateForUpgrade(currentProfile);
+  const sectionTitleById = new Map(PROFILE_SECTIONS.map((s) => [s.id, s.title]));
+  const questionById = new Map(PROFILE_QUESTIONS.map((q) => [q.id, q]));
 
-  const systemPrompt = `You are Fresh Breath's Local Private Profile Manager.
-The user wants to upgrade or update their encrypted personal profile using natural language.
-Match their request against the profile question IDs below. Only include fields that the user actually asked to change.
-For "multi-select" fields, return the complete updated array of strings.
-For "group-select" ("document_anchors"), return an object with keys "aadhaar", "bank", and/or "pan".
-If the user mentions a new personal fact that does not fit any existing question ID, put it in "newCustomFacts".
-Respond ONLY with valid JSON:
+  const systemPrompt = `You are Fresh Breath's Local Private Vault Custodian & Profile Maintainer.
+You have full visibility into the user's encrypted personal profile vault below (all 5 core sections, all 20 structured fields with their CURRENT values, and all existing custom facts).
+The user will abruptly share new information, habits, preferences, or life updates in natural language (for example: "I'm a poor water intaker", "I'm a very good protein intaker", "Actually I sleep 7 hours now", "I eat vegetarian food").
+
+YOUR JOB:
+1. READ THE EXISTING VAULT STATE FIRST. Understand what is already written in every section and custom fact.
+2. FIND EVERY PLACE IT MATCHES ("where and all it matches"):
+   - Determine ALL matching sections and question IDs (for example: water/hydration intake matches "eating_habits" AND "health_climate_notes" under Health, Habits & Climate, plus any hydration/nutrition custom facts; protein intake matches "eating_habits" AND any Fitness/Nutrition custom facts; sleep details match "sleeping_quality"; etc.).
+3. MAINTAIN & MERGE — NEVER DESTROY UNRELATED FACTS:
+   - When updating a text field that ALREADY contains value(s) (e.g., eating_habits = "Vegetarian food, home-cooked meals"), PRESERVE existing unrelated facts and cleanly merge or update the specific matching aspect (e.g., return "Vegetarian food, home-cooked meals; Low daily water intake").
+   - Only replace a previous clause inside a field or custom fact if the new statement specifically corrects or updates that same topic.
+4. NEVER ASK PERMISSION OR SAY A SECTION IS NOT COVERED:
+   - If the user mentions something that also warrants an existing custom fact update, include its exact "factId" in "updatedCustomFacts".
+   - If it introduces a new distinct facet outside existing fields/custom facts, add it to "newCustomFacts" with an accurate human-readable "section" (e.g. "Fitness & Daily Routine", "Eating Habits", "Sleeping Quality", "Hobbies & Interests", etc.).
+5. For "multi-select" fields, return the complete updated array of strings. For "group-select" ("document_anchors"), return an object with keys "aadhaar", "bank", and/or "pan".
+
+Respond ONLY with valid JSON matching this schema:
 {
-  "summary": "Clear 1-sentence summary of what will be updated",
+  "summary": "1 concise sentence explaining what was matched and updated in the vault",
+  "matchedSections": ["Section Name 1", "Section Name 2"],
+  "maintenanceNote": "Brief explanation of how existing facts were preserved and merged",
   "answerUpdates": {
-    "<question_id>": "updated string OR string[] OR { aadhaar, bank, pan }"
+    "<question_id>": "maintained & merged string OR string[] OR { aadhaar, bank, pan }"
   },
+  "updatedCustomFacts": [
+    {
+      "factId": "existing factId from EXISTING CUSTOM VAULT FACTS",
+      "value": "maintained & updated value"
+    }
+  ],
   "newCustomFacts": [
     {
+      "section": "Section name",
       "label": "Short label",
       "value": "Detail",
       "privacyPolicy": "private_only" | "generalize_on_escalate" | "abstract_safe"
@@ -702,45 +1148,157 @@ Respond ONLY with valid JSON:
   ]
 }`;
 
-  const userPrompt = `[PROFILE SCHEMA & CURRENT VALUES]
-${schemaSummary}
+  const userPrompt = `[CURRENT STATE OF ENCRYPTED PROFILE VAULT]
+${fullVaultState}
 
-[USER'S PROFILE UPGRADE REQUEST]
-"${upgradeRequestText}"`;
+[ABRUPT / NATURAL LANGUAGE PROFILE UPDATE FROM USER]
+"${upgradeRequestText}"
 
-  const parsed = await callLocalChatJson<{
+Inspect the entire vault above, identify every matching section, question ID, and existing custom fact, and return the maintained updates.`;
+
+  let parsed: {
     summary?: string;
+    matchedSections?: string[];
+    maintenanceNote?: string;
     answerUpdates?: Record<string, AnswerValue>;
+    updatedCustomFacts?: Array<{
+      factId: string;
+      value: string;
+    }>;
     newCustomFacts?: Array<{
+      section?: string;
       label: string;
       value: string;
-      privacyPolicy?: 'private_only' | 'generalize_on_escalate' | 'abstract_safe';
+      privacyPolicy?: PrivacyPolicy;
     }>;
-  }>(config, systemPrompt, userPrompt);
+  };
 
-  const validIds = new Set(PROFILE_QUESTIONS.map((q) => q.id));
+  try {
+    parsed = await callLocalChatJson(config, systemPrompt, userPrompt);
+  } catch (err) {
+    const reason =
+      err instanceof Error ? err.message : 'Local Private LLM unavailable.';
+    return inferAutoCategorizedProfileUpgrade(
+      currentProfile,
+      upgradeRequestText,
+      `${reason} Used Fresh Breath's local vault matcher directly in-browser to inspect your current profile, match all relevant sections, and preserve existing facts.`,
+    );
+  }
+
   const cleanUpdates: Record<string, AnswerValue> = {};
+  const matchedSectionsSet = new Set<string>(
+    Array.isArray(parsed.matchedSections)
+      ? parsed.matchedSections.filter((s): s is string => typeof s === 'string' && s.trim().length > 0).map((s) => s.trim())
+      : [],
+  );
+
   if (parsed.answerUpdates && typeof parsed.answerUpdates === 'object') {
     for (const [k, v] of Object.entries(parsed.answerUpdates)) {
-      if (validIds.has(k) && v !== undefined && v !== null) {
-        cleanUpdates[k] = v;
+      const q = questionById.get(k);
+      if (q && v !== undefined && v !== null) {
+        cleanUpdates[k] = reconcileLlmAnswerMaintenance(k, currentProfile.answers[k], v);
+        const secTitle = sectionTitleById.get(q.section);
+        if (secTitle) matchedSectionsSet.add(secTitle);
       }
     }
   }
 
-  const cleanCustom: CustomProfileFact[] = (parsed.newCustomFacts ?? [])
-    .filter((f) => f && typeof f.label === 'string' && typeof f.value === 'string' && f.label.trim() && f.value.trim())
-    .map((f, idx) => ({
+  const existingById = new Map(currentProfile.customFacts.map((f) => [f.id, f]));
+  const updatedCustomFacts: CustomFactUpdateItem[] = [];
+  for (const upd of parsed.updatedCustomFacts ?? []) {
+    if (!upd || typeof upd.factId !== 'string' || typeof upd.value !== 'string') continue;
+    const orig = existingById.get(upd.factId);
+    if (!orig || !upd.value.trim()) continue;
+    const secName = orig.section?.trim() || 'Additional Personal Facts';
+    matchedSectionsSet.add(secName);
+    updatedCustomFacts.push({
+      id: orig.id,
+      section: secName,
+      label: orig.label,
+      previousValue: orig.value,
+      value: upd.value.trim(),
+      privacyPolicy: orig.privacyPolicy,
+    });
+  }
+
+  const cleanCustom: CustomProfileFact[] = [];
+  for (const [idx, f] of (parsed.newCustomFacts ?? []).entries()) {
+    if (!f || typeof f.label !== 'string' || typeof f.value !== 'string' || !f.label.trim() || !f.value.trim()) {
+      continue;
+    }
+    const secName =
+      typeof f.section === 'string' && f.section.trim()
+        ? f.section.trim()
+        : 'Lifestyle & Personal Preferences';
+    const labelTrim = f.label.trim();
+    const valTrim = f.value.trim();
+
+    // If the LLM put an existing custom fact into newCustomFacts by label/section, convert it to an in-place maintained update
+    const matchingExisting = currentProfile.customFacts.find(
+      (ex) =>
+        (ex.section?.trim() || '').toLowerCase() === secName.toLowerCase() &&
+        ex.label.trim().toLowerCase() === labelTrim.toLowerCase(),
+    );
+    if (matchingExisting) {
+      if (!updatedCustomFacts.some((u) => u.id === matchingExisting.id)) {
+        matchedSectionsSet.add(secName);
+        updatedCustomFacts.push({
+          id: matchingExisting.id,
+          section: secName,
+          label: matchingExisting.label,
+          previousValue: matchingExisting.value,
+          value: mergeVaultTextField(matchingExisting.value, valTrim),
+          privacyPolicy: matchingExisting.privacyPolicy,
+        });
+      }
+      continue;
+    }
+
+    matchedSectionsSet.add(secName);
+    cleanCustom.push({
       id: `custom-${Date.now()}-${idx}`,
-      label: f.label.trim(),
-      value: f.value.trim(),
+      section: secName,
+      label: labelTrim,
+      value: valTrim,
       privacyPolicy: f.privacyPolicy ?? 'private_only',
-    }));
+    });
+  }
+
+  // Enrich with any missed vault cross-matches from our deterministic rules if the LLM only updated part of what matches
+  const fallbackCheck = inferAutoCategorizedProfileUpgrade(currentProfile, upgradeRequestText, null);
+  for (const [qId, fallbackVal] of Object.entries(fallbackCheck.answerUpdates)) {
+    if (cleanUpdates[qId] === undefined) {
+      cleanUpdates[qId] = fallbackVal;
+      const q = questionById.get(qId);
+      const secTitle = q ? sectionTitleById.get(q.section) : undefined;
+      if (secTitle) matchedSectionsSet.add(secTitle);
+    }
+  }
+  for (const fbFactUpd of fallbackCheck.updatedCustomFacts) {
+    if (!updatedCustomFacts.some((u) => u.id === fbFactUpd.id)) {
+      updatedCustomFacts.push(fbFactUpd);
+      matchedSectionsSet.add(fbFactUpd.section);
+    }
+  }
+
+  if (
+    Object.keys(cleanUpdates).length === 0 &&
+    updatedCustomFacts.length === 0 &&
+    cleanCustom.length === 0
+  ) {
+    return fallbackCheck;
+  }
 
   return {
-    summary: parsed.summary || 'Parsed profile changes from your update.',
+    summary: parsed.summary || 'Matched and maintained your encrypted profile vault.',
+    matchedSections: Array.from(matchedSectionsSet),
+    maintenanceNote:
+      parsed.maintenanceNote?.trim() ||
+      'Inspected your existing vault state, preserved unrelated entries, and updated every matching field.',
     answerUpdates: cleanUpdates,
+    updatedCustomFacts,
     newCustomFacts: cleanCustom,
+    notice: null,
   };
 }
 
@@ -764,8 +1322,7 @@ export function buildStructuredThreadSummary(challenge: ChallengeItem): ThreadSu
   });
 
   challenge.escalationHistory.forEach((esc, idx) => {
-    const providerLabel =
-      esc.provider === 'gemini' ? 'Gemini (Legacy)' : 'Public Llama';
+    const providerLabel = formatProviderDisplayName(esc.provider);
     items.push({
       topic: `External Lookup #${idx + 1} (${providerLabel})`,
       discussed: esc.literalPrompt.slice(0, 260),

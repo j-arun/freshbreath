@@ -1,13 +1,15 @@
 import React, { useState } from 'react';
-import { Check, Lock, RefreshCw, X } from 'lucide-react';
+import { Check, KeyRound, Lock, RefreshCw, ShieldCheck, X } from 'lucide-react';
 import { PROFILE_QUESTIONS } from '../data/profileQuestions';
 import { LocalLlmConfig } from '../types/planner';
 import { AnswerValue, ProfileDraftState } from '../types/profile';
+import { verifyPassphraseOnServer } from '../utils/gatewayApi';
 import { ParsedProfileUpgrade, parseProfileUpgradeWithLocalLlm } from '../utils/localLlm';
 import { formatAnswerValue } from '../utils/profileContext';
 import { formatElapsedDuration, useElapsedSeconds } from '../utils/useElapsedTimer';
 
 interface ProfileUpdateModalProps {
+  token: string;
   profile: ProfileDraftState;
   localLlmConfig: LocalLlmConfig;
   saving: boolean;
@@ -16,20 +18,57 @@ interface ProfileUpdateModalProps {
 }
 
 export const ProfileUpdateModal: React.FC<ProfileUpdateModalProps> = ({
+  token,
   profile,
   localLlmConfig,
   saving,
   onClose,
   onApplyUpgrade,
 }) => {
+  const [passphraseInput, setPassphraseInput] = useState('');
+  const [verifiedPassphrase, setVerifiedPassphrase] = useState('');
+  const [verifyingPassphrase, setVerifyingPassphrase] = useState(false);
+  const [passphraseUnlocked, setPassphraseUnlocked] = useState(false);
+  const [unlockError, setUnlockError] = useState<string | null>(null);
+
   const [upgradeInput, setUpgradeInput] = useState('');
   const [analyzing, setAnalyzing] = useState(false);
   const thinkingSeconds = useElapsedSeconds(analyzing);
   const [parsedDiff, setParsedDiff] = useState<ParsedProfileUpgrade | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const handleClose = () => {
+    setPassphraseInput('');
+    setVerifiedPassphrase('');
+    setPassphraseUnlocked(false);
+    setUnlockError(null);
+    onClose();
+  };
+
+  const handleVerifyPassphrase = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = passphraseInput.trim();
+    if (!trimmed) {
+      setUnlockError('Enter your generated passphrase to unlock Profile Update.');
+      return;
+    }
+    setUnlockError(null);
+    setVerifyingPassphrase(true);
+    try {
+      await verifyPassphraseOnServer(token, trimmed);
+      setVerifiedPassphrase(trimmed);
+      setPassphraseInput('');
+      setPassphraseUnlocked(true);
+    } catch (err) {
+      setUnlockError(err instanceof Error ? err.message : 'Invalid passphrase.');
+    } finally {
+      setVerifyingPassphrase(false);
+    }
+  };
+
   const handleAnalyzeWithPrivateLlm = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!passphraseUnlocked) return;
     if (!upgradeInput.trim()) return;
     setError(null);
     setAnalyzing(true);
@@ -42,29 +81,64 @@ export const ProfileUpdateModal: React.FC<ProfileUpdateModalProps> = ({
       );
       setParsedDiff(result);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Local Private LLM could not parse profile update.');
+      setError(
+        err instanceof Error ? err.message : 'Local Private LLM could not parse profile update.',
+      );
     } finally {
       setAnalyzing(false);
     }
   };
 
   const handleConfirmAndEncrypt = async () => {
-    if (!parsedDiff) return;
+    if (!passphraseUnlocked || !verifiedPassphrase || !parsedDiff) return;
     setError(null);
     try {
+      await verifyPassphraseOnServer(token, verifiedPassphrase);
       const nextAnswers: Record<string, AnswerValue> = {
         ...profile.answers,
         ...parsedDiff.answerUpdates,
       };
       const updatedIds = Object.keys(parsedDiff.answerUpdates);
+      const mergedCustomFacts = [...profile.customFacts];
+
+      for (const updatedFact of parsedDiff.updatedCustomFacts) {
+        const idx = mergedCustomFacts.findIndex((existing) => existing.id === updatedFact.id);
+        if (idx !== -1) {
+          mergedCustomFacts[idx] = {
+            ...mergedCustomFacts[idx],
+            section: updatedFact.section || mergedCustomFacts[idx].section,
+            value: updatedFact.value,
+            privacyPolicy: updatedFact.privacyPolicy,
+          };
+        }
+      }
+
+      for (const incoming of parsedDiff.newCustomFacts) {
+        const matchIdx = mergedCustomFacts.findIndex(
+          (existing) =>
+            (existing.section || '').trim().toLowerCase() ===
+              (incoming.section || '').trim().toLowerCase() &&
+            existing.label.trim().toLowerCase() === incoming.label.trim().toLowerCase(),
+        );
+        if (matchIdx !== -1) {
+          mergedCustomFacts[matchIdx] = {
+            ...mergedCustomFacts[matchIdx],
+            value: incoming.value,
+            privacyPolicy: incoming.privacyPolicy,
+          };
+        } else {
+          mergedCustomFacts.push(incoming);
+        }
+      }
+
       const nextProfile: ProfileDraftState = {
         answers: nextAnswers,
         skippedIds: profile.skippedIds.filter((id) => !updatedIds.includes(id)),
-        customFacts: [...profile.customFacts, ...parsedDiff.newCustomFacts],
+        customFacts: mergedCustomFacts,
         updatedAt: new Date().toISOString(),
       };
       await onApplyUpgrade(nextProfile);
-      onClose();
+      handleClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to encrypt and save profile update.');
     }
@@ -85,17 +159,19 @@ export const ProfileUpdateModal: React.FC<ProfileUpdateModalProps> = ({
             <Lock className="w-4 h-4 text-teal-800 shrink-0" aria-hidden="true" />
             <div>
               <h2 id="profile-update-title" className="text-base font-bold text-slate-900">
-                Profile Update · Local Private LLM
+                Profile Update · Passphrase Protected
               </h2>
               <p className="text-xs text-slate-600">
-                Describe what changed—your Local Private LLM parses the update and re-encrypts your vault.
+                {passphraseUnlocked
+                  ? 'Passphrase verified—describe what changed and your Local Private LLM will re-encrypt your vault.'
+                  : 'Enter your vault passphrase first so only you can view diffs or modify your encrypted profile.'}
               </p>
             </div>
           </div>
 
           <button
             type="button"
-            onClick={onClose}
+            onClick={handleClose}
             aria-label="Close profile update"
             className="p-1.5 text-slate-500 hover:text-slate-900 rounded-md cursor-pointer"
           >
@@ -104,108 +180,207 @@ export const ProfileUpdateModal: React.FC<ProfileUpdateModalProps> = ({
         </div>
 
         <div className="p-6 overflow-y-auto flex flex-col gap-4">
-          <form onSubmit={handleAnalyzeWithPrivateLlm} className="flex flex-col gap-3">
-            <label htmlFor="upgrade-prompt" className="text-sm font-semibold text-slate-900">
-              What are you going to upgrade?
-            </label>
-            <p className="text-xs text-slate-600">
-              Type naturally—for example: &ldquo;I moved to Kumudipundi, my monthly rent is now ₹0 at family home, and I sold my TV and fridge&rdquo; or &ldquo;Update my Aadhaar to Chennai and salary to ₹1,35,000/month.&rdquo;
-            </p>
-            <textarea
-              id="upgrade-prompt"
-              rows={3}
-              value={upgradeInput}
-              onChange={(e) => setUpgradeInput(e.target.value)}
-              placeholder="Describe what changed in your identity, job, salary, vehicles, household items, or family..."
-              className="w-full rounded-xl glass-input px-3.5 py-2.5 text-sm"
-            />
-
-            <div className="flex items-center justify-end">
-              <button
-                type="submit"
-                disabled={analyzing || !upgradeInput.trim()}
-                className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-50 rounded-lg transition-colors cursor-pointer"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${analyzing ? 'animate-spin' : ''}`} aria-hidden="true" />
-                <span>
-                  {analyzing
-                    ? `Private LLM thinking... (${formatElapsedDuration(thinkingSeconds)})`
-                    : 'Parse Update Locally'}
-                </span>
-              </button>
-            </div>
-          </form>
-
-          {error && (
-            <div className="rounded-xl bg-red-50/75 backdrop-blur-md border border-red-200/80 px-3.5 py-2.5 text-xs text-red-800">
-              {error}
-            </div>
-          )}
-
-          {parsedDiff && (
-            <div className="border border-teal-200/80 bg-teal-50/60 backdrop-blur-md rounded-2xl p-4 flex flex-col gap-3">
-              <div>
-                <div className="text-xs font-semibold text-teal-900">
-                  Proposed Vault Changes
+          {!passphraseUnlocked ? (
+            <form onSubmit={handleVerifyPassphrase} className="flex flex-col gap-4">
+              <div className="rounded-xl border border-amber-200/80 bg-amber-50/70 backdrop-blur-md p-4 flex items-start gap-3">
+                <KeyRound className="w-4 h-4 text-amber-800 shrink-0 mt-0.5" aria-hidden="true" />
+                <div className="text-xs text-amber-950 leading-relaxed">
+                  <span className="font-semibold">Passphrase Verification Required: </span>
+                  Just like viewing or deleting your profile, updating your profile requires one of your generated passphrases so no one else using this device can modify your personal context.
                 </div>
-                <p className="text-xs text-slate-700 mt-0.5">{parsedDiff.summary}</p>
               </div>
 
-              <div className="divide-y divide-white/60 glass-subpanel rounded-xl">
-                {Object.entries(parsedDiff.answerUpdates).map(([qId, nextVal]) => {
-                  const q = questionMap.get(qId);
-                  const prevFormatted = formatAnswerValue(profile.answers[qId]) || '(empty)';
-                  const nextFormatted = formatAnswerValue(nextVal);
-                  return (
-                    <div key={qId} className="px-3.5 py-2.5 text-xs flex flex-col gap-1">
-                      <span className="font-semibold text-slate-900">
-                        {q ? `Q${String(q.number).padStart(2, '0')} · ${q.prompt}` : qId}
-                      </span>
-                      <div className="text-slate-500 line-through">{prevFormatted}</div>
-                      <div className="text-teal-800 font-medium">{nextFormatted}</div>
-                    </div>
-                  );
-                })}
-
-                {parsedDiff.newCustomFacts.map((fact) => (
-                  <div key={fact.id} className="px-3.5 py-2.5 text-xs flex flex-col gap-0.5">
-                    <span className="font-semibold text-slate-900">
-                      New Custom Fact · {fact.label}
-                    </span>
-                    <div className="text-teal-800 font-medium">{fact.value}</div>
-                  </div>
-                ))}
-
-                {Object.keys(parsedDiff.answerUpdates).length === 0 &&
-                  parsedDiff.newCustomFacts.length === 0 && (
-                    <div className="px-3.5 py-3 text-xs text-slate-500">
-                      No matching field changes were detected. Try naming the detail more explicitly.
-                    </div>
-                  )}
+              <div>
+                <label
+                  htmlFor="profile-update-passphrase"
+                  className="block text-xs font-semibold text-slate-800 mb-1.5"
+                >
+                  Enter Your Generated Passphrase
+                </label>
+                <input
+                  id="profile-update-passphrase"
+                  type="password"
+                  required
+                  autoFocus
+                  autoComplete="off"
+                  value={passphraseInput}
+                  onChange={(e) => setPassphraseInput(e.target.value)}
+                  placeholder="word-word-word-word-word-word"
+                  className="w-full rounded-xl glass-input px-3.5 py-2.5 text-sm font-mono"
+                />
               </div>
 
-              {(Object.keys(parsedDiff.answerUpdates).length > 0 ||
-                parsedDiff.newCustomFacts.length > 0) && (
-                <div className="flex items-center justify-end gap-3">
-                  <button
-                    type="button"
-                    onClick={() => setParsedDiff(null)}
-                    className="px-3 py-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 cursor-pointer"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="button"
-                    disabled={saving}
-                    onClick={handleConfirmAndEncrypt}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-50 rounded-lg transition-colors cursor-pointer"
-                  >
-                    <Check className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>{saving ? 'Re-Encrypting Vault...' : 'Apply & Re-Encrypt Vault'}</span>
-                  </button>
+              {unlockError && (
+                <div className="rounded-xl bg-red-50/75 backdrop-blur-md border border-red-200/80 px-3.5 py-2.5 text-xs text-red-800">
+                  {unlockError}
                 </div>
               )}
-            </div>
+
+              <div className="flex items-center justify-end gap-2.5">
+                <button
+                  type="button"
+                  disabled={verifyingPassphrase}
+                  onClick={handleClose}
+                  className="px-3.5 py-2 text-xs font-medium text-slate-600 hover:text-slate-900 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={verifyingPassphrase || !passphraseInput.trim()}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-50 rounded-lg transition-colors cursor-pointer"
+                >
+                  <Lock className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>
+                    {verifyingPassphrase ? 'Verifying Passphrase...' : 'Verify & Unlock Profile Update'}
+                  </span>
+                </button>
+              </div>
+            </form>
+          ) : (
+            <>
+              <div className="rounded-xl border border-teal-200/80 bg-teal-50/65 backdrop-blur-md px-3.5 py-2 text-xs text-teal-900 flex items-center gap-2">
+                <ShieldCheck className="w-4 h-4 text-teal-700 shrink-0" aria-hidden="true" />
+                <span>Passphrase verified for this profile update session.</span>
+              </div>
+
+              <form onSubmit={handleAnalyzeWithPrivateLlm} className="flex flex-col gap-3">
+                <label htmlFor="upgrade-prompt" className="text-sm font-semibold text-slate-900">
+                  Share any update or abrupt detail for your profile vault
+                </label>
+                <p className="text-xs text-slate-600">
+                  Your Private LLM reads your entire existing profile first, finds every section that matches, and merges updates without erasing unrelated facts—for example: &ldquo;I&apos;m a poor water intaker&rdquo;, &ldquo;I&apos;m a very good protein intaker&rdquo;, &ldquo;I eat vegetarian food&rdquo;, or &ldquo;My rent increased to ₹20,000.&rdquo;
+                </p>
+                <textarea
+                  id="upgrade-prompt"
+                  rows={3}
+                  value={upgradeInput}
+                  onChange={(e) => setUpgradeInput(e.target.value)}
+                  placeholder="Share any detail abruptly—e.g., I'm a poor water intaker, I'm a very good protein intaker, sleep hours, diet, health, salary, or routine..."
+                  className="w-full rounded-xl glass-input px-3.5 py-2.5 text-sm"
+                />
+
+                <div className="flex items-center justify-end">
+                  <button
+                    type="submit"
+                    disabled={analyzing || !upgradeInput.trim()}
+                    className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-50 rounded-lg transition-colors cursor-pointer"
+                  >
+                    <RefreshCw
+                      className={`w-3.5 h-3.5 ${analyzing ? 'animate-spin' : ''}`}
+                      aria-hidden="true"
+                    />
+                    <span>
+                      {analyzing
+                        ? `Private LLM thinking... (${formatElapsedDuration(thinkingSeconds)})`
+                        : 'Match & Prepare Vault Update'}
+                    </span>
+                  </button>
+                </div>
+              </form>
+
+              {error && (
+                <div className="rounded-xl bg-red-50/75 backdrop-blur-md border border-red-200/80 px-3.5 py-2.5 text-xs text-red-800">
+                  {error}
+                </div>
+              )}
+
+              {parsedDiff && (
+                <div className="border border-teal-200/80 bg-teal-50/60 backdrop-blur-md rounded-2xl p-4 flex flex-col gap-3">
+                  <div>
+                    <div className="text-xs font-semibold text-teal-900">
+                      Proposed Vault Maintenance
+                    </div>
+                    <p className="text-xs text-slate-700 mt-0.5">{parsedDiff.summary}</p>
+                    {parsedDiff.matchedSections.length > 0 && (
+                      <p className="text-[11px] text-teal-900 mt-1">
+                        <span className="font-semibold">Matched sections: </span>
+                        {parsedDiff.matchedSections.join(' · ')}
+                      </p>
+                    )}
+                    {parsedDiff.maintenanceNote && (
+                      <p className="text-[11px] text-slate-600 mt-0.5">
+                        {parsedDiff.maintenanceNote}
+                      </p>
+                    )}
+                  </div>
+
+                  {parsedDiff.notice && (
+                    <div className="rounded-xl border border-amber-200/80 bg-amber-50/75 px-3 py-2 text-[11px] text-amber-950 leading-relaxed">
+                      {parsedDiff.notice}
+                    </div>
+                  )}
+
+                  <div className="divide-y divide-white/60 glass-subpanel rounded-xl">
+                    {Object.entries(parsedDiff.answerUpdates).map(([qId, nextVal]) => {
+                      const q = questionMap.get(qId);
+                      const prevFormatted = formatAnswerValue(profile.answers[qId]) || '(empty)';
+                      const nextFormatted = formatAnswerValue(nextVal);
+                      return (
+                        <div key={qId} className="px-3.5 py-2.5 text-xs flex flex-col gap-1">
+                          <span className="font-semibold text-slate-900">
+                            {q ? `Q${String(q.number).padStart(2, '0')} · ${q.prompt}` : qId}
+                          </span>
+                          <div className="text-slate-500 line-through">{prevFormatted}</div>
+                          <div className="text-teal-800 font-medium">{nextFormatted}</div>
+                        </div>
+                      );
+                    })}
+
+                    {parsedDiff.updatedCustomFacts.map((fact) => (
+                      <div key={fact.id} className="px-3.5 py-2.5 text-xs flex flex-col gap-1">
+                        <span className="font-semibold text-slate-900">
+                          Section: {fact.section} · {fact.label}
+                        </span>
+                        <div className="text-slate-500 line-through">{fact.previousValue}</div>
+                        <div className="text-teal-800 font-medium">{fact.value}</div>
+                      </div>
+                    ))}
+
+                    {parsedDiff.newCustomFacts.map((fact) => (
+                      <div key={fact.id} className="px-3.5 py-2.5 text-xs flex flex-col gap-0.5">
+                        <span className="font-semibold text-slate-900">
+                          {fact.section ? `New in ${fact.section} · ` : 'New Vault Fact · '}
+                          {fact.label}
+                        </span>
+                        <div className="text-teal-800 font-medium">{fact.value}</div>
+                      </div>
+                    ))}
+
+                    {Object.keys(parsedDiff.answerUpdates).length === 0 &&
+                      parsedDiff.updatedCustomFacts.length === 0 &&
+                      parsedDiff.newCustomFacts.length === 0 && (
+                        <div className="px-3.5 py-3 text-xs text-slate-500">
+                          No matching field changes were detected. Try naming the detail more explicitly.
+                        </div>
+                      )}
+                  </div>
+
+                  {(Object.keys(parsedDiff.answerUpdates).length > 0 ||
+                    parsedDiff.updatedCustomFacts.length > 0 ||
+                    parsedDiff.newCustomFacts.length > 0) && (
+                    <div className="flex items-center justify-end gap-3">
+                      <button
+                        type="button"
+                        onClick={() => setParsedDiff(null)}
+                        className="px-3 py-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        disabled={saving}
+                        onClick={handleConfirmAndEncrypt}
+                        className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-50 rounded-lg transition-colors cursor-pointer"
+                      >
+                        <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>{saving ? 'Re-Encrypting Vault...' : 'Apply & Re-Encrypt Vault'}</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+            </>
           )}
         </div>
       </div>

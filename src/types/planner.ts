@@ -58,9 +58,11 @@ export interface GroundingLink {
   title: string;
 }
 
+export type OutboundProviderId = 'gemini' | 'claude' | 'fable';
+
 export interface EscalationRecord {
   id: string;
-  provider: 'public-llama' | 'fable' | 'gemini';
+  provider: OutboundProviderId | 'public-llama';
   literalPrompt: string;
   responseText: string;
   groundingLinks: GroundingLink[];
@@ -118,6 +120,30 @@ export interface FableConfig {
   model: string;
 }
 
+export interface OutboundProviderEndpointConfig {
+  enabled: boolean;
+  endpointUrl: string;
+  model: string;
+  useSearchGrounding?: boolean;
+}
+
+export interface OutboundProvidersConfig {
+  activeProvider: OutboundProviderId;
+  gemini: OutboundProviderEndpointConfig;
+  claude: OutboundProviderEndpointConfig;
+  fable: OutboundProviderEndpointConfig;
+}
+
+export interface AdapterTestResult {
+  ok: boolean;
+  provider: OutboundProviderId;
+  adapter: string;
+  model: string;
+  latencyMs: number;
+  message: string;
+  sampleOutput?: string;
+}
+
 export interface EncryptedVaultPayload {
   version: 1;
   username: string;
@@ -126,5 +152,6 @@ export interface EncryptedVaultPayload {
   challenges: ChallengeItem[];
   localLlmConfig: LocalLlmConfig;
   fableConfig: FableConfig;
+  outboundProviders?: OutboundProvidersConfig;
   updatedAt: string;
 }
