@@ -361,6 +361,43 @@ export const SetupGuideContent: React.FC<SetupGuideProps> = ({
             </div>
           </div>
 
+          {/* Man-in-the-Middle (MITM) & Zero-PII Guarantee */}
+          <div className="rounded-xl border border-amber-300/80 bg-amber-50/65 p-4 flex flex-col gap-3">
+            <div className="flex items-center gap-2 text-xs font-bold text-amber-950">
+              <Eye className="w-4 h-4 text-amber-800 shrink-0" aria-hidden="true" />
+              <span>Man-in-the-Middle (MITM) Checkpoint &amp; How FreshBrite Guarantees Zero PII Outbound</span>
+            </div>
+            <p className="text-xs text-slate-700 leading-relaxed">
+              In FreshBrite, <span className="font-semibold text-slate-900">you act as the mandatory Man-in-the-Middle</span> between your Local Private LLM and external providers. No prompt ever auto-sends—four layered safeguards prevent PII from leaving your device:
+            </p>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs text-slate-700 leading-relaxed">
+              <div className="bg-white/80 rounded-lg p-3 border border-white">
+                <div className="font-bold text-slate-900 mb-1">1. Pre-Draft Stripping &amp; Policy Wall</div>
+                <p>
+                  All <code className="font-mono text-[11px]">private_only</code> fields (name, salary, rent, employer, family counts, health/diet/sleep notes, KYC anchors) and your entire <span className="font-semibold">Inferred Profile</span> are excluded before drafting. Cities generalize to regional tiers unless you keep public city names for live search.
+                </p>
+              </div>
+              <div className="bg-white/80 rounded-lg p-3 border border-white">
+                <div className="font-bold text-slate-900 mb-1">2. Live Local Privacy Leak Scanner + Auto-Scrub</div>
+                <p>
+                  As you edit the draft, the browser scans every word against your private profile values (including numeric salary/rent amounts), Inferred Profile items, emails, PAN IDs, and 10–12 digit phone/Aadhaar numbers—flagging leaks with one-click <span className="font-semibold">Auto-Scrub Detected Info</span>.
+                </p>
+              </div>
+              <div className="bg-white/80 rounded-lg p-3 border border-white">
+                <div className="font-bold text-slate-900 mb-1">3. Verbatim Editing &amp; Wire Payload Inspection</div>
+                <p>
+                  Edit any line inside the <span className="font-semibold">Exact Outbound Prompt</span> box and click <span className="font-semibold">Inspect Exact Wire Payload</span> to verify the exact JSON transmitted.
+                </p>
+              </div>
+              <div className="bg-white/80 rounded-lg p-3 border border-white">
+                <div className="font-bold text-slate-900 mb-1">4. Two-Lock Server Gate (MITM + 6-Digit OTP)</div>
+                <p>
+                  The server rejects any call without both your <span className="font-semibold">MITM Approval</span> checkbox and a live <span className="font-semibold">6-digit Authenticator OTP</span>, forwarding strictly <code className="font-mono text-[11px]">exactPrompt</code> with zero hidden profile additions.
+                </p>
+              </div>
+            </div>
+          </div>
+
           {/* Once Escalated: Synthesis & Inference */}
           <div className="rounded-xl border border-teal-200/80 bg-teal-50/60 p-4 flex flex-col gap-3">
             <div className="flex items-center gap-2 text-xs font-bold text-teal-950">

@@ -139,6 +139,25 @@ Nothing ever leaves your Local Private LLM automatically. Every escalation passe
 
 ---
 
+### The Man-in-the-Middle (MITM) Checkpoint & Zero-PII Guarantee
+
+FreshBrite intentionally puts **you** in the **Man-in-the-Middle** seat between your Local Private LLM and external providers (Google's Gemini and Anthropic's Claude). **No prompt can ever leave your device silently or automatically.** Four overlapping privacy defenses ensure **zero PII** is sent outbound:
+
+1. **Per-Field Privacy Policies & Local Stripping:**
+   - Every `private_only` Standard Profile field (name/alias, salary, rent & deposit, employer history, financial commitments, family/sibling details, Aadhaar/Bank/PAN anchors, health/climate/diet/sleep notes, residential history, and `private_only` custom facts) is stripped before a draft is even shown.
+   - Your **Inferred Profile (Copy 2)** is **never** added to outbound drafts.
+   - `generalize_on_escalate` location fields are generalized to broad regional tiers unless you explicitly check **"Keep public city/location names in the outbound prompt"** for live local lookups.
+2. **Real-Time Local Privacy Leak Scanner & Auto-Scrub:**
+   - While you review or edit the prompt inside the Escalation Gate, FreshBrite continuously scans the draft text in your browser against your `private_only` profile values (including numeric salary/rent figures), your Inferred Profile values, and sensitive identifier patterns (**email addresses**, **PAN IDs**, and **10–12 digit phone/Aadhaar numbers**).
+   - If anything sensitive appears—even if you typed it manually—a red **Privacy Alert** flags each match and lets you redact it in one click with **Auto-Scrub Detected Info**.
+3. **Verbatim Editing & Exact Wire Payload Inspection (MITM Review):**
+   - The **Exact Outbound Prompt** editor is 100% literal. You can rewrite, shorten, or delete any line, and click **Inspect Exact Wire Payload** to inspect the exact JSON object transmitted over HTTPS.
+4. **Two-Lock Server Enforcement (`mitmApproved` + 6-Digit Authenticator OTP):**
+   - The server gateway refuses any escalation request unless **both** the Man-in-the-Middle approval checkbox is checked **and** a valid live **6-digit TOTP Authenticator code** is verified.
+   - The server performs a **strict literal pass-through** of `exactPrompt` only—zero hidden system prompts, zero hidden profile attachments.
+
+---
+
 ### Once Escalated: How It Is Synthesized & Inferred
 
 1. **Private Local Consolidation (Synthesis):**
