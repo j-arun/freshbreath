@@ -113,10 +113,12 @@ import {
   SensitiveModeUnlockModal,
 } from './SensitiveModeUnlockModal';
 import { SetupGuideContent } from './SetupGuide';
-import type { User as FirebaseUser } from 'firebase/auth';
 import {
   clearCachedGoogleAccessToken,
+  GoogleUnauthorizedDomainError,
+  GoogleUserSummary,
   initGoogleWorkspaceAuth,
+  signInWithGoogleDirectGis,
   signInWithGoogleWorkspace,
   signOutGoogleWorkspace,
 } from '../utils/googleWorkspaceAuth';
@@ -284,12 +286,15 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
   const thinkingLabel = `Private LLM thinking... (${formattedThinkingTime})`;
   const [error, setError] = useState<string | null>(null);
 
-  // Google Sync (Firebase GoogleAuthProvider in-memory token + Google Tasks API)
-  const [googleUser, setGoogleUser] = useState<FirebaseUser | null>(null);
+  // Google Sync (Firebase GoogleAuthProvider in-memory token + GIS fallback + Google Tasks API)
+  const [googleUser, setGoogleUser] = useState<GoogleUserSummary | null>(null);
   const [googleAccessToken, setGoogleAccessToken] = useState<string | null>(null);
   const [googleAuthChecking, setGoogleAuthChecking] = useState(true);
   const [googleSigningIn, setGoogleSigningIn] = useState(false);
   const [googleAuthError, setGoogleAuthError] = useState<string | null>(null);
+  const [googleDomainIssue, setGoogleDomainIssue] =
+    useState<GoogleUnauthorizedDomainError | null>(null);
+  const [copiedDomainName, setCopiedDomainName] = useState(false);
   const [googleTaskLists, setGoogleTaskLists] = useState<GoogleTaskListItem[]>([]);
   const [loadingGoogleLists, setLoadingGoogleLists] = useState(false);
   const [googleSyncPlan, setGoogleSyncPlan] = useState<GoogleTasksSyncPlan | null>(null);
@@ -354,33 +359,67 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
     return unsubscribe;
   }, []);
 
+  const finalizeGoogleConnectedSession = async (
+    userSummary: GoogleUserSummary,
+    accessToken: string,
+  ) => {
+    setGoogleUser(userSummary);
+    setGoogleAccessToken(accessToken);
+    setGoogleDomainIssue(null);
+    setGoogleAuthError(null);
+    await onUpdatePayload((prev) => ({
+      ...prev,
+      googleSyncConfig: {
+        ...prev.googleSyncConfig,
+        enabled: true,
+        connectedEmail: userSummary.email ?? prev.googleSyncConfig?.connectedEmail,
+      },
+      updatedAt: new Date().toISOString(),
+    }));
+    await loadGoogleTaskListsWithToken(accessToken);
+    setGoogleSyncNotice(
+      `Connected Google account${userSummary.email ? ` (${userSummary.email})` : ''}.`,
+    );
+  };
+
   const handleConnectGoogleAccount = async () => {
+    setGoogleSigningIn(true);
+    setGoogleAuthError(null);
+    setGoogleDomainIssue(null);
+    setGoogleSyncError(null);
+    setGoogleSyncNotice(null);
+    try {
+      const session = await signInWithGoogleWorkspace();
+      await finalizeGoogleConnectedSession(session.user, session.accessToken);
+    } catch (err) {
+      if (err instanceof GoogleUnauthorizedDomainError) {
+        setGoogleDomainIssue(err);
+        setGoogleAuthError(err.message);
+      } else {
+        setGoogleAuthError(
+          err instanceof Error
+            ? err.message
+            : 'Google sign-in was cancelled or blocked. Please allow pop-ups and try again.',
+        );
+      }
+    } finally {
+      setGoogleSigningIn(false);
+    }
+  };
+
+  const handleConnectGoogleDirectFallback = async () => {
     setGoogleSigningIn(true);
     setGoogleAuthError(null);
     setGoogleSyncError(null);
     setGoogleSyncNotice(null);
     try {
-      const session = await signInWithGoogleWorkspace();
-      setGoogleUser(session.user);
-      setGoogleAccessToken(session.accessToken);
-      await onUpdatePayload((prev) => ({
-        ...prev,
-        googleSyncConfig: {
-          ...prev.googleSyncConfig,
-          enabled: true,
-          connectedEmail: session.user.email ?? prev.googleSyncConfig?.connectedEmail,
-        },
-        updatedAt: new Date().toISOString(),
-      }));
-      await loadGoogleTaskListsWithToken(session.accessToken);
-      setGoogleSyncNotice(
-        `Connected Google account${session.user.email ? ` (${session.user.email})` : ''}.`,
-      );
+      const session = await signInWithGoogleDirectGis();
+      await finalizeGoogleConnectedSession(session.user, session.accessToken);
     } catch (err) {
       setGoogleAuthError(
         err instanceof Error
           ? err.message
-          : 'Google sign-in was cancelled or blocked. Please allow pop-ups and try again.',
+          : 'Direct Google Sign-In failed. Add this domain to Firebase Authorized Domains and Google Cloud OAuth origins.',
       );
     } finally {
       setGoogleSigningIn(false);
@@ -389,6 +428,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
 
   const handleDisconnectGoogleAccount = async () => {
     setGoogleAuthError(null);
+    setGoogleDomainIssue(null);
     setGoogleSyncNotice(null);
     setGoogleSyncError(null);
     await signOutGoogleWorkspace();
@@ -3326,9 +3366,65 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                         {googleSyncNotice}
                       </div>
                     )}
-                    {(googleSyncError || googleAuthError) && (
+                    {(googleSyncError || googleAuthError) && !googleDomainIssue && (
                       <div className="text-xs font-medium text-red-800 bg-red-50/80 border border-red-200/80 rounded-lg px-3 py-2">
                         {googleSyncError || googleAuthError}
+                      </div>
+                    )}
+                    {googleDomainIssue && (
+                      <div className="rounded-xl bg-amber-50/80 border border-amber-200/90 p-3.5 flex flex-col gap-2.5 text-xs text-amber-950">
+                        <div className="font-semibold">
+                          Domain not yet authorized for Firebase sign-in ({googleDomainIssue.hostname})
+                        </div>
+                        <p className="leading-relaxed text-amber-900">
+                          Try Direct Google Sign-In below, or add{' '}
+                          <code className="font-mono bg-white/80 px-1.5 py-0.5 rounded">
+                            {googleDomainIssue.hostname}
+                          </code>{' '}
+                          to Firebase Authentication Authorized Domains (if running locally, use{' '}
+                          <code className="font-mono bg-white/80 px-1.5 py-0.5 rounded">localhost</code>{' '}
+                          instead of <code className="font-mono bg-white/80 px-1.5 py-0.5 rounded">127.0.0.1</code>).
+                        </p>
+                        {googleAuthError && (
+                          <div className="text-[11px] font-medium text-red-800">{googleAuthError}</div>
+                        )}
+                        <div className="flex flex-wrap items-center gap-2">
+                          {googleDomainIssue.canRetryDirectGis && (
+                            <button
+                              type="button"
+                              disabled={googleSigningIn}
+                              onClick={() => void handleConnectGoogleDirectFallback()}
+                              className="px-3 py-1.5 font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-55 rounded-lg cursor-pointer whitespace-nowrap"
+                            >
+                              {googleSigningIn ? 'Connecting...' : 'Try Direct Google Sign-In'}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                await navigator.clipboard.writeText(googleDomainIssue.hostname);
+                                setCopiedDomainName(true);
+                                setTimeout(() => setCopiedDomainName(false), 1800);
+                              } catch {
+                                // Ignore clipboard failure
+                              }
+                            }}
+                            className="inline-flex items-center gap-1 px-3 py-1.5 font-medium text-slate-800 bg-white/85 hover:bg-white border border-amber-300/80 rounded-lg cursor-pointer whitespace-nowrap"
+                          >
+                            {copiedDomainName ? <Check className="w-3 h-3 text-teal-700" /> : <Copy className="w-3 h-3" />}
+                            <span>{copiedDomainName ? 'Copied Domain' : 'Copy Domain'}</span>
+                          </button>
+                          <a
+                            href={`https://console.firebase.google.com/project/${googleDomainIssue.projectId}/authentication/settings`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 px-3 py-1.5 font-medium text-teal-900 bg-white/85 hover:bg-white border border-amber-300/80 rounded-lg whitespace-nowrap"
+                          >
+                            <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                            <span>Open Firebase Authorized Domains</span>
+                          </a>
+                        </div>
                       </div>
                     )}
                   </div>
@@ -5018,9 +5114,79 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                     </div>
                   )}
 
-                  {googleAuthError && (
+                  {googleAuthError && !googleDomainIssue && (
                     <div className="rounded-xl bg-red-50/80 border border-red-200/80 px-3.5 py-2 text-xs font-medium text-red-800">
                       {googleAuthError}
+                    </div>
+                  )}
+
+                  {googleDomainIssue && (
+                    <div className="rounded-xl bg-amber-50/80 border border-amber-200/90 p-4 flex flex-col gap-3 text-xs text-amber-950">
+                      <div className="font-semibold text-sm">
+                        Domain blocked by Firebase Auth ({googleDomainIssue.hostname})
+                      </div>
+                      <p className="leading-relaxed text-amber-900">
+                        Firebase Auth only permits sign-in popups from domains listed in{' '}
+                        <span className="font-semibold">Authentication → Settings → Authorized domains</span>.
+                        You can try <span className="font-semibold">Direct Google Sign-In</span> below, or add{' '}
+                        <code className="font-mono bg-white/85 px-1.5 py-0.5 rounded">
+                          {googleDomainIssue.hostname}
+                        </code>{' '}
+                        to project{' '}
+                        <code className="font-mono bg-white/85 px-1.5 py-0.5 rounded">
+                          {googleDomainIssue.projectId}
+                        </code>
+                        . (If running locally on Windows, open <code className="font-mono bg-white/85 px-1.5 py-0.5 rounded">http://localhost</code> instead of <code className="font-mono bg-white/85 px-1.5 py-0.5 rounded">127.0.0.1</code>.)
+                      </p>
+                      {googleAuthError && (
+                        <div className="text-[11px] font-medium text-red-800">{googleAuthError}</div>
+                      )}
+                      <div className="flex flex-wrap items-center gap-2">
+                        {googleDomainIssue.canRetryDirectGis && (
+                          <button
+                            type="button"
+                            disabled={googleSigningIn}
+                            onClick={() => void handleConnectGoogleDirectFallback()}
+                            className="px-3.5 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-55 rounded-lg cursor-pointer whitespace-nowrap"
+                          >
+                            {googleSigningIn ? 'Connecting...' : 'Try Direct Google Sign-In'}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              await navigator.clipboard.writeText(googleDomainIssue.hostname);
+                              setCopiedDomainName(true);
+                              setTimeout(() => setCopiedDomainName(false), 1800);
+                            } catch {
+                              // Ignore clipboard failure
+                            }
+                          }}
+                          className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-800 bg-white/85 hover:bg-white border border-amber-300/80 rounded-lg cursor-pointer whitespace-nowrap"
+                        >
+                          {copiedDomainName ? <Check className="w-3.5 h-3.5 text-teal-700" /> : <Copy className="w-3.5 h-3.5" />}
+                          <span>{copiedDomainName ? 'Copied Hostname' : `Copy ${googleDomainIssue.hostname}`}</span>
+                        </button>
+                        <a
+                          href={`https://console.firebase.google.com/project/${googleDomainIssue.projectId}/authentication/settings`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-teal-900 bg-white/85 hover:bg-white border border-amber-300/80 rounded-lg whitespace-nowrap"
+                        >
+                          <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>Firebase Authorized Domains</span>
+                        </a>
+                        <a
+                          href={`https://console.cloud.google.com/apis/credentials?project=${googleDomainIssue.projectId}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white/85 hover:bg-white border border-amber-300/80 rounded-lg whitespace-nowrap"
+                        >
+                          <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>Google OAuth Client Origins</span>
+                        </a>
+                      </div>
                     </div>
                   )}
 

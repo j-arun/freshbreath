@@ -14,6 +14,72 @@ export const GOOGLE_WORKSPACE_SCOPES = [
   'https://www.googleapis.com/auth/userinfo.profile',
 ] as const;
 
+export interface GoogleUserSummary {
+  email: string | null;
+  displayName: string | null;
+  photoURL: string | null;
+  uid?: string;
+}
+
+export interface GoogleWorkspaceSession {
+  user: GoogleUserSummary;
+  accessToken: string;
+  authSource: 'firebase-popup' | 'gis-token-client';
+}
+
+export class GoogleUnauthorizedDomainError extends Error {
+  hostname: string;
+  origin: string;
+  projectId: string;
+  oAuthClientId: string;
+  canRetryDirectGis: boolean;
+
+  constructor(params: {
+    message: string;
+    hostname: string;
+    origin: string;
+    projectId: string;
+    oAuthClientId: string;
+    canRetryDirectGis: boolean;
+  }) {
+    super(params.message);
+    this.name = 'GoogleUnauthorizedDomainError';
+    this.hostname = params.hostname;
+    this.origin = params.origin;
+    this.projectId = params.projectId;
+    this.oAuthClientId = params.oAuthClientId;
+    this.canRetryDirectGis = params.canRetryDirectGis;
+  }
+}
+
+interface GisTokenResponse {
+  access_token?: string;
+  error?: string;
+  error_description?: string;
+}
+
+interface GisTokenClient {
+  requestAccessToken: (overrideConfig?: { prompt?: string }) => void;
+}
+
+declare global {
+  interface Window {
+    google?: {
+      accounts?: {
+        oauth2?: {
+          initTokenClient: (config: {
+            client_id: string;
+            scope: string;
+            callback: (response: GisTokenResponse) => void;
+            error_callback?: (error: { type?: string; message?: string }) => void;
+          }) => GisTokenClient;
+          revoke?: (token: string, done?: () => void) => void;
+        };
+      };
+    };
+  }
+}
+
 const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
 const auth = getAuth(app);
 
@@ -28,24 +94,170 @@ provider.setCustomParameters({
 let isSigningIn = false;
 // Keep Google Workspace access token strictly in JS memory (never localStorage or sessionStorage).
 let cachedAccessToken: string | null = null;
+let cachedUserSummary: GoogleUserSummary | null = null;
 
-export interface GoogleWorkspaceSession {
-  user: User;
-  accessToken: string;
+function toUserSummary(user: User): GoogleUserSummary {
+  return {
+    email: user.email,
+    displayName: user.displayName,
+    photoURL: user.photoURL,
+    uid: user.uid,
+  };
+}
+
+async function fetchGoogleUserInfo(accessToken: string): Promise<GoogleUserSummary> {
+  try {
+    const res = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+    if (!res.ok) {
+      return { email: null, displayName: null, photoURL: null };
+    }
+    const info = (await res.json()) as {
+      email?: string;
+      name?: string;
+      picture?: string;
+      sub?: string;
+    };
+    return {
+      email: info.email ?? null,
+      displayName: info.name ?? null,
+      photoURL: info.picture ?? null,
+      uid: info.sub,
+    };
+  } catch {
+    return { email: null, displayName: null, photoURL: null };
+  }
+}
+
+async function loadGisScriptIfNeeded(): Promise<boolean> {
+  if (window.google?.accounts?.oauth2?.initTokenClient) {
+    return true;
+  }
+  return new Promise((resolve) => {
+    const existing = document.querySelector<HTMLScriptElement>(
+      'script[src="https://accounts.googleapis.com/gsi/client"]',
+    );
+    if (existing) {
+      const timeout = window.setTimeout(
+        () => resolve(Boolean(window.google?.accounts?.oauth2?.initTokenClient)),
+        4000,
+      );
+      existing.addEventListener(
+        'load',
+        () => {
+          window.clearTimeout(timeout);
+          resolve(Boolean(window.google?.accounts?.oauth2?.initTokenClient));
+        },
+        { once: true },
+      );
+      existing.addEventListener(
+        'error',
+        () => {
+          window.clearTimeout(timeout);
+          resolve(false);
+        },
+        { once: true },
+      );
+      return;
+    }
+
+    const script = document.createElement('script');
+    script.src = 'https://accounts.googleapis.com/gsi/client';
+    script.async = true;
+    script.defer = true;
+    const timeout = window.setTimeout(() => resolve(false), 5000);
+    script.onload = () => {
+      window.clearTimeout(timeout);
+      resolve(Boolean(window.google?.accounts?.oauth2?.initTokenClient));
+    };
+    script.onerror = () => {
+      window.clearTimeout(timeout);
+      resolve(false);
+    };
+    document.head.appendChild(script);
+  });
+}
+
+export async function signInWithGoogleDirectGis(): Promise<GoogleWorkspaceSession> {
+  const clientId = firebaseConfig.oAuthClientId;
+  if (!clientId) {
+    throw new Error('Google OAuth Client ID is missing in firebase-applet-config.json.');
+  }
+
+  const loaded = await loadGisScriptIfNeeded();
+  const oauth2 = window.google?.accounts?.oauth2;
+  if (!loaded || !oauth2?.initTokenClient) {
+    throw new Error(
+      'Google Identity Services script could not load. Check internet connectivity and pop-up settings.',
+    );
+  }
+
+  isSigningIn = true;
+  try {
+    const tokenResponse = await new Promise<GisTokenResponse>((resolve, reject) => {
+      const client = oauth2.initTokenClient({
+        client_id: clientId,
+        scope: GOOGLE_WORKSPACE_SCOPES.join(' '),
+        callback: (resp) => {
+          if (resp.error || !resp.access_token) {
+            reject(
+              new Error(
+                resp.error_description ||
+                  resp.error ||
+                  'Google did not return an access token.',
+              ),
+            );
+            return;
+          }
+          resolve(resp);
+        },
+        error_callback: (err) => {
+          reject(
+            new Error(
+              err.message ||
+                err.type ||
+                'Google sign-in popup was closed or blocked.',
+            ),
+          );
+        },
+      });
+      client.requestAccessToken({ prompt: 'consent select_account' });
+    });
+
+    const accessToken = tokenResponse.access_token!;
+    const userSummary = await fetchGoogleUserInfo(accessToken);
+    cachedAccessToken = accessToken;
+    cachedUserSummary = userSummary;
+    return {
+      user: userSummary,
+      accessToken,
+      authSource: 'gis-token-client',
+    };
+  } finally {
+    isSigningIn = false;
+  }
 }
 
 export function initGoogleWorkspaceAuth(
-  onAuthSuccess: (user: User, accessToken: string) => void,
-  onAuthNeedsSignIn: (rememberedUser: User | null) => void,
+  onAuthSuccess: (user: GoogleUserSummary, accessToken: string) => void,
+  onAuthNeedsSignIn: (rememberedUser: GoogleUserSummary | null) => void,
 ): () => void {
+  // Warm up GIS script silently in background in case Firebase domain allowlist fallback is needed
+  void loadGisScriptIfNeeded();
+
   return onAuthStateChanged(auth, (user: User | null) => {
-    if (user && cachedAccessToken) {
-      onAuthSuccess(user, cachedAccessToken);
-      return;
+    if (cachedAccessToken) {
+      const summary = user ? toUserSummary(user) : cachedUserSummary;
+      if (summary) {
+        onAuthSuccess(summary, cachedAccessToken);
+        return;
+      }
     }
     if (!isSigningIn) {
       cachedAccessToken = null;
-      onAuthNeedsSignIn(user);
+      cachedUserSummary = null;
+      onAuthNeedsSignIn(user ? toUserSummary(user) : null);
     }
   });
 }
@@ -58,11 +270,45 @@ export async function signInWithGoogleWorkspace(): Promise<GoogleWorkspaceSessio
     if (!credential?.accessToken) {
       throw new Error('Could not obtain Google access permission. Please try signing in again.');
     }
+    const summary = toUserSummary(result.user);
     cachedAccessToken = credential.accessToken;
+    cachedUserSummary = summary;
     return {
-      user: result.user,
+      user: summary,
       accessToken: cachedAccessToken,
+      authSource: 'firebase-popup',
     };
+  } catch (err: unknown) {
+    const errCode =
+      typeof err === 'object' && err !== null && 'code' in err
+        ? String((err as { code?: unknown }).code)
+        : '';
+    const errMessage = err instanceof Error ? err.message : String(err);
+
+    if (
+      errCode === 'auth/unauthorized-domain' ||
+      errMessage.includes('auth/unauthorized-domain')
+    ) {
+      // If GIS script is already warm in window, try direct GIS token client immediately
+      if (window.google?.accounts?.oauth2?.initTokenClient && firebaseConfig.oAuthClientId) {
+        try {
+          isSigningIn = false;
+          return await signInWithGoogleDirectGis();
+        } catch {
+          // Fall through to structured domain diagnostic error
+        }
+      }
+
+      throw new GoogleUnauthorizedDomainError({
+        message: `Firebase Auth blocked "${window.location.hostname}" (auth/unauthorized-domain). Add this domain in Firebase Console → Authentication → Settings → Authorized domains, or try Direct Google Sign-In.`,
+        hostname: window.location.hostname,
+        origin: window.location.origin,
+        projectId: firebaseConfig.projectId,
+        oAuthClientId: firebaseConfig.oAuthClientId ?? '',
+        canRetryDirectGis: Boolean(firebaseConfig.oAuthClientId),
+      });
+    }
+    throw err;
   } finally {
     isSigningIn = false;
   }
@@ -74,9 +320,19 @@ export function getCachedGoogleAccessToken(): string | null {
 
 export function clearCachedGoogleAccessToken(): void {
   cachedAccessToken = null;
+  cachedUserSummary = null;
 }
 
 export async function signOutGoogleWorkspace(): Promise<void> {
+  const tokenToRevoke = cachedAccessToken;
   cachedAccessToken = null;
+  cachedUserSummary = null;
+  if (tokenToRevoke && window.google?.accounts?.oauth2?.revoke) {
+    try {
+      window.google.accounts.oauth2.revoke(tokenToRevoke);
+    } catch {
+      // Ignore revoke failure
+    }
+  }
   await auth.signOut();
 }
