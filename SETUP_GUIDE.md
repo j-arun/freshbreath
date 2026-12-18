@@ -1,0 +1,266 @@
+# FreshBrite (Fresh Breath) — Complete Help, Architecture & Setup Guide
+
+> **Fresh Breath** *(also referred to as **FreshBrite**)* is a privacy-first personal conversational planner and encrypted knowledge vault. It pairs a **Local Private LLM** running on your own hardware with a strict, user-approved **Zero-PII Outbound Escalation Gateway** powered by **Google's Gemini** and **Anthropic's Claude (Fable)**.
+
+---
+
+## Table of Contents
+
+1. [What is FreshBrite (Fresh Breath)?](#1-what-is-freshbrite-fresh-breath)
+2. [How It Works](#2-how-it-works)
+3. [How It Resolves Your Ideas](#3-how-it-resolves-your-ideas)
+4. [Escalation Process & Outbound Providers (Gemini & Claude)](#4-escalation-process--outbound-providers-gemini--claude)
+   - [Why Escalation Exists](#why-escalation-exists)
+   - [The Two Outbound Providers: Where They Are Used & Their Purpose](#the-two-outbound-providers-where-they-are-used--their-purpose)
+   - [The 4-Stage Man-in-the-Middle Escalation Flow](#the-4-stage-man-in-the-middle-escalation-flow)
+   - [Once Escalated: How It Is Synthesized & Inferred](#once-escalated-how-it-is-synthesized--inferred)
+5. [What is Standard Profile?](#5-what-is-standard-profile)
+6. [What is Inferred Profile?](#6-what-is-inferred-profile)
+7. [How Profiles Are Maintained](#7-how-profiles-are-maintained)
+8. [How to Use This in the Application](#8-how-to-use-this-in-the-application)
+9. [How to Configure It Into the Application](#9-how-to-configure-it-into-the-application)
+10. [How to Onboard a New User Into the Application](#10-how-to-onboard-a-new-user-into-the-application)
+
+---
+
+## 1. What is FreshBrite (Fresh Breath)?
+
+**FreshBrite (Fresh Breath)** is a personal planning workspace designed so your most sensitive life context—salary, rent, household assets, family responsibilities, identity document anchors, health notes, eating habits, and sleep routines—never silently leaks to public cloud AI services.
+
+Instead of sending your personal biography to a remote chatbot every time you ask a question, FreshBrite establishes a **two-tier intelligence boundary**:
+
+- **Tier 1 — Private Local Boundary (First Point of Contact):** Your browser communicates directly with a **Local Private LLM** (such as Ollama or LM Studio). The local model sees your decrypted profile and guides your thinking privately on your own machine.
+- **Tier 2 — Zero-PII Outbound Escalation Gateway:** When a problem genuinely requires live real-world information (traffic, store stock, doctor timings, transit rules) or heavy cloud computation, FreshBrite scrubs personal details locally and pauses at a **Man-in-the-Middle + 6-Digit Authenticator OTP Gate** before sending strictly your reviewed prompt to **Google's Gemini** or **Anthropic's Claude (Fable)**.
+
+---
+
+## 2. How It Works
+
+FreshBrite combines client-side cryptography, local inference, and strict server-verified gating:
+
+1. **Client-Side `AES-256-GCM` Encrypted Vault (`<username>.fbvault.json`)**
+   - All profile answers, custom facts, inferred insights, threads, reasoning bubbles, tasks, and configuration are encrypted inside your browser using the Web Crypto API (`AES-256-GCM`) before being persisted to disk.
+   - Your account generates **two high-entropy 6-word passphrases** (*Primary* and *Backup*). Either passphrase unlocks your master key in memory; the server never receives your plaintext vault.
+2. **Direct Browser-to-Local-LLM Reasoning**
+   - All conversational bubbles, path synthesis, task generation, profile maintenance diffs, and pattern inference run directly against your local LLM endpoint (e.g., `http://localhost:11434` for Ollama).
+3. **Authenticator (RFC 6238 TOTP) Action Protection**
+   - High-sensitivity actions—viewing/exporting profiles, upgrading your Standard Profile, unlocking **Security Sensitive Mode**, authorizing outbound cloud escalations, inspecting the **Escalations** audit trail, unlocking protected threads, or permanently deleting your vault—require a live **6-digit Authenticator OTP**.
+4. **Two Operating Modes**
+   - **Normal Mode (Default):** Uses only your explicit **Standard Profile** for local reasoning.
+   - **Security Sensitive Mode (Shield Toggle + OTP):** Unlocks and includes your **Inferred Profile** alongside your Standard Profile during local planning.
+5. **Encrypted Pending-Inference Queue (`<username>.pending.enc.json`)**
+   - Prompts and decisions you make during planning are queued in AES-GCM encrypted form—never processed silently in the background—until you manually trigger **Infer the profile**.
+
+---
+
+## 3. How It Resolves Your Ideas
+
+Whenever you bring an idea, relocation, purchase, health routine, or multi-step challenge into **Threads**, FreshBrite turns vague complexity into execution through a 3-stage local pipeline:
+
+```text
+[Your Idea / Goal]
+       │
+       ▼
+1. Conversational Reasoning Bubbles (Local Private LLM)
+   ├─ Uncovers hidden dependencies, timelines & constraints from your profile
+   ├─ Offers clickable quick options + practical fallback workarounds
+   └─ Performs an automatic Local vs. Live/Cloud Handoff Check
+       │
+       ▼
+2. Focused Solution Path Exploration (Local Private LLM)
+   ├─ Synthesizes resolved bubbles + any consolidated external insights
+   └─ Produces ONE clear, realistic path (timeline, effort, trade-offs, workarounds)
+       │
+       ▼
+3. Actionable Task Blueprint & Daily Focus Events
+   ├─ Breaks the path into concrete tasks/events
+   ├─ Every task includes: Take Care Of · Do's · Don'ts · How-To Steps · Workaround
+   └─ Surfaces priority items in Daily Focus & exports to Markdown (.md)
+```
+
+### Stage-by-Stage Breakdown
+- **Reasoning Bubbles:** Instead of dumping a generic 10-point list, the Local Private LLM asks one sharp dependency question at a time (with clickable options and built-in workarounds) tailored to your actual rent notice, vehicles, family support, and schedule.
+- **Focused Solution Path:** Once key blockers are resolved, FreshBrite explores **one focused, well-researched path** rather than splitting your attention across competing generic options.
+- **Daily Focus Events & Blueprint:** Converts the path (or entire thread) into scheduled tasks with **Take Care Of** checklists, explicit **Do's / Don'ts**, step-by-step **How-To Steps**, and fallback **Workaround Notes**.
+
+---
+
+## 4. Escalation Process & Outbound Providers (Gemini & Claude)
+
+### Why Escalation Exists
+A Local Private LLM on your laptop is ideal for private reasoning, but it is **offline** and **compute-bounded**:
+- It does not know **live traffic**, **today's store availability/offers**, **hospital/doctor schedules**, or **current transit rules**.
+- It may struggle with **deep multi-variable analytical optimization** across large constraint sets.
+
+FreshBrite solves this without sacrificing privacy through an explicit **Secondary Outbound Escalation Process**.
+
+---
+
+### The Two Outbound Providers: Where They Are Used & Their Purpose
+
+FreshBrite supports two categorized secondary outbound providers, both configurable in **Settings → Secondary Outbound Providers** and selectable inside the **Escalation Gate Modal**:
+
+| Provider | Model / Adapter | Where It Is Used | Primary Purpose |
+| :--- | :--- | :--- | :--- |
+| **Google's Gemini** | `gemini-4-hydrogen`, `gemini-3.5-flash-lite` (or newer Gemini IDs) via `@google/genai` server adapter (or custom proxy) with **Google Search Grounding** | • Proactively suggested inside **Reasoning Bubbles** (*"Hand over to Gemini"*) when live world data is detected<br>• Selectable in **Escalation Gate Modal**<br>• Tested & configured in **Settings** | **Real-Time Experience & Live Solutions:** Live traffic & commute windows, nearby food/grocery/clothing availability & offers, hospital/doctor timings, movie/show/event schedules, and up-to-date public rules with clickable grounding source citations. |
+| **Anthropic's Claude (Fable)** | `fable` (or custom proxy model ID) via Anthropic `/v1/messages` or cyber proxy adapter | • Proactively suggested inside **Reasoning Bubbles** (*"Hand over to Claude"*) when heavy multi-variable compute is detected<br>• Selectable in **Escalation Gate Modal**<br>• Tested & configured in **Settings** | **Analytical Super-Thinker:** Heavy cloud-level computation, complex multi-variable optimization, deep comparative trade-offs, and intricate analytical problem-solving beyond local laptop model capacity (with all PII stripped). |
+
+---
+
+### The 4-Stage Man-in-the-Middle Escalation Flow
+
+Nothing ever leaves your Local Private LLM automatically. Every escalation passes through four transparent stages:
+
+```text
+[1. Local Prompt Draft]
+    Local LLM distills a minimal, zero-PII query from the thread.
+    Runs Local Privacy Leak Scanner + optional public city toggle.
+          │
+          ▼
+[2. Man-in-the-Middle Review + 6-Digit Authenticator OTP (You)]
+    • Inspect / Auto-Scrub any flagged private values
+    • Edit the exact outbound prompt text verbatim
+    • Inspect the exact JSON wire payload
+    • Choose Provider (Google's Gemini or Anthropic's Claude)
+    • Check MITM approval box + enter 6-digit Authenticator OTP
+          │
+          ▼
+[3. Outbound Provider Output]
+    Server verifies OTP & MITM approval, transmits ONLY exactPrompt
+    (zero hidden profile additions), returns answer + grounding sources
+    + latency/token telemetry, and logs it to Escalations Audit.
+          │
+          ▼
+[4. Private Local Consolidation & Inference]
+    External answer returns INSIDE your local boundary.
+    Local LLM merges it with your private profile -> personalized summary
+    + next Reasoning Bubble + queued for optional Manual Profile Inference.
+```
+
+---
+
+### Once Escalated: How It Is Synthesized & Inferred
+
+1. **Private Local Consolidation (Synthesis):**
+   - After Gemini or Claude replies inside the Escalation Gate, clicking **Consolidate Privately with Local LLM** sends the external response—alongside your decrypted Standard Profile (and Inferred Profile if Security Sensitive Mode is active)—to your **Local Private LLM**.
+   - Your Local LLM **synthesizes** the generic/live external answer into your real-world context (for example, matching a live train schedule or route against your sleep window, two-wheeler logistics, and budget comfort) without exposing those private facts outward.
+   - It produces:
+     - A **`consolidatedSummary`** attached to the thread's escalation record.
+     - A **follow-up Reasoning Bubble** (`source: 'consolidated'`) so you can immediately act on the synthesized insight.
+2. **How It Gets Inferred (Manual-Only Profile Learning):**
+   - Thread prompts, reasoning bubble answers, chosen paths, and escalated contexts are written into your **AES-GCM encrypted pending queue** (`*.pending.enc.json`).
+   - FreshBrite **never** runs background silent profiling. Only when you click the **Infer the profile** (Sparkles) button in the top bar does your Local Private LLM read your pending queue, compare it against your Standard Profile and existing Inferred Profile, and extract **durable, reusable patterns** into your **Inferred Profile** while saving that week's encrypted snapshot.
+
+---
+
+## 5. What is Standard Profile?
+
+Your **Standard Profile** (*"Copy 1"*) is your explicit, intentional personal baseline established during **One-Time Profile Setup**.
+
+- **20 Structured Questions across 5 Sections:**
+  1. **Identity & Locations** (`preferred_name`, `current_city`, `base_location`, `places_lived`)
+  2. **Work & Finances** (`employment_status`, `earlier_workplace`, `salary_drawn`, `monthly_rent`, `financial_commitments`, `budget_comfort`)
+  3. **Assets, Vehicles & KYC** (`household_items`, `two_wheeler`, `document_anchors` for Aadhaar / Bank / PAN)
+  4. **Family & Household** (`family_size`, `living_with_whom`, `brothers_count_context`, `sisters_count_context`)
+  5. **Health, Habits & Climate** (`health_climate_notes`, `eating_habits`, `sleeping_quality`)
+- **Custom Profile Facts:** Unlimited extra facts, each tagged with a privacy policy:
+  - `private_only` — Stripped completely before outbound escalation.
+  - `generalize_on_escalate` — Generalized to regional tier/category on escalation.
+  - `abstract_safe` — Safe to summarize as an anonymous preference.
+- **Immutability Rule:** Standard Profile is **never modified** by silent background learning or by Inferred Profile runs—only by your deliberate, OTP-verified upgrades.
+
+---
+
+## 6. What is Inferred Profile?
+
+Your **Inferred Profile** (*"Copy 2"*) is an optional, learned behavioral and pattern memory maintained separately from your Standard Profile.
+
+- **What It Stores:** Durable patterns, schedule tendencies, decision preferences, wellness habits, and recurring constraints inferred from your threads and optional manual upgrades (each entry records `section`, `label`, `value`, `confidence`, `weekKey`, and `sourceSummary`).
+- **Strictly Manual Trigger:** Only updated when pending items exist and you explicitly click **Infer the profile** in the top bar.
+- **Security Sensitive Mode Protection:** Inferred Profile is **excluded** from normal local reasoning by default. Toggle **Security Sensitive Mode** (Shield icon + 6-digit Authenticator OTP) whenever you want local reasoning to incorporate your Inferred Profile.
+- **5 Rolling Weekly Encrypted Snapshots:** Every week you run inference, FreshBrite saves an encrypted weekly snapshot (retaining up to **5 weekly snapshots**, roughly 1 month) so you can safely roll back one-time or temporary noise.
+
+---
+
+## 7. How Profiles Are Maintained
+
+### Maintaining Standard Profile
+1. Open **Settings → Upgrade Standard Profile** (or use the Profile Update modal).
+2. Verify with your **6-digit Authenticator OTP**.
+3. Describe what changed in plain natural language—even abruptly (e.g., *"I'm a poor water intaker"*, *"My rent increased to ₹20,000"*, or *"I eat vegetarian food"*).
+4. Your Local Private LLM reads your entire existing vault first, finds **every matching section**, and prepares a **non-destructive merge diff** so existing unrelated facts are preserved.
+5. Optionally check **"Also queue this manual upgrade for Inferred Profile"**, then click **Apply & Re-Encrypt Vault**.
+6. Export portable `.fbprofile.json` backups (with or without Inferred Profile) or full encrypted `.fbvault.json` containers anytime from **Settings**.
+
+### Maintaining Inferred Profile
+1. Click **Infer the profile** (Sparkles icon) in the top bar whenever queued prompts are ready.
+2. Inspect learned items in **Settings → Open Profiles & Snapshots** (requires 6-digit Authenticator OTP) → **Inferred Profile**.
+3. Maintain cleanly using three built-in controls:
+   - **Delete Individual Fact:** Remove any single inferred entry with the trash icon.
+   - **Ignore Last Week / Ignore Last Month:** Discard inferred items learned in the last 7 or 30 days while leaving your Standard Profile completely untouched.
+   - **Use This Snapshot:** Revert your Inferred Profile to any of the up to **5 encrypted weekly snapshots**.
+
+---
+
+## 8. How to Use This in the Application
+
+- **Threads:** Create new planning threads, answer Local Private LLM Reasoning Bubbles (or choose workarounds), click **Hand over to Gemini / Claude** when live or heavy compute is needed, explore the Focused Solution Path, and generate Action Tasks.
+- **Daily Focus:** View prioritized tasks and scheduled focus events across all active threads, expand any card to inspect **Take Care Of**, **Do's**, **Don'ts**, **How-To Steps**, and **Workaround Notes**, check items off, or add custom tasks.
+- **Escalations:** OTP-protected audit log of every approved Zero-PII outbound handoff—including provider, model, timestamps, latency, token usage, grounding links, exact literal prompt sent, and full response.
+- **Top Bar Controls:**
+  - **Sparkles (`Infer the profile`):** Enabled when encrypted pending prompts are waiting to be analyzed into your Inferred Profile.
+  - **Shield (`Security Sensitive Mode`):** Unlocks Inferred Profile context for local reasoning (requires 6-digit OTP; click again to return to Normal Mode).
+  - **Log Out (`Lock Vault & Log Out`):** Flushes pending encrypted queue and locks your session out of memory.
+- **Settings:** Pair/re-pair your Authenticator app, inspect/export Standard & Inferred Profiles, delete your encrypted vault permanently, and configure/test your Local LLM & Outbound Adapters.
+
+---
+
+## 9. How to Configure It Into the Application
+
+### A. Configure Your Local Private LLM (Required for Local Reasoning)
+1. **Option 1 — Ollama (Default):**
+   - Install Ollama and pull an instruction model (e.g., `ollama pull llama3.2` or `qwen2.5`).
+   - Start Ollama with browser CORS enabled so the web app can call it directly from your browser:
+     ```bash
+     OLLAMA_ORIGINS="*" ollama serve
+     ```
+   - In **Settings → Private Local LLM & Outbound Endpoint Settings**, choose **Ollama (`localhost:11434`)**, enter `http://localhost:11434` and your model name, then click **Test Local Connection**.
+2. **Option 2 — LM Studio / OpenAI-Compatible Local Server:**
+   - Enable local server + CORS in LM Studio.
+   - Choose **LM Studio / OpenAI-Compatible Local**, enter its base URL (e.g., `http://localhost:1234`), select your model, and click **Test Local Connection**.
+3. Click **Save Settings to Encrypted Vault**.
+
+### B. Configure Secondary Outbound Providers (Optional Cloud Escalation)
+1. **Google's Gemini (Real-Time Intelligence & Grounding):**
+   - Set `GEMINI_API_KEY` in your server environment / Secrets (`.env` locally or Settings > Secrets in deployment).
+   - In **Settings → Secondary Outbound Providers → Google's Gemini**, choose a model (`gemini-4-hydrogen`, `gemini-3.5-flash-lite`, etc.), toggle **Enable live Google Search grounding**, optionally set a custom proxy URL (leave blank for native `@google/genai` server SDK), and click **Test Google's Gemini Adapter**.
+2. **Anthropic's Claude — Fable (Analytical Super-Thinker):**
+   - Set `ANTHROPIC_API_KEY` in your server environment, **or** enter a memory-only session key in **Settings** / the **Escalation Gate**, **or** point the URL to your cyber proxy endpoint.
+   - In **Settings → Secondary Outbound Providers → Anthropic's Claude**, confirm the endpoint URL (default `https://api.anthropic.com/v1/messages`) and model (`fable`), then click **Test Anthropic's Claude Adapter**.
+3. Save settings to encrypt them into your vault.
+
+### C. Pair Your Authenticator App (TOTP)
+- During **One-Time Profile Setup** or in **Settings → Authenticator App**, click **Pair Authenticator**, scan the QR code (or copy the manual Base32 secret) into Google Authenticator, Authy, 1Password, or Microsoft Authenticator, and confirm with a 6-digit code.
+- Ensure automatic date/time (UTC) sync is enabled on both your computer/server and authenticator device.
+
+---
+
+## 10. How to Onboard a New User Into the Application
+
+Follow this step-by-step checklist when onboarding yourself or a new user:
+
+1. **Create Your Encrypted Vault (`First-Time Setup`):**
+   - Enter a username (`3–32` characters: letters, numbers, `_`, or `-`) and a setup password (minimum 6 characters).
+   - Click **Generate My Two Passphrases**.
+   - **Important:** Copy and store both the **Primary Passphrase** and **Backup Passphrase** in a password manager or safe note—they are shown once and are required to decrypt your vault on future logins.
+   - Confirm you saved them and click **Create Encrypted Vault & Continue**.
+2. **Complete One-Time Profile Setup:**
+   - Fill out whichever questions feel helpful across the **5 Profile Sections** (or click **Load Varanasi Sample** to explore with realistic data, or **Import Profile Backup** to restore a `.fbprofile.json` file).
+   - Add any **Custom Profile Facts** with appropriate privacy policies (`Private only`, `Mask on escalate`, or `Abstract safe`).
+   - Optionally pair your **Authenticator App** right on the setup screen.
+   - Click **Save & Encrypt Profile**.
+3. **Verify Local AI & Outbound Adapters:**
+   - Open **Settings**, start your Local Private LLM (`OLLAMA_ORIGINS="*" ollama serve`), click **Test Local Connection**, optionally test **Google's Gemini** and **Anthropic's Claude** adapters, and click **Save Settings to Encrypted Vault**.
+4. **Launch Your First Thread:**
+   - Go to **Threads → New Thread**, enter an idea or challenge, and resolve the first Reasoning Bubble.
+   - When ready, generate your **Focused Solution Path** and **Daily Focus Events**—and use **Hand over to Gemini / Claude** whenever you need live world data or heavy cloud computation behind the 6-digit OTP gate.

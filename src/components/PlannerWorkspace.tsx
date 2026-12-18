@@ -110,6 +110,7 @@ import {
   AuthenticatorEnrollmentPanel,
   SensitiveModeUnlockModal,
 } from './SensitiveModeUnlockModal';
+import { SetupGuideContent } from './SetupGuide';
 
 interface PlannerWorkspaceProps {
   token: string;
@@ -125,7 +126,7 @@ interface PlannerWorkspaceProps {
   onDeleteVault: (code: string) => Promise<void>;
 }
 
-type WorkspaceView = 'challenges' | 'daily' | 'escalations' | 'settings';
+type WorkspaceView = 'challenges' | 'daily' | 'escalations' | 'settings' | 'guide';
 
 export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
   token,
@@ -1273,6 +1274,17 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
               }`}
             >
               Settings
+            </button>
+            <button
+              type="button"
+              onClick={() => navigateToView('guide')}
+              className={`whitespace-nowrap shrink-0 pb-0.5 transition-colors cursor-pointer ${
+                view === 'guide'
+                  ? 'text-teal-800 border-b-2 border-teal-700'
+                  : 'hover:text-slate-900 border-b-2 border-transparent'
+              }`}
+            >
+              Setup Guide
             </button>
           </nav>
 
@@ -4367,6 +4379,13 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
               </div>
               );
             })()}
+
+            {view === 'guide' && (
+              <SetupGuideContent
+                compact
+                onNavigateToView={(nextView) => navigateToView(nextView)}
+              />
+            )}
           </section>
         </div>
       </main>

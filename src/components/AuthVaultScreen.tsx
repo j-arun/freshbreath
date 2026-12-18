@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { Lock, KeyRound, Copy, Check, RefreshCw, ShieldCheck, ArrowRight } from 'lucide-react';
+import { Lock, KeyRound, Copy, Check, RefreshCw, ShieldCheck, ArrowRight, BookOpen } from 'lucide-react';
+import { SetupGuideModal } from './SetupGuide';
 import { EMPTY_INFERRED_PROFILE } from '../utils/inferredProfile';
 import { EMPTY_PROFILE_DRAFT } from '../utils/profileDefaults';
 import { createDefaultOutboundProviders } from '../utils/outboundProviders';
@@ -47,6 +48,7 @@ export const AuthVaultScreen: React.FC<AuthVaultScreenProps> = ({ onAuthenticate
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [showGuide, setShowGuide] = useState(false);
 
   useEffect(() => {
     fetchVaultStatus()
@@ -202,36 +204,46 @@ export const AuthVaultScreen: React.FC<AuthVaultScreenProps> = ({ onAuthenticate
           <span className="text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0">
             Fresh Breath
           </span>
-          <div className="flex items-center gap-1 p-1 glass-subpanel rounded-xl">
+          <div className="flex items-center gap-2.5">
             <button
               type="button"
-              onClick={() => {
-                setMode('login');
-                setError(null);
-              }}
-              className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
-                mode === 'login'
-                  ? 'bg-white/90 text-slate-900 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
+              onClick={() => setShowGuide(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-teal-900 glass-subpanel hover:bg-white/85 rounded-xl transition-colors whitespace-nowrap cursor-pointer"
             >
-              Passphrase Login
+              <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Setup Guide</span>
             </button>
-            <button
-              type="button"
-              onClick={() => {
-                setMode('create');
-                setCreateStep('credentials');
-                setError(null);
-              }}
-              className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
-                mode === 'create'
-                  ? 'bg-white/90 text-slate-900 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              First-Time Setup
-            </button>
+            <div className="flex items-center gap-1 p-1 glass-subpanel rounded-xl">
+              <button
+                type="button"
+                onClick={() => {
+                  setMode('login');
+                  setError(null);
+                }}
+                className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+                  mode === 'login'
+                    ? 'bg-white/90 text-slate-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Passphrase Login
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMode('create');
+                  setCreateStep('credentials');
+                  setError(null);
+                }}
+                className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+                  mode === 'create'
+                    ? 'bg-white/90 text-slate-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                First-Time Setup
+              </button>
+            </div>
           </div>
         </div>
       </header>
@@ -482,6 +494,7 @@ export const AuthVaultScreen: React.FC<AuthVaultScreenProps> = ({ onAuthenticate
           )}
         </div>
       </main>
+      <SetupGuideModal open={showGuide} onClose={() => setShowGuide(false)} />
     </div>
   );
 };
