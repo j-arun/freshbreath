@@ -1365,19 +1365,39 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                 <span className="text-xs font-semibold text-slate-600 truncate">
                   Fresh Breath of {ownerName} ({payload.challenges.length})
                 </span>
-                {payload.challenges.some((c) => !lockedThreadIds.includes(c.id)) && (
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {payload.challenges.some((c) => !lockedThreadIds.includes(c.id)) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLockedThreadIds(payload.challenges.map((c) => c.id));
+                        setThreadUnlockCode('');
+                        setThreadUnlockError(null);
+                      }}
+                      className="text-[11px] font-medium text-slate-500 hover:text-slate-800 cursor-pointer"
+                    >
+                      Lock all
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => {
-                      setLockedThreadIds(payload.challenges.map((c) => c.id));
-                      setThreadUnlockCode('');
-                      setThreadUnlockError(null);
+                      navigateToView('challenges');
+                      setCreatingNew(true);
+                      setConfirmDeleteThreadId(null);
+                      setError(null);
                     }}
-                    className="text-[11px] font-medium text-slate-500 hover:text-slate-800 cursor-pointer"
+                    aria-label="Start new thread"
+                    title="Start new thread"
+                    className={`inline-flex items-center justify-center w-6 h-6 rounded-lg border transition-colors cursor-pointer ${
+                      view === 'challenges' && creatingNew
+                        ? 'bg-teal-700 border-teal-700 text-white shadow-xs'
+                        : 'bg-teal-50/85 border-teal-200/80 text-teal-800 hover:bg-teal-700 hover:border-teal-700 hover:text-white'
+                    }`}
                   >
-                    Lock all
+                    <Plus className="w-3.5 h-3.5" aria-hidden="true" />
                   </button>
-                )}
+                </div>
               </div>
               {payload.challenges.length === 0 ? (
                 <div className="px-2 py-3 text-xs text-slate-400">
