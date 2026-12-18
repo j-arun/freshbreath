@@ -33,6 +33,16 @@ export interface AdapterEscalateResponse {
   targetRoute: string;
   text: string;
   groundingLinks: GroundingLink[];
+  latencyMs: number;
+  inputTokens: number;
+  outputTokens: number;
+  totalTokens: number;
+  tokensEstimated: boolean;
+}
+
+function estimateTokenCount(text: string): number {
+  const len = text.trim().length;
+  return len === 0 ? 0 : Math.max(1, Math.ceil(len / 4));
 }
 
 export interface OutboundProviderAdapter {
@@ -179,7 +189,12 @@ export class GeminiInteractionsAdapter implements OutboundProviderAdapter {
     model: string,
     prompt: string,
     maxTokens?: number,
-  ): Promise<string> {
+  ): Promise<{
+    text: string;
+    inputTokens?: number;
+    outputTokens?: number;
+    totalTokens?: number;
+  }> {
     const apiKey = process.env.GEMINI_API_KEY?.trim() || '';
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
     if (apiKey) {
@@ -207,13 +222,27 @@ export class GeminiInteractionsAdapter implements OutboundProviderAdapter {
       choices?: Array<{ message?: { content?: string } }>;
       output_text?: string;
       text?: string;
+      usage?: {
+        prompt_tokens?: number;
+        completion_tokens?: number;
+        total_tokens?: number;
+      };
     };
-    return (
+    const text = (
       json.choices?.[0]?.message?.content ??
       json.output_text ??
       json.text ??
       ''
     ).trim();
+    return {
+      text,
+      inputTokens:
+        typeof json.usage?.prompt_tokens === 'number' ? json.usage.prompt_tokens : undefined,
+      outputTokens:
+        typeof json.usage?.completion_tokens === 'number' ? json.usage.completion_tokens : undefined,
+      totalTokens:
+        typeof json.usage?.total_tokens === 'number' ? json.usage.total_tokens : undefined,
+    };
   }
 
   async testConnection(config: AdapterProviderConfig): Promise<AdapterTestResponse> {
@@ -229,7 +258,8 @@ export class GeminiInteractionsAdapter implements OutboundProviderAdapter {
 
       let sample = '';
       if (routeInfo.mode === 'openai-chat-proxy' && routeInfo.parsedUrl) {
-        sample = await this.callOpenAiProxy(routeInfo.parsedUrl, model, diagnosticPrompt, 96);
+        const proxyRes = await this.callOpenAiProxy(routeInfo.parsedUrl, model, diagnosticPrompt, 96);
+        sample = proxyRes.text;
       } else {
         const ai = this.createClient(routeInfo.parsedUrl);
         const interaction = await ai.interactions.create({
@@ -271,19 +301,35 @@ export class GeminiInteractionsAdapter implements OutboundProviderAdapter {
     config: AdapterProviderConfig,
     exactPrompt: string,
   ): Promise<AdapterEscalateResponse> {
+    const started = Date.now();
     const model = this.resolveModel(config.model);
     const routeInfo = this.resolveProxyMode(config.endpointUrl);
     const useSearch = config.useSearchGrounding !== false;
 
     if (routeInfo.mode === 'openai-chat-proxy' && routeInfo.parsedUrl) {
-      const text = await this.callOpenAiProxy(routeInfo.parsedUrl, model, exactPrompt);
+      const proxyRes = await this.callOpenAiProxy(routeInfo.parsedUrl, model, exactPrompt);
+      const latencyMs = Date.now() - started;
+      const hasUsage =
+        typeof proxyRes.inputTokens === 'number' && typeof proxyRes.outputTokens === 'number';
+      const inputTokens = hasUsage ? proxyRes.inputTokens! : estimateTokenCount(exactPrompt);
+      const outputTokens = hasUsage ? proxyRes.outputTokens! : estimateTokenCount(proxyRes.text);
+      const totalTokens =
+        typeof proxyRes.totalTokens === 'number'
+          ? proxyRes.totalTokens
+          : inputTokens + outputTokens;
+
       return {
         provider: this.providerId,
         adapter: this.adapterName,
         model,
         targetRoute: routeInfo.targetRoute,
-        text,
+        text: proxyRes.text,
         groundingLinks: [],
+        latencyMs,
+        inputTokens,
+        outputTokens,
+        totalTokens,
+        tokensEstimated: !hasUsage,
       };
     }
 
@@ -294,11 +340,31 @@ export class GeminiInteractionsAdapter implements OutboundProviderAdapter {
       ...(useSearch ? { tools: [{ type: 'google_search' as const }] } : {}),
       store: false,
     });
+    const latencyMs = Date.now() - started;
 
     const text = (interaction.output_text ?? '').trim();
     const groundingLinks = extractGeminiGroundingLinks(
       interaction as Parameters<typeof extractGeminiGroundingLinks>[0],
     );
+
+    const rawUsage = (
+      interaction as {
+        usage?: {
+          total_input_tokens?: number;
+          total_output_tokens?: number;
+          total_tokens?: number;
+        };
+      }
+    ).usage;
+    const hasUsage =
+      typeof rawUsage?.total_input_tokens === 'number' &&
+      typeof rawUsage?.total_output_tokens === 'number';
+    const inputTokens = hasUsage ? rawUsage!.total_input_tokens! : estimateTokenCount(exactPrompt);
+    const outputTokens = hasUsage ? rawUsage!.total_output_tokens! : estimateTokenCount(text);
+    const totalTokens =
+      typeof rawUsage?.total_tokens === 'number'
+        ? rawUsage.total_tokens
+        : inputTokens + outputTokens;
 
     return {
       provider: this.providerId,
@@ -307,6 +373,11 @@ export class GeminiInteractionsAdapter implements OutboundProviderAdapter {
       targetRoute: routeInfo.targetRoute,
       text,
       groundingLinks,
+      latencyMs,
+      inputTokens,
+      outputTokens,
+      totalTokens,
+      tokensEstimated: !hasUsage,
     };
   }
 }
@@ -342,7 +413,15 @@ export class AnthropicClaudeAdapter implements OutboundProviderAdapter {
     model: string,
     prompt: string,
     maxTokens: number,
-  ): Promise<{ ok: boolean; status: number; text: string; errorText?: string }> {
+  ): Promise<{
+    ok: boolean;
+    status: number;
+    text: string;
+    errorText?: string;
+    inputTokens?: number;
+    outputTokens?: number;
+    totalTokens?: number;
+  }> {
     const isOpenAiProxy = url.pathname.replace(/\/+$/, '').endsWith('/chat/completions');
     const isDirectAnthropic = url.hostname.toLowerCase() === 'api.anthropic.com';
 
@@ -390,6 +469,13 @@ export class AnthropicClaudeAdapter implements OutboundProviderAdapter {
       choices?: Array<{ message?: { content?: string } }>;
       text?: string;
       response?: string;
+      usage?: {
+        input_tokens?: number;
+        output_tokens?: number;
+        prompt_tokens?: number;
+        completion_tokens?: number;
+        total_tokens?: number;
+      };
     };
 
     const anthropicText = (json.content ?? [])
@@ -402,10 +488,32 @@ export class AnthropicClaudeAdapter implements OutboundProviderAdapter {
       anthropicText ||
       (json.choices?.[0]?.message?.content ?? json.text ?? json.response ?? '').trim();
 
+    const inputTokens =
+      typeof json.usage?.input_tokens === 'number'
+        ? json.usage.input_tokens
+        : typeof json.usage?.prompt_tokens === 'number'
+          ? json.usage.prompt_tokens
+          : undefined;
+    const outputTokens =
+      typeof json.usage?.output_tokens === 'number'
+        ? json.usage.output_tokens
+        : typeof json.usage?.completion_tokens === 'number'
+          ? json.usage.completion_tokens
+          : undefined;
+    const totalTokens =
+      typeof json.usage?.total_tokens === 'number'
+        ? json.usage.total_tokens
+        : typeof inputTokens === 'number' && typeof outputTokens === 'number'
+          ? inputTokens + outputTokens
+          : undefined;
+
     return {
       ok: true,
       status: upstream.status,
       text,
+      inputTokens,
+      outputTokens,
+      totalTokens,
     };
   }
 
@@ -470,16 +578,24 @@ export class AnthropicClaudeAdapter implements OutboundProviderAdapter {
     config: AdapterProviderConfig,
     exactPrompt: string,
   ): Promise<AdapterEscalateResponse> {
+    const started = Date.now();
     const url = this.resolveEndpoint(config);
     const apiKey = this.resolveKey(config, url);
     const model = this.resolveModel(config);
 
     const res = await this.invokeUpstream(url, apiKey, model, exactPrompt, 4096);
+    const latencyMs = Date.now() - started;
     if (!res.ok) {
       throw new Error(
         `Anthropic's Claude returned HTTP ${res.status}${res.errorText ? `: ${res.errorText}` : ''}`,
       );
     }
+
+    const hasUsage = typeof res.inputTokens === 'number' && typeof res.outputTokens === 'number';
+    const inputTokens = hasUsage ? res.inputTokens! : estimateTokenCount(exactPrompt);
+    const outputTokens = hasUsage ? res.outputTokens! : estimateTokenCount(res.text);
+    const totalTokens =
+      typeof res.totalTokens === 'number' ? res.totalTokens : inputTokens + outputTokens;
 
     return {
       provider: this.providerId,
@@ -488,6 +604,11 @@ export class AnthropicClaudeAdapter implements OutboundProviderAdapter {
       targetRoute: url.toString(),
       text: res.text,
       groundingLinks: [],
+      latencyMs,
+      inputTokens,
+      outputTokens,
+      totalTokens,
+      tokensEstimated: !hasUsage,
     };
   }
 }

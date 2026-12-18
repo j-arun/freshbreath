@@ -13,6 +13,7 @@ export interface CapabilityAssessment {
   escalationItems: string[];
   suggestedProvider?: OutboundProviderId;
   suggestedProviderReason?: string;
+  handoffPromptHint?: string;
 }
 
 export interface ReasoningBubble {
@@ -69,10 +70,17 @@ export type OutboundProviderId = 'gemini' | 'claude';
 export interface EscalationRecord {
   id: string;
   provider: OutboundProviderId | 'fable' | 'public-llama';
+  model?: string;
+  adapter?: string;
   literalPrompt: string;
   responseText: string;
   groundingLinks: GroundingLink[];
   consolidatedSummary?: string;
+  latencyMs?: number;
+  inputTokens?: number;
+  outputTokens?: number;
+  totalTokens?: number;
+  tokensEstimated?: boolean;
   createdAt: string;
 }
 

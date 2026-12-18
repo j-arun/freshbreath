@@ -360,8 +360,14 @@ export async function escalateToSuperiorThought(
 ): Promise<{
   provider: OutboundProviderId;
   adapter: string;
+  model: string;
   text: string;
   groundingLinks: GroundingLink[];
+  latencyMs: number;
+  inputTokens: number;
+  outputTokens: number;
+  totalTokens: number;
+  tokensEstimated: boolean;
 }> {
   const res = await fetch('/api/gateway/escalate', {
     method: 'POST',
@@ -387,8 +393,14 @@ export async function escalateToSuperiorThought(
     error?: string;
     provider?: OutboundProviderId;
     adapter?: string;
+    model?: string;
     text?: string;
     groundingLinks?: GroundingLink[];
+    latencyMs?: number;
+    inputTokens?: number;
+    outputTokens?: number;
+    totalTokens?: number;
+    tokensEstimated?: boolean;
     needsTotpSetup?: boolean;
   };
   if (!res.ok) {
@@ -400,7 +412,13 @@ export async function escalateToSuperiorThought(
   return {
     provider: data.provider ?? params.provider,
     adapter: data.adapter ?? params.provider,
+    model: data.model ?? params.providerConfig.model ?? '',
     text: data.text ?? '',
     groundingLinks: Array.isArray(data.groundingLinks) ? data.groundingLinks : [],
+    latencyMs: typeof data.latencyMs === 'number' ? data.latencyMs : 0,
+    inputTokens: typeof data.inputTokens === 'number' ? data.inputTokens : 0,
+    outputTokens: typeof data.outputTokens === 'number' ? data.outputTokens : 0,
+    totalTokens: typeof data.totalTokens === 'number' ? data.totalTokens : 0,
+    tokensEstimated: Boolean(data.tokensEstimated),
   };
 }

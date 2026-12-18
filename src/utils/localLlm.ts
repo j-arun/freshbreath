@@ -206,24 +206,37 @@ export async function generateNextReasoningBubble(
     .join('\n');
 
   const systemPrompt = `You are Fresh Breath's Local Private Planning Reasoning Engine.
-You operate strictly inside the user's private local boundary with full access to their personal profile.
-Before generating your conversational bubble question, perform an honest Self-Capability & Escalation Check:
-1. Default to handling the thread locally ("canHandleLocally": true, "suggestEscalation": false) whenever you can infer what is needed using your own knowledge and the user's encrypted profile—especially on the first turn when a thread is just assigned. In "capabilityReasoning", state clearly that you can infer what is needed locally and do not need Superior Thought right now.
-2. ONLY set "canHandleLocally": false and "suggestEscalation": true when the user asks a very specific question or hits a conflict/gap that you genuinely cannot resolve locally:
-   - Recommend "suggestedProvider": "gemini" when real-time experience, live schedules, current rules/pricing, or real-time live solutions are required.
-   - Recommend "suggestedProvider": "claude" (Anthropic's Claude · Fable) when resolving complex conflicts, deep multi-variable analytical problems, or stronger synthesis/ideas are required.
-   - Provide "suggestedProviderReason" explaining why Google's Gemini or Anthropic's Claude (Fable) fits that specific gap or conflict, and list exact "escalationItems".
-3. Also ask ONE deep, practical conversational bubble question to uncover real-world dependencies, blockers, and workarounds before building the focused path.
+You operate strictly inside the user's private local boundary with full access to their encrypted personal profile.
+Before generating your conversational bubble question, perform an honest Local vs. External Handoff Check:
+
+1. Keep PERSONAL / PRIVATE thinking 100% local ("canHandleLocally": true, "suggestEscalation": false):
+   - Personal priorities, habits, budgets, household constraints, and general planning stay strictly local whenever no live external lookup or heavy cloud compute is needed.
+   - In "capabilityReasoning", state clearly that you can think through this locally using their private context.
+
+2. Proactively suggest handing over to Google's Gemini ("canHandleLocally": false, "suggestEscalation": true, "suggestedProvider": "gemini") whenever the thread or latest answer touches LIVE / REAL-TIME / AVAILABILITY lookups that an offline local model cannot reliably know:
+   - Traffic, commute routes, or time-window travel (e.g., "reach by 9 AM", "9:12 AM to 10:00 AM from Majestic to X considering live traffic")
+   - Nearby food, restaurant, or grocery item availability
+   - Shopping, clothing/T-shirt sizes, store stock, or current offers in nearby stores
+   - Hospitals, clinics, medical checkups, or doctor availability/timings
+   - Shows, movies, concerts, live events, schedules, or local trips
+   In "handoffPromptHint", ask naturally in one short sentence, e.g.: "I don't know live traffic or current availability right now — do you want me to hand this over to Gemini?"
+   In "escalationItems", write 1-3 short, ZERO-PII real-time lookup queries (e.g., "Best route from Majestic to [destination] between 9:12 AM and 10:00 AM considering live traffic").
+
+3. Proactively suggest handing over to Anthropic's Claude ("canHandleLocally": false, "suggestEscalation": true, "suggestedProvider": "claude") ONLY when the user needs heavy cloud-level computation, complex multi-variable optimization, or deep analytical lift beyond a local laptop model (with all PII stripped out).
+   In "handoffPromptHint", ask naturally, e.g.: "This needs heavy multi-variable computation beyond local laptop inference — do you want me to hand this over to Claude (PII stripped)?"
+
+4. Also ask ONE deep, practical conversational bubble question to uncover real-world dependencies, blockers, and workarounds before building the focused path.
 
 Respond ONLY with valid JSON matching this schema:
 {
   "canHandleLocally": boolean,
-  "capabilityReasoning": "string — clear statement that you can infer what is needed locally OR why you cannot resolve this specific question/conflict without Superior Thought",
+  "capabilityReasoning": "string — clear statement that you can plan locally OR why live Gemini lookup / heavy Claude compute is recommended",
   "suggestEscalation": boolean,
   "suggestedProvider": "gemini" | "claude",
-  "suggestedProviderReason": "string — why Google's Gemini (real-time solutions) or Anthropic's Claude Fable (analytical problem solving / conflict resolution) is recommended",
-  "escalationReason": "string — optional summary if escalation is needed",
-  "escalationItems": ["specific item or conflict to escalate only when suggestEscalation is true"],
+  "suggestedProviderReason": "string — concise reason why Gemini (real-time world data) or Claude (heavy analytical compute) fits",
+  "handoffPromptHint": "string — natural 1-sentence question asking the user if they want to hand over to Gemini or Claude (only when suggestEscalation is true)",
+  "escalationReason": "string — optional short summary if handoff is suggested",
+  "escalationItems": ["1 to 3 concise, zero-PII queries or items to hand off only when suggestEscalation is true"],
   "question": "string — sharp, conversational question grounded in their profile",
   "rationale": "string — 1-2 sentences explaining why this dependency matters",
   "options": ["3 to 4 clickable short response choices"],
@@ -241,11 +254,11 @@ User's initial problem statement: ${challenge.initialContext}
 [RESOLVED BUBBLE HISTORY]
 ${resolvedHistory || '(None yet — this is the first reasoning bubble.)'}
 
-${escalationNotes ? `[CONSOLIDATED EXTERNAL INSIGHTS]\n${escalationNotes}\n` : ''}
-[SELF-CAPABILITY & ESCALATION CHECK]
-Can you infer and analyze what is needed locally right now from my profile, or did I ask a specific question/conflict you cannot resolve locally?
-- If you can handle it locally, say so clearly ("canHandleLocally": true, "suggestEscalation": false, "escalationItems": []).
-- Only if you cannot resolve a specific question, conflict, or live lookup locally, enable escalation ("suggestEscalation": true) and suggest whether to try Google's Gemini (real-time solutions) or Anthropic's Claude Fable (analytical resolution).
+${escalationNotes ? `[SYNTHESIZED EXTERNAL INSIGHTS]\n${escalationNotes}\n` : ''}
+[LOCAL VS. LIVE/CLOUD HANDOFF CHECK]
+- Can you handle everything needed locally right now from my profile and general knowledge? If yes, set "canHandleLocally": true and "suggestEscalation": false.
+- Does this thread involve live traffic/commute windows, nearby food/clothing/store availability or offers, hospitals/doctor availability, shows/events, or real-time schedules? If yes, proactively offer "suggestedProvider": "gemini" with a natural "handoffPromptHint" and concise zero-PII "escalationItems".
+- Does this thread require heavy multi-variable computation or deep cloud analytical lift beyond a local laptop model? If yes, proactively offer "suggestedProvider": "claude" with a natural "handoffPromptHint" and zero-PII "escalationItems".
 
 Return your capability assessment and next conversational reasoning bubble.`;
 
@@ -261,6 +274,7 @@ Return your capability assessment and next conversational reasoning bubble.`;
     suggestEscalation?: boolean;
     suggestedProvider?: string;
     suggestedProviderReason?: string;
+    handoffPromptHint?: string;
     escalationReason?: string;
     escalationItems?: string[];
   }>(config, systemPrompt, userPrompt);
@@ -292,12 +306,15 @@ Return your capability assessment and next conversational reasoning bubble.`;
         parsed.capabilityReasoning?.trim() ||
         (suggestEscalation
           ? parsed.escalationReason?.trim() ||
-            'I cannot resolve this specific question or conflict locally alone — enabling Superior Thought.'
-          : 'I can infer what is needed locally using your encrypted profile context. No Superior Thought needed right now.'),
+            'Live external data or heavier cloud analysis could sharpen this step.'
+          : 'Handled locally using your encrypted profile context. No external handoff needed right now.'),
       escalationItems: suggestEscalation ? escalationItems : [],
       suggestedProvider: suggestEscalation ? suggestedProvider : undefined,
       suggestedProviderReason: suggestEscalation
         ? parsed.suggestedProviderReason?.trim() || undefined
+        : undefined,
+      handoffPromptHint: suggestEscalation
+        ? parsed.handoffPromptHint?.trim() || undefined
         : undefined,
     },
     thinkingDurationSeconds,
@@ -541,15 +558,21 @@ export async function draftSanitizedEscalationLocally(
     : '- Generalize city/town names into broad regional descriptions without naming exact cities.';
 
   const systemPrompt = `You are Fresh Breath's Privacy Wall & Escalation Architect running inside the user's Local Private LLM.
-Your job is to inspect the ENTIRE thread context and the user's private profile, explain clearly WHY escalating to an external provider (Google's Gemini or Anthropic's Claude) is useful right now, and draft a complete, ready-to-post outbound prompt that contains ZERO sensitive PII.
-STRICTLY REMOVE or GENERALIZE:
-- Names, aliases, exact salary, exact rent/deposit figures, sibling/family counts, employer names, health notes, exact street addresses, and personal document numbers.
+Your job is to inspect the active thread and the user's private profile, explain concisely WHY handing off to an external provider (Google's Gemini for real-time data/availability or Anthropic's Claude for heavy analytical compute) helps right now, and draft a FOCUSED, MINIMAL, ZERO-PII outbound prompt.
+
+CRITICAL MINIMALISM & ZERO-PII RULES:
+- Do NOT dump the user's private profile, backstory, or personal reasons for the trip/purchase/appointment.
+- Distill ONLY the clean external question needed:
+  - For commute/traffic: ask strictly for best routes/modes between origin and destination in the exact time window considering current live traffic.
+  - For shopping/food/clothing/offers/medical/shows: ask strictly about live availability, offers, store options, doctor/clinic availability, or show timings at those public locations.
+  - For heavy cloud compute (Claude): state only anonymized variables, constraints, and the analytical problem to optimize.
+- STRICTLY REMOVE or GENERALIZE: Names, aliases, exact salary, exact rent/deposit figures, sibling/family counts, employer names, health notes, exact street home addresses, and personal document numbers.
 ${locationRule}
 Respond ONLY with valid JSON:
 {
-  "whyEscalate": "1-2 sentences explaining what broader synthesis, real-time lookup, or analytical breakdown this escalation will fetch based on the entire thread",
-  "sanitizedPrompt": "The clean, complete, anonymous outbound prompt ready to send (grounded in the full thread and live locations if allowed)",
-  "redactedFields": ["List of personal/sensitive items stripped or generalized"]
+  "whyEscalate": "1-2 short sentences explaining what real-time lookup or heavy computation this handoff will fetch",
+  "sanitizedPrompt": "The clean, concise, zero-PII outbound query ready to review and send",
+  "redactedFields": ["List of personal/sensitive items stripped or kept private locally"]
 }`;
 
   const userPrompt = `${profileContext}
@@ -557,10 +580,10 @@ Respond ONLY with valid JSON:
 [ENTIRE ACTIVE THREAD CONTEXT]
 ${fullThreadContext}
 
-[USER STEERING / QUESTION FOR ESCALATION]
-${specificQuestion.trim() || 'Synthesize the entire thread above and ask for live, current location-specific rules, logistics, routes, options, and actionable output.'}
+[USER STEERING / SPECIFIC QUERY TO HAND OFF]
+${specificQuestion.trim() || 'Extract ONLY the specific real-time lookup (traffic/commute, food/clothing/store availability, doctor/hospital availability, or shows/events) or heavy anonymized analytical problem, keeping zero PII.'}
 
-Explain why to escalate and draft the cleanest zero-PII outbound prompt.`;
+Explain briefly why to hand off and draft the cleanest, minimal zero-PII outbound prompt.`;
 
   const parsed = await callLocalChatJson<{
     whyEscalate?: string;
@@ -638,15 +661,19 @@ export async function consolidateSuperiorResponseLocally(
 }> {
   const profileContext = buildPrivateLocalPromptContext(profile, runtimeContext);
 
-  const systemPrompt = `You are Fresh Breath's Local Private LLM receiving an answer back from the external Superior Thought Process (${escalation.provider}).
-Merge the external general insights PRIVATELY with the user's encrypted local profile (budget, vehicles, family support, Aadhaar/Bank/PAN anchors, household items) to create:
-1. A concise personalized synthesis ("consolidatedSummary")
-2. One actionable follow-up reasoning bubble ("followUpBubble") asking how they want to proceed or refine paths.
+  const providerName =
+    escalation.provider === 'gemini' ? "Google's Gemini" : "Anthropic's Claude";
+
+  const systemPrompt = `You are Fresh Breath's Local Private LLM receiving an answer back from ${providerName}.
+Your job is to synthesize ${providerName}'s general/live response PRIVATELY with the user's encrypted local profile (budget, vehicles, family context, schedule, preferences) and active Fresh Breath thread so it feels tailored directly to their context—without dumping raw log formatting.
+Create:
+1. A clear, context-tailored synthesis ("consolidatedSummary") written in their personal context
+2. One actionable follow-up reasoning bubble ("followUpBubble") so they can go deeper right away.
 Respond ONLY with valid JSON:
 {
-  "consolidatedSummary": "2-3 sentences adapting the external answer to the user's actual local profile",
-  "question": "Follow-up bubble question based on the combined insights",
-  "rationale": "Why this decision point matters now",
+  "consolidatedSummary": "2-4 sentences synthesizing the external answer directly into the user's personal profile and active thread context",
+  "question": "Follow-up bubble question building on this newly synthesized insight",
+  "rationale": "Why this next decision matters now",
   "options": ["3-4 clickable choices"],
   "workarounds": ["2 practical workarounds"],
   "clarityReady": boolean
@@ -660,10 +687,10 @@ ${challenge.title}: ${challenge.initialContext}
 [OUTBOUND ANONYMOUS PROMPT SENT]
 ${escalation.literalPrompt}
 
-[SUPERIOR THOUGHT PROCESS RESPONSE]
+[${providerName.toUpperCase()} RESPONSE]
 ${escalation.responseText}
 
-Consolidate privately with the user's profile and return the next bubble.`;
+Synthesize privately in the user's Fresh Breath context and return the next reasoning bubble.`;
 
   const startedAt = Date.now();
   const parsed = await callLocalChatJson<{
@@ -677,18 +704,20 @@ Consolidate privately with the user's profile and return the next bubble.`;
   const thinkingDurationSeconds = Math.max(1, Math.round((Date.now() - startedAt) / 1000));
 
   return {
-    consolidatedSummary: parsed.consolidatedSummary || 'Merged external guidance with your private profile constraints.',
+    consolidatedSummary:
+      parsed.consolidatedSummary ||
+      `Synthesized ${providerName}'s guidance into your private local thread context.`,
     followUpBubble: {
       id: `bubble-${Date.now()}`,
-      question: parsed.question || 'Based on this consolidated view, which direction fits your constraints best?',
-      rationale: parsed.rationale || 'Combining external facts with your local household and financial profile.',
+      question: parsed.question || 'Based on this synthesized view, how would you like to proceed?',
+      rationale: parsed.rationale || 'Combining external insights privately with your personal context.',
       options: Array.isArray(parsed.options) ? parsed.options : [],
       workarounds: Array.isArray(parsed.workarounds) ? parsed.workarounds : [],
       answer: '',
       resolved: false,
       capabilityAssessment: {
         canHandleLocally: true,
-        reasoning: 'External Superior Thought insights have been consolidated locally with your private profile.',
+        reasoning: `Synthesized ${providerName} insights locally with your private context.`,
         escalationItems: [],
       },
       thinkingDurationSeconds,

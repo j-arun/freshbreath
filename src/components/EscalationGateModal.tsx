@@ -118,6 +118,15 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
   const [lastUsedProvider, setLastUsedProvider] = useState<OutboundProviderId>(
     initialSuggestedProvider || outboundProviders.activeProvider || 'gemini',
   );
+  const [lastTelemetry, setLastTelemetry] = useState<{
+    model?: string;
+    adapter?: string;
+    latencyMs?: number;
+    inputTokens?: number;
+    outputTokens?: number;
+    totalTokens?: number;
+    tokensEstimated?: boolean;
+  } | null>(null);
 
   const [busy, setBusy] = useState(!initialPreparedDraft);
   const thinkingSeconds = useElapsedSeconds(busy);
@@ -243,6 +252,15 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
       setLastUsedProvider(result.provider);
       setResponseText(result.text);
       setGroundingLinks(result.groundingLinks);
+      setLastTelemetry({
+        model: result.model,
+        adapter: result.adapter,
+        latencyMs: result.latencyMs,
+        inputTokens: result.inputTokens,
+        outputTokens: result.outputTokens,
+        totalTokens: result.totalTokens,
+        tokensEstimated: result.tokensEstimated,
+      });
       setStep('response');
     } catch (err) {
       if (err instanceof SensitiveUnlockError && err.needsTotpSetup) {
@@ -261,9 +279,16 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
       const record: EscalationRecord = {
         id: `esc-${Date.now()}`,
         provider: lastUsedProvider,
+        model: lastTelemetry?.model,
+        adapter: lastTelemetry?.adapter,
         literalPrompt,
         responseText,
         groundingLinks,
+        latencyMs: lastTelemetry?.latencyMs,
+        inputTokens: lastTelemetry?.inputTokens,
+        outputTokens: lastTelemetry?.outputTokens,
+        totalTokens: lastTelemetry?.totalTokens,
+        tokensEstimated: lastTelemetry?.tokensEstimated,
         createdAt: new Date().toISOString(),
       };
       await onConsolidate(record);
