@@ -115,9 +115,11 @@ import {
 import { SetupGuideContent } from './SetupGuide';
 import {
   clearCachedGoogleAccessToken,
+  getDefaultGoogleOAuthClientId,
   GoogleUnauthorizedDomainError,
   GoogleUserSummary,
   initGoogleWorkspaceAuth,
+  normalizeGoogleClientId,
   signInWithGoogleDirectGis,
   signInWithGoogleWorkspace,
   signOutGoogleWorkspace,
@@ -308,6 +310,20 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
   );
   const [showSelfHostedGoogleSetup, setShowSelfHostedGoogleSetup] = useState(true);
 
+  useEffect(() => {
+    setCustomGoogleClientIdDraft(payload.googleSyncConfig?.customOAuthClientId ?? '');
+  }, [payload.googleSyncConfig?.customOAuthClientId]);
+
+  const savedCustomGoogleClientId = normalizeGoogleClientId(
+    payload.googleSyncConfig?.customOAuthClientId,
+  );
+  const draftCustomGoogleClientId = normalizeGoogleClientId(customGoogleClientIdDraft);
+  const effectiveCustomGoogleClientId =
+    draftCustomGoogleClientId || savedCustomGoogleClientId;
+  const defaultGoogleClientId = getDefaultGoogleOAuthClientId();
+  const currentBrowserOrigin =
+    typeof window !== 'undefined' ? window.location.origin : 'http://localhost';
+
   const currentInferredProfile = payload.inferredProfile ?? EMPTY_INFERRED_PROFILE();
   const currentWeeklyVersions = payload.inferredWeeklyVersions ?? [];
   const profileRuntimeContext: ProfileRuntimeContext = {
@@ -386,16 +402,38 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
     );
   };
 
+  const persistDraftCustomClientIfChanged = async (cleanedCustomId: string) => {
+    if (!cleanedCustomId || cleanedCustomId === savedCustomGoogleClientId) {
+      return;
+    }
+    setCustomGoogleClientIdDraft(cleanedCustomId);
+    await onUpdatePayload((prev) => ({
+      ...prev,
+      googleSyncConfig: {
+        enabled: prev.googleSyncConfig?.enabled ?? true,
+        ...prev.googleSyncConfig,
+        customOAuthClientId: cleanedCustomId,
+      },
+      updatedAt: new Date().toISOString(),
+    }));
+  };
+
   const handleConnectGoogleAccount = async () => {
+    const clientToUse = effectiveCustomGoogleClientId;
+    if (clientToUse && !clientToUse.endsWith('.apps.googleusercontent.com')) {
+      setGoogleAuthError(
+        'Invalid Google OAuth Client ID. Paste the Web Client ID ending in ".apps.googleusercontent.com" from Google Auth Platform → Clients.',
+      );
+      return;
+    }
     setGoogleSigningIn(true);
     setGoogleAuthError(null);
     setGoogleDomainIssue(null);
     setGoogleSyncError(null);
     setGoogleSyncNotice(null);
     try {
-      const session = await signInWithGoogleWorkspace(
-        payload.googleSyncConfig?.customOAuthClientId,
-      );
+      const session = await signInWithGoogleWorkspace(clientToUse || undefined);
+      await persistDraftCustomClientIfChanged(clientToUse);
       await finalizeGoogleConnectedSession(session.user, session.accessToken);
     } catch (err) {
       if (err instanceof GoogleUnauthorizedDomainError) {
@@ -414,14 +452,20 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
   };
 
   const handleConnectGoogleDirectFallback = async () => {
+    const clientToUse = effectiveCustomGoogleClientId;
+    if (clientToUse && !clientToUse.endsWith('.apps.googleusercontent.com')) {
+      setGoogleAuthError(
+        'Invalid Google OAuth Client ID. Paste the Web Client ID ending in ".apps.googleusercontent.com" from Google Auth Platform → Clients.',
+      );
+      return;
+    }
     setGoogleSigningIn(true);
     setGoogleAuthError(null);
     setGoogleSyncError(null);
     setGoogleSyncNotice(null);
     try {
-      const session = await signInWithGoogleDirectGis(
-        payload.googleSyncConfig?.customOAuthClientId,
-      );
+      const session = await signInWithGoogleDirectGis(clientToUse || undefined);
+      await persistDraftCustomClientIfChanged(clientToUse);
       await finalizeGoogleConnectedSession(session.user, session.accessToken);
     } catch (err) {
       setGoogleAuthError(
@@ -436,7 +480,14 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
 
   const handleSaveCustomGoogleClientId = async (e: React.FormEvent) => {
     e.preventDefault();
-    const cleaned = customGoogleClientIdDraft.trim();
+    const cleaned = normalizeGoogleClientId(customGoogleClientIdDraft);
+    if (cleaned && !cleaned.endsWith('.apps.googleusercontent.com')) {
+      setGoogleAuthError(
+        'Invalid Google OAuth Client ID. Paste the Web Client ID ending in ".apps.googleusercontent.com" (not a Project ID or secret).',
+      );
+      return;
+    }
+    setCustomGoogleClientIdDraft(cleaned);
     setGoogleAuthError(null);
     setGoogleDomainIssue(null);
     await onUpdatePayload((prev) => ({
@@ -450,7 +501,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
     }));
     setGoogleSyncNotice(
       cleaned
-        ? 'Saved your custom Google OAuth Client ID to your encrypted vault. Click Sign in with Google to connect.'
+        ? `Saved your custom Google OAuth Client ID (${cleaned.slice(0, 18)}…). Click Sign in with Google to connect.`
         : 'Cleared custom Google OAuth Client ID (reverted to default project config).',
     );
   };
@@ -3357,6 +3408,15 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                           ) : (
                             <span>
                               Sign in with your Google account to review and sync sanitized Daily Focus titles with Google Tasks.
+                              {!effectiveCustomGoogleClientId && (
+                                <button
+                                  type="button"
+                                  onClick={() => navigateToView('settings')}
+                                  className="ml-1.5 text-teal-800 font-semibold hover:underline cursor-pointer"
+                                >
+                                  Using default OAuth client — set your own in Settings →
+                                </button>
+                              )}
                             </span>
                           )}
                         </div>
@@ -5068,15 +5128,40 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                   {googleAuthChecking ? (
                     <div className="h-12 rounded-xl glass-subpanel animate-pulse" />
                   ) : !googleAccessToken ? (
-                    <div className="rounded-xl glass-subpanel p-4 flex flex-wrap items-center justify-between gap-4">
-                      <div className="text-xs text-slate-700 leading-relaxed max-w-md">
-                        Sign into Google with permission to view and sync your Google Tasks lists. Access permission stays strictly in browser memory for this session.
+                    <div className="rounded-xl glass-subpanel p-4 flex flex-col gap-3">
+                      <div className="flex flex-wrap items-center justify-between gap-4">
+                        <div className="text-xs text-slate-700 leading-relaxed max-w-md">
+                          Sign into Google with permission to view and sync your Google Tasks lists. Access permission stays strictly in browser memory for this session.
+                        </div>
+                        <GoogleSignInButton
+                          onClick={() => void handleConnectGoogleAccount()}
+                          disabled={googleSigningIn}
+                          label={googleSigningIn ? 'Connecting Google...' : 'Sign in with Google'}
+                        />
                       </div>
-                      <GoogleSignInButton
-                        onClick={() => void handleConnectGoogleAccount()}
-                        disabled={googleSigningIn}
-                        label={googleSigningIn ? 'Connecting Google...' : 'Sign in with Google'}
-                      />
+                      <div className="text-[11px] text-slate-600 flex flex-wrap items-center gap-x-2.5 gap-y-1 pt-2 border-t border-white/60">
+                        <span>
+                          Active OAuth Client:{' '}
+                          <span className="font-mono font-semibold text-slate-800">
+                            {effectiveCustomGoogleClientId
+                              ? `Custom (${effectiveCustomGoogleClientId.slice(0, 18)}…)`
+                              : `Default AI Studio (${defaultGoogleClientId.slice(0, 18)}…)`}
+                          </span>
+                        </span>
+                        {!effectiveCustomGoogleClientId && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="text-amber-900">
+                              Paste your own Google Cloud Web Client ID below to replace the default AI Studio client
+                            </span>
+                          </>
+                        )}
+                        <span aria-hidden="true">·</span>
+                        <span>
+                          Origin:{' '}
+                          <code className="font-mono text-slate-800">{currentBrowserOrigin}</code>
+                        </span>
+                      </div>
                     </div>
                   ) : (
                     <div className="rounded-xl glass-subpanel p-4 flex flex-col gap-3">
@@ -5151,8 +5236,35 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                   )}
 
                   {googleAuthError && !googleDomainIssue && (
-                    <div className="rounded-xl bg-red-50/80 border border-red-200/80 px-3.5 py-2 text-xs font-medium text-red-800">
-                      {googleAuthError}
+                    <div className="rounded-xl bg-red-50/80 border border-red-200/80 px-3.5 py-2.5 text-xs font-medium text-red-800 flex flex-wrap items-center justify-between gap-2">
+                      <span>{googleAuthError}</span>
+                      {(googleAuthError.includes('origin_mismatch') ||
+                        googleAuthError.includes('Authorized JavaScript origins')) && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              await navigator.clipboard.writeText(currentBrowserOrigin);
+                              setCopiedDomainName(true);
+                              setTimeout(() => setCopiedDomainName(false), 1800);
+                            } catch {
+                              // Ignore clipboard failure
+                            }
+                          }}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-slate-800 bg-white/90 hover:bg-white border border-red-200 rounded-lg cursor-pointer whitespace-nowrap"
+                        >
+                          {copiedDomainName ? (
+                            <Check className="w-3 h-3 text-teal-700" />
+                          ) : (
+                            <Copy className="w-3 h-3" />
+                          )}
+                          <span>
+                            {copiedDomainName
+                              ? 'Copied Origin'
+                              : `Copy ${currentBrowserOrigin}`}
+                          </span>
+                        </button>
+                      )}
                     </div>
                   )}
 
@@ -5271,6 +5383,18 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                         </p>
                         <ol className="list-decimal list-inside space-y-1 text-slate-700 leading-relaxed">
                           <li>
+                            In your Google Cloud project (e.g. <span className="font-mono">kube-guru</span>), open{' '}
+                            <a
+                              href="https://console.cloud.google.com/auth/overview"
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="text-teal-800 font-semibold hover:underline"
+                            >
+                              Google Auth Platform → Overview
+                            </a>{' '}
+                            and finish the 4-step Project configuration (<span className="font-semibold">App name</span>, <span className="font-semibold">Audience: External</span>, <span className="font-semibold">Contact email</span>, <span className="font-semibold">Create</span>).
+                          </li>
+                          <li>
                             Enable the{' '}
                             <a
                               href="https://console.cloud.google.com/apis/library/tasks.googleapis.com"
@@ -5280,7 +5404,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                             >
                               Google Tasks API
                             </a>{' '}
-                            in your chosen Google Cloud project.
+                            in that same project.
                           </li>
                           <li>
                             Open{' '}
@@ -5302,13 +5426,13 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                               rel="noopener noreferrer"
                               className="text-teal-800 font-semibold hover:underline"
                             >
-                              Create OAuth Client
+                              Clients → Create client
                             </a>{' '}
                             → select <span className="font-semibold">Web application</span> → under <span className="font-semibold">Authorized JavaScript origins</span> add{' '}
                             <code className="font-mono bg-white/80 px-1 py-0.5 rounded">
-                              {typeof window !== 'undefined' ? window.location.origin : 'http://localhost'}
+                              {currentBrowserOrigin}
                             </code>{' '}
-                            (and any mobile/LAN URL you use), then paste the generated Client ID below.
+                            (no trailing slash, plus any mobile/LAN URL you use), then paste the generated Client ID ending in <span className="font-mono">.apps.googleusercontent.com</span> below.
                           </li>
                         </ol>
 

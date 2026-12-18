@@ -212,10 +212,25 @@ async function loadGisScriptIfNeeded(): Promise<{ ok: boolean; reason?: string }
   return gisLoadPromise;
 }
 
+export function getDefaultGoogleOAuthClientId(): string {
+  return firebaseConfig.oAuthClientId ?? '';
+}
+
+export function normalizeGoogleClientId(raw?: string): string {
+  if (!raw) return '';
+  return raw.replace(/[\s"'`]+/g, '').trim();
+}
+
 export async function signInWithGoogleDirectGis(
   customClientId?: string,
 ): Promise<GoogleWorkspaceSession> {
-  const clientId = customClientId?.trim() || firebaseConfig.oAuthClientId;
+  const cleanedCustom = normalizeGoogleClientId(customClientId);
+  if (cleanedCustom && !cleanedCustom.endsWith('.apps.googleusercontent.com')) {
+    throw new Error(
+      'Invalid OAuth Client ID format. Paste the Web Client ID ending in ".apps.googleusercontent.com" from Google Auth Platform → Clients.',
+    );
+  }
+  const clientId = cleanedCustom || firebaseConfig.oAuthClientId;
   if (!clientId) {
     throw new Error(
       'Google OAuth Client ID is missing. Enter your Web OAuth Client ID in Settings → Google Sync.',
@@ -233,6 +248,7 @@ export async function signInWithGoogleDirectGis(
   }
 
   const oauth2 = window.google.accounts.oauth2;
+  const clientIdShort = `${clientId.slice(0, 18)}…`;
   isSigningIn = true;
   try {
     const tokenResponse = await new Promise<GisTokenResponse>((resolve, reject) => {
@@ -257,7 +273,7 @@ export async function signInWithGoogleDirectGis(
           if (reason === 'popup_closed') {
             reject(
               new Error(
-                `Google sign-in popup was closed before finishing. If Google showed an "origin_mismatch" error, add "${window.location.origin}" to Authorized JavaScript origins in Google Cloud Console.`,
+                `Google sign-in popup closed (Client ID: ${clientIdShort}). If Google showed "origin_mismatch", add "${window.location.origin}" (no trailing slash) to Authorized JavaScript origins for this Client ID in Google Cloud Console.`,
               ),
             );
             return;
@@ -314,7 +330,7 @@ export function initGoogleWorkspaceAuth(
 export async function signInWithGoogleWorkspace(
   customClientId?: string,
 ): Promise<GoogleWorkspaceSession> {
-  const trimmedCustom = customClientId?.trim();
+  const trimmedCustom = normalizeGoogleClientId(customClientId);
   if (trimmedCustom) {
     return signInWithGoogleDirectGis(trimmedCustom);
   }
