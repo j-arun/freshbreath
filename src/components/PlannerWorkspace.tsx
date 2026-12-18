@@ -5131,7 +5131,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                     <div className="rounded-xl glass-subpanel p-4 flex flex-col gap-3">
                       <div className="flex flex-wrap items-center justify-between gap-4">
                         <div className="text-xs text-slate-700 leading-relaxed max-w-md">
-                          Sign into Google with permission to view and sync your Google Tasks lists. Access permission stays strictly in browser memory for this session.
+                          Sign into Google to sync your Google Tasks lists. Before clicking, make sure your browser (Chrome profile) is signed into the <span className="font-semibold text-slate-900">same Google account</span> you added in Google Cloud Console. Access permission stays strictly in browser memory.
                         </div>
                         <GoogleSignInButton
                           onClick={() => void handleConnectGoogleAccount()}
@@ -5139,28 +5139,50 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                           label={googleSigningIn ? 'Connecting Google...' : 'Sign in with Google'}
                         />
                       </div>
-                      <div className="text-[11px] text-slate-600 flex flex-wrap items-center gap-x-2.5 gap-y-1 pt-2 border-t border-white/60">
+                      <div className="text-[11px] text-slate-600 flex flex-wrap items-center gap-x-2.5 gap-y-1.5 pt-2 border-t border-white/60">
                         <span>
                           Active OAuth Client:{' '}
                           <span className="font-mono font-semibold text-slate-800">
                             {effectiveCustomGoogleClientId
                               ? `Custom (${effectiveCustomGoogleClientId.slice(0, 18)}…)`
-                              : `Default AI Studio (${defaultGoogleClientId.slice(0, 18)}…)`}
+                              : `Default (${defaultGoogleClientId.slice(0, 18)}…)`}
                           </span>
                         </span>
                         {!effectiveCustomGoogleClientId && (
                           <>
                             <span aria-hidden="true">·</span>
                             <span className="text-amber-900">
-                              Paste your own Google Cloud Web Client ID below to replace the default AI Studio client
+                              Paste your Google Cloud Web Client ID below before signing in
                             </span>
                           </>
                         )}
                         <span aria-hidden="true">·</span>
                         <span>
-                          Origin:{' '}
-                          <code className="font-mono text-slate-800">{currentBrowserOrigin}</code>
+                          Origin to add in Client:{' '}
+                          <code className="font-mono font-semibold text-slate-800">
+                            {currentBrowserOrigin}
+                          </code>
                         </span>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              await navigator.clipboard.writeText(currentBrowserOrigin);
+                              setCopiedDomainName(true);
+                              setTimeout(() => setCopiedDomainName(false), 1800);
+                            } catch {
+                              // Ignore clipboard failure
+                            }
+                          }}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium text-slate-700 bg-white/80 hover:bg-white border border-slate-200/80 rounded cursor-pointer whitespace-nowrap"
+                        >
+                          {copiedDomainName ? (
+                            <Check className="w-3 h-3 text-teal-700" />
+                          ) : (
+                            <Copy className="w-3 h-3" />
+                          )}
+                          <span>{copiedDomainName ? 'Copied' : 'Copy Origin'}</span>
+                        </button>
                       </div>
                     </div>
                   ) : (
@@ -5356,11 +5378,11 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="text-xs text-slate-700">
                         <span className="font-semibold text-slate-900">
-                          Own Google Account / Self-Hosted Setup (Laptop &amp; Mobile)
+                          Google Cloud Console Setup (Zero Cost · No App-Side Setup Needed)
                         </span>
                         {payload.googleSyncConfig?.customOAuthClientId && (
                           <span className="font-mono text-[11px] text-teal-800 ml-2">
-                            · Custom Client ID active
+                            · Client ID saved
                           </span>
                         )}
                       </div>
@@ -5369,72 +5391,151 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                         onClick={() => setShowSelfHostedGoogleSetup((prev) => !prev)}
                         className="px-3 py-1.5 text-xs font-medium text-slate-700 glass-subpanel hover:bg-white/85 rounded-lg cursor-pointer whitespace-nowrap"
                       >
-                        {showSelfHostedGoogleSetup ? 'Hide Own Account Setup' : 'Use Own Google Cloud Project'}
+                        {showSelfHostedGoogleSetup ? 'Hide Setup Guide' : 'Show Google Cloud Setup'}
                       </button>
                     </div>
 
                     {showSelfHostedGoogleSetup && (
                       <form
                         onSubmit={handleSaveCustomGoogleClientId}
-                        className="rounded-xl glass-subpanel p-4 flex flex-col gap-3 text-xs"
+                        className="rounded-xl glass-subpanel p-4 flex flex-col gap-3.5 text-xs"
                       >
                         <p className="text-slate-700 leading-relaxed">
-                          If you run Fresh Breath on your own laptop or mobile using a different Google Cloud account (for example <span className="font-mono">kube-guru</span>), create a no-cost Web OAuth Client ID there so all your testing and production devices connect without relying on the AI Studio project:
+                          <span className="font-semibold text-slate-900">
+                            Nothing needs to be changed in the Fresh Breath app or server.
+                          </span>{' '}
+                          All setup is done once in your Google Cloud Console, then you paste your Client ID below:
                         </p>
-                        <ol className="list-decimal list-inside space-y-1 text-slate-700 leading-relaxed">
-                          <li>
-                            In your Google Cloud project (e.g. <span className="font-mono">kube-guru</span>), open{' '}
-                            <a
-                              href="https://console.cloud.google.com/auth/overview"
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="text-teal-800 font-semibold hover:underline"
-                            >
-                              Google Auth Platform → Overview
-                            </a>{' '}
-                            and finish the 4-step Project configuration (<span className="font-semibold">App name</span>, <span className="font-semibold">Audience: External</span>, <span className="font-semibold">Contact email</span>, <span className="font-semibold">Create</span>).
-                          </li>
-                          <li>
-                            Enable the{' '}
-                            <a
-                              href="https://console.cloud.google.com/apis/library/tasks.googleapis.com"
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="text-teal-800 font-semibold hover:underline"
-                            >
-                              Google Tasks API
-                            </a>{' '}
-                            in that same project.
-                          </li>
-                          <li>
-                            Open{' '}
-                            <a
-                              href="https://console.cloud.google.com/auth/audience"
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="text-teal-800 font-semibold hover:underline"
-                            >
-                              Google Auth Platform → Audience
-                            </a>{' '}
-                            and add every Gmail account you use on mobile and laptop under <span className="font-semibold">Test users</span>.
-                          </li>
-                          <li>
-                            Open{' '}
-                            <a
-                              href="https://console.cloud.google.com/auth/clients/create"
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="text-teal-800 font-semibold hover:underline"
-                            >
-                              Clients → Create client
-                            </a>{' '}
-                            → select <span className="font-semibold">Web application</span> → under <span className="font-semibold">Authorized JavaScript origins</span> add{' '}
-                            <code className="font-mono bg-white/80 px-1 py-0.5 rounded">
-                              {currentBrowserOrigin}
-                            </code>{' '}
-                            (no trailing slash, plus any mobile/LAN URL you use), then paste the generated Client ID ending in <span className="font-mono">.apps.googleusercontent.com</span> below.
-                          </li>
-                        </ol>
+
+                        <div className="rounded-lg bg-amber-50/75 border border-amber-200/80 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-950">
+                          <div className="leading-relaxed">
+                            <span className="font-semibold">Exact localhost &amp; port for OAuth Client:</span>{' '}
+                            <code className="font-mono font-bold bg-white/90 px-1.5 py-0.5 rounded">
+                              http://localhost:8001
+                            </code>
+                            {currentBrowserOrigin !== 'http://localhost:8001' && (
+                              <>
+                                {' '}
+                                and{' '}
+                                <code className="font-mono font-bold bg-white/90 px-1.5 py-0.5 rounded">
+                                  {currentBrowserOrigin}
+                                </code>
+                              </>
+                            )}{' '}
+                            <span className="text-amber-900">
+                              (must include port <code className="font-mono">:8001</code> — do not add a trailing <code className="font-mono">/</code>)
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                await navigator.clipboard.writeText('http://localhost:8001');
+                                setCopiedDomainName(true);
+                                setTimeout(() => setCopiedDomainName(false), 1800);
+                              } catch {
+                                // Ignore clipboard failure
+                              }
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-slate-800 bg-white/90 hover:bg-white border border-amber-300/80 rounded-lg cursor-pointer whitespace-nowrap"
+                          >
+                            {copiedDomainName ? (
+                              <Check className="w-3 h-3 text-teal-700" />
+                            ) : (
+                              <Copy className="w-3 h-3" />
+                            )}
+                            <span>{copiedDomainName ? 'Copied' : 'Copy http://localhost:8001'}</span>
+                          </button>
+                        </div>
+
+                        <div className="flex flex-col gap-1.5">
+                          <div className="font-semibold text-slate-900">
+                            1. In Google Cloud Console (one-time setup):
+                          </div>
+                          <ol className="list-decimal list-inside space-y-1 text-slate-700 leading-relaxed pl-1">
+                            <li>
+                              Open{' '}
+                              <a
+                                href="https://console.cloud.google.com/auth/overview"
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="text-teal-800 font-semibold hover:underline"
+                              >
+                                Google Auth Platform → Overview
+                              </a>{' '}
+                              and finish Project configuration (<span className="font-semibold">App name</span>, <span className="font-semibold">User support email</span>, <span className="font-semibold">Audience: External</span>, <span className="font-semibold">Contact email</span>).
+                            </li>
+                            <li>
+                              Enable the{' '}
+                              <a
+                                href="https://console.cloud.google.com/apis/library/tasks.googleapis.com"
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="text-teal-800 font-semibold hover:underline"
+                              >
+                                Google Tasks API
+                              </a>
+                              .
+                            </li>
+                            <li>
+                              Open{' '}
+                              <a
+                                href="https://console.cloud.google.com/auth/audience"
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="text-teal-800 font-semibold hover:underline"
+                              >
+                                Audience → Test users
+                              </a>{' '}
+                              and add every Gmail account you will use on laptop and mobile.
+                            </li>
+                            <li>
+                              Open{' '}
+                              <a
+                                href="https://console.cloud.google.com/auth/clients/create"
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="text-teal-800 font-semibold hover:underline"
+                              >
+                                Clients → Create client
+                              </a>{' '}
+                              → select <span className="font-semibold">Web application</span> → under{' '}
+                              <span className="font-semibold">Authorized JavaScript origins</span> add{' '}
+                              <code className="font-mono bg-white/80 px-1 py-0.5 rounded">
+                                http://localhost:8001
+                              </code>{' '}
+                              {currentBrowserOrigin !== 'http://localhost:8001' && (
+                                <>
+                                  (and{' '}
+                                  <code className="font-mono bg-white/80 px-1 py-0.5 rounded">
+                                    {currentBrowserOrigin}
+                                  </code>
+                                  ){' '}
+                                </>
+                              )}
+                              with <span className="font-semibold">no trailing slash</span>, then copy the generated Client ID (<span className="font-mono">.apps.googleusercontent.com</span>).
+                            </li>
+                          </ol>
+                        </div>
+
+                        <div className="flex flex-col gap-1">
+                          <div className="font-semibold text-slate-900">
+                            2. In your Browser (every time you open Fresh Breath):
+                          </div>
+                          <p className="text-slate-700 leading-relaxed pl-1">
+                            When launching Chrome or your browser, ensure you are{' '}
+                            <span className="font-semibold text-slate-900">
+                              logged into the browser with the same Google account
+                            </span>{' '}
+                            added under <span className="font-semibold">Audience → Test users</span>.
+                          </p>
+                        </div>
+
+                        <div className="flex flex-col gap-1">
+                          <div className="font-semibold text-slate-900">
+                            3. Paste your Client ID &amp; Save (only thing needed here):
+                          </div>
+                        </div>
 
                         <div className="flex flex-wrap items-center gap-2">
                           <label htmlFor="custom-google-client-id" className="sr-only">

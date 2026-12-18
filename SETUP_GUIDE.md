@@ -20,6 +20,7 @@
 8. [How to Use This in the Application](#8-how-to-use-this-in-the-application)
 9. [How to Configure It Into the Application](#9-how-to-configure-it-into-the-application)
 10. [How to Onboard a New User Into the Application](#10-how-to-onboard-a-new-user-into-the-application)
+11. [Google Sync (Google Tasks) Setup & Troubleshooting](#11-google-sync-google-tasks-setup--troubleshooting)
 
 ---
 
@@ -224,13 +225,13 @@ Your **Inferred Profile** (*"Copy 2"*) is an optional, learned behavioral and pa
 ## 8. How to Use This in the Application
 
 - **Threads:** Create new planning threads, answer Local Private LLM Reasoning Bubbles (or choose workarounds), click **Hand over to Gemini / Claude** when live or heavy compute is needed, explore the Focused Solution Path, and generate Action Tasks.
-- **Daily Focus:** View prioritized tasks and scheduled focus events across all active threads, expand any card to inspect **Take Care Of**, **Do's**, **Don'ts**, **How-To Steps**, and **Workaround Notes**, check items off, or add custom tasks.
+- **Daily Focus:** View prioritized tasks and scheduled focus events across all active threads, expand any card to inspect **Take Care Of**, **Do's**, **Don'ts**, **How-To Steps**, and **Workaround Notes**, check items off, add quick custom tasks, or sync sanitized titles with **Google Tasks** via the confirmation modal.
 - **Escalations:** OTP-protected audit log of every approved Zero-PII outbound handoff—including provider, model, timestamps, latency, token usage, grounding links, exact literal prompt sent, and full response.
 - **Top Bar Controls:**
   - **Sparkles (`Infer the profile`):** Enabled when encrypted pending prompts are waiting to be analyzed into your Inferred Profile.
   - **Shield (`Security Sensitive Mode`):** Unlocks Inferred Profile context for local reasoning (requires 6-digit OTP; click again to return to Normal Mode).
-  - **Log Out (`Lock Vault & Log Out`):** Flushes pending encrypted queue and locks your session out of memory.
-- **Settings:** Pair/re-pair your Authenticator app, inspect/export Standard & Inferred Profiles, delete your encrypted vault permanently, and configure/test your Local LLM & Outbound Adapters.
+  - **Log Out (`Lock Vault & Log Out`):** Flushes pending encrypted queue, clears any in-memory Google OAuth token, and locks your session out of memory.
+- **Settings:** Pair/re-pair your Authenticator app, inspect/export Standard & Inferred Profiles, configure **Google Sync (Google Tasks)**, delete your encrypted vault permanently, and configure/test your Local LLM & Outbound Adapters.
 
 ---
 
@@ -289,3 +290,60 @@ Follow this step-by-step checklist when onboarding yourself or a new user:
 4. **Launch Your First Thread:**
    - Go to **Threads → New Thread**, enter an idea or challenge, and resolve the first Reasoning Bubble.
    - When ready, generate your **Focused Solution Path** and **Daily Focus Events**—and use **Hand over to Gemini / Claude** whenever you need live world data or heavy cloud computation behind the 6-digit OTP gate.
+5. **Optional — Enable Google Sync (Google Tasks):**
+   - Launch Chrome logged into the exact Google account you configured as a Test User, open `http://localhost:8001`, configure your Web OAuth Client ID with `http://localhost:8001` in **Authorized JavaScript origins**, and connect in **Settings → Google Sync** (see [Section 11](#11-google-sync-google-tasks-setup--troubleshooting)).
+
+---
+
+## 11. Google Sync (Google Tasks) Setup & Troubleshooting
+
+Fresh Breath supports optional, **zero-cost** synchronization between your **Daily Focus** checklist and **Google Tasks**.
+
+### Two Mandatory Prerequisites (Avoid 99% of Sync Errors)
+
+1. **Launch Chrome Logged Into Your Configured Google Account:**
+   - Always launch your Chrome browser profile signed into the **same Google account** you configured in your Google Cloud project and added under **Google Auth Platform → Audience → Test users**.
+   - If Chrome is signed into a different Google account (or an account missing from **Test users**), Google blocks sign-in with **Access blocked: Authorization Error**.
+2. **Authorize Port `8001` (`http://localhost:8001`) in Your OAuth Client:**
+   - Fresh Breath's Node/Express server listens on **`http://localhost:8001`** by default (`PORT = Number(process.env.PORT) || 8001` in `server.ts`).
+   - Google OAuth treats **`http://localhost`** (port 80) and **`http://localhost:8001`** as separate origins. Adding only `http://localhost` without `:8001` causes **`Error 400: origin_mismatch`**.
+   - Always add the exact origin shown in Fresh Breath (`http://localhost:8001`, with **no trailing slash**).
+
+### Step-by-Step Google Cloud & In-App Setup
+
+1. **Configure Google Auth Platform (Free / No Billing Needed):**
+   - Open your Google Cloud project (e.g., `kube-guru`) → **Google Auth Platform → Overview** → click **Get started** and finish the 4-step **Project configuration**:
+     1. **App Information:** App name (e.g., `Fresh Breath`) and your Gmail as **User support email**.
+     2. **Audience:** **External**.
+     3. **Contact Information:** Your Gmail address.
+     4. **Finish:** Create.
+2. **Enable Google Tasks API:**
+   - Visit **APIs & Services → Library** → enable **Google Tasks API** (`tasks.googleapis.com`).
+3. **Register Test Users:**
+   - Go to **Google Auth Platform → Audience → Test users** and add every Gmail account you sign into on laptop Chrome and mobile browsers.
+4. **Create Web Application OAuth Client:**
+   - Go to **Google Auth Platform → Clients → Create client → Web application**.
+   - Under **Authorized JavaScript origins**, add (no trailing `/`):
+     - `http://localhost:8001` *(default Fresh Breath server port)*
+     - `http://127.0.0.1:8001` *(optional loopback alias)*
+     - `http://localhost:3000` *(if overriding `PORT=3000`)*
+     - `http://localhost` *(only if running behind port 80)*
+   - Copy the generated Client ID ending in `.apps.googleusercontent.com`.
+5. **Save & Sign In Inside Fresh Breath:**
+   - Open `http://localhost:8001` in the Chrome profile signed into your configured Google account.
+   - Open **Settings → Google Sync (Google Tasks) → Own Google Account / Self-Hosted Setup**.
+   - Paste your `.apps.googleusercontent.com` Client ID and click **Save Client ID** (stored encrypted inside your vault).
+   - Confirm the readout right under **Sign in with Google** displays **`Active OAuth Client: Custom (...)`** and **`Origin: http://localhost:8001`**, then click **Sign in with Google**, choose your account, and pick your target **Google Tasks List**.
+
+### Privacy & Sync Safeguards
+
+- **Memory-Only OAuth Tokens:** Access tokens stay strictly in JavaScript memory (never written to `localStorage`, `sessionStorage`, or `.fbvault.json`) and are cleared automatically when locking/logging out or reloading.
+- **Title Sanitization + Mandatory Review Modal:** Outbound task titles automatically mask emails, PAN/Aadhaar/12-digit IDs, phone numbers, and currency amounts, and always pause in **Review & Confirm Google Tasks Sync** so you can edit or uncheck items before anything is sent.
+- **Private Vault Isolation:** How-To Steps, Take Care Of checklists, Do's/Don'ts, and your Standard/Inferred Profiles never leave Fresh Breath; imported Google Tasks are saved encrypted inside your `.fbvault.json`.
+
+### Common Sync Errors & Fixes
+
+- **`Error 400: origin_mismatch`:** Verify **`http://localhost:8001`** (with `:8001` and no trailing `/`) is listed under **Authorized JavaScript origins** for the active Client ID shown in **Settings → Google Sync**, and make sure you saved your custom Client ID instead of the default AI Studio Client ID.
+- **Access blocked / `403 access_denied`:** Confirm your active Chrome browser profile is signed into a Gmail address listed in **Google Auth Platform → Audience → Test users** for that project.
+- **Google Identity Services script blocked:** Disable ad/tracker blockers or Brave Shields for `accounts.google.com` on `localhost:8001`.
+

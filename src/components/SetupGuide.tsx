@@ -48,6 +48,7 @@ const GUIDE_SECTIONS: GuideSectionMeta[] = [
   { id: 'how-to-use', number: '08', title: 'How to Use This in the Application', shortLabel: 'Using the App' },
   { id: 'configure', number: '09', title: 'How to Configure It Into the Application', shortLabel: 'Configuration' },
   { id: 'onboarding', number: '10', title: 'How to Onboard a User', shortLabel: 'User Onboarding' },
+  { id: 'google-sync', number: '11', title: 'Google Sync (Google Tasks) Setup', shortLabel: 'Google Sync Setup' },
 ];
 
 export const SetupGuideContent: React.FC<SetupGuideProps> = ({
@@ -549,7 +550,7 @@ export const SetupGuideContent: React.FC<SetupGuideProps> = ({
             <div className="rounded-xl glass-subpanel p-3.5 flex flex-col gap-1">
               <div className="text-xs font-bold text-slate-900">Daily Focus</div>
               <p className="text-xs text-slate-700 leading-relaxed">
-                Track prioritized events across threads. Expand any task to view Take Care Of, Do&apos;s, Don&apos;ts, How-To Steps, and Workarounds, or add custom tasks.
+                Track prioritized events across threads, inspect Take Care Of, Do&apos;s, Don&apos;ts, How-To Steps, and Workarounds, add custom tasks, or sync sanitized titles with Google Tasks.
               </p>
             </div>
             <div className="rounded-xl glass-subpanel p-3.5 flex flex-col gap-1">
@@ -573,7 +574,7 @@ export const SetupGuideContent: React.FC<SetupGuideProps> = ({
             <div className="rounded-xl glass-subpanel p-3.5 flex flex-col gap-1">
               <div className="text-xs font-bold text-slate-900">Settings</div>
               <p className="text-xs text-slate-700 leading-relaxed">
-                Pair Authenticator, inspect/export profiles, configure &amp; test Local LLM and Secondary Outbound Adapters, or permanently delete your vault.
+                Pair Authenticator, inspect/export profiles, configure Google Sync (Google Tasks), test Local LLM &amp; Outbound Adapters, or permanently delete your vault.
               </p>
             </div>
           </div>
@@ -686,6 +687,70 @@ export const SetupGuideContent: React.FC<SetupGuideProps> = ({
                 </p>
               </div>
             </div>
+          </div>
+        </section>
+
+        {/* 11. Google Sync (Google Tasks) Setup */}
+        <section id="guide-google-sync" className="glass-panel rounded-2xl p-6 flex flex-col gap-4 scroll-mt-24">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5">
+              <span className="font-mono text-xs font-bold text-teal-800 bg-teal-50/90 border border-teal-200/80 px-2 py-0.5 rounded-md">
+                11
+              </span>
+              <h2 className="text-lg font-bold text-slate-900">
+                Google Sync (Google Tasks) Setup &amp; Chrome Rules
+              </h2>
+            </div>
+            <span className="text-[11px] font-mono font-semibold text-teal-900 bg-teal-50/80 border border-teal-200/80 px-2.5 py-1 rounded-md">
+              Zero Cost · Port 8001 Default
+            </span>
+          </div>
+
+          <p className="text-xs text-slate-700 leading-relaxed">
+            Google Sync connects your <span className="font-semibold text-slate-900">Daily Focus</span> checklist with <span className="font-semibold text-slate-900">Google Tasks</span> directly from your browser at zero cost. <span className="font-semibold text-slate-900">Nothing needs to be configured on the Fresh Breath app or server side</span>—all setup happens in Google Cloud Console, then you paste your Client ID into <span className="font-semibold">Settings → Google Sync</span>.
+          </p>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+            <div className="rounded-xl border border-amber-200/80 bg-amber-50/65 p-4 flex flex-col gap-1.5">
+              <div className="text-xs font-bold text-amber-950">
+                1. Browser Must Be Logged Into the Configured Account
+              </div>
+              <p className="text-xs text-slate-700 leading-relaxed">
+                Whenever you launch Chrome (or any browser) on laptop or mobile, make sure your browser session is signed into the <span className="font-semibold text-slate-900">exact Gmail account</span> configured in Google Cloud Console under <span className="font-semibold">Audience → Test users</span>.
+              </p>
+            </div>
+
+            <div className="rounded-xl border border-amber-200/80 bg-amber-50/65 p-4 flex flex-col gap-1.5">
+              <div className="text-xs font-bold text-amber-950">
+                2. Add Exact Localhost &amp; Port (<code className="font-mono">http://localhost:8001</code>)
+              </div>
+              <p className="text-xs text-slate-700 leading-relaxed">
+                Fresh Breath runs on <code className="font-mono text-[11px] bg-white/85 px-1 rounded">http://localhost:8001</code> by default. Google OAuth treats <code className="font-mono text-[11px] bg-white/85 px-1 rounded">http://localhost</code> and <code className="font-mono text-[11px] bg-white/85 px-1 rounded">http://localhost:8001</code> as different origins—missing <code className="font-mono text-[11px]">:8001</code> triggers <span className="font-semibold">Error 400: origin_mismatch</span>. Never add a trailing <code className="font-mono">/</code>.
+              </p>
+            </div>
+          </div>
+
+          <div className="rounded-xl glass-subpanel p-4 flex flex-col gap-2">
+            <div className="text-xs font-bold text-slate-900">
+              What to Do in Google Cloud Console &amp; Settings
+            </div>
+            <ol className="text-xs text-slate-700 space-y-1.5 list-decimal list-inside leading-relaxed">
+              <li>
+                In Google Cloud Console, open <span className="font-semibold">Google Auth Platform → Overview</span> and complete Project configuration (<span className="font-semibold">App name</span>, <span className="font-semibold">User support email</span>, <span className="font-semibold">Audience: External</span>, <span className="font-semibold">Contact email</span>).
+              </li>
+              <li>
+                Enable the <span className="font-semibold">Google Tasks API</span> (<code className="font-mono text-[11px]">tasks.googleapis.com</code>) in <span className="font-semibold">APIs &amp; Services → Library</span>.
+              </li>
+              <li>
+                Open <span className="font-semibold">Audience → Test users</span> and add every Gmail address you will sign in with on laptop and mobile.
+              </li>
+              <li>
+                Open <span className="font-semibold">Clients → Create client → Web application</span> and add <code className="font-mono text-[11px] bg-white/85 px-1 rounded">http://localhost:8001</code> (plus any other exact port/origin you use, with no trailing slash) under <span className="font-semibold">Authorized JavaScript origins</span>.
+              </li>
+              <li>
+                Paste the generated <code className="font-mono text-[11px]">.apps.googleusercontent.com</code> Client ID into <span className="font-semibold">Settings → Google Sync</span>, save it, make sure your browser is logged into your configured Google account, and click <span className="font-semibold">Sign in with Google</span>.
+              </li>
+            </ol>
           </div>
         </section>
       </div>
