@@ -235,3 +235,51 @@ export async function reencryptVaultBlobWithMasterKey(
     ciphertextB64: toBase64(ciphertext),
   };
 }
+
+export interface WrappedPendingQueueBlob {
+  format: 'fresh-breath-pending-v1';
+  cipher: 'AES-GCM-256';
+  ivB64: string;
+  ciphertextB64: string;
+  itemCount: number;
+  updatedAt: string;
+}
+
+export async function encryptPendingQueueWithMasterKey<T>(
+  masterKey: CryptoKey,
+  items: T[],
+): Promise<WrappedPendingQueueBlob> {
+  const enc = new TextEncoder();
+  const iv = new Uint8Array(new ArrayBuffer(12));
+  window.crypto.getRandomValues(iv);
+  const ciphertext = await window.crypto.subtle.encrypt(
+    { name: 'AES-GCM', iv },
+    masterKey,
+    enc.encode(JSON.stringify(items)),
+  );
+  return {
+    format: 'fresh-breath-pending-v1',
+    cipher: 'AES-GCM-256',
+    ivB64: toBase64(iv),
+    ciphertextB64: toBase64(ciphertext),
+    itemCount: items.length,
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+export async function decryptPendingQueueWithMasterKey<T>(
+  masterKey: CryptoKey,
+  blob: WrappedPendingQueueBlob,
+): Promise<T[]> {
+  if (!blob || blob.format !== 'fresh-breath-pending-v1' || !blob.ivB64 || !blob.ciphertextB64) {
+    return [];
+  }
+  const decryptedBuffer = await window.crypto.subtle.decrypt(
+    { name: 'AES-GCM', iv: fromBase64(blob.ivB64) },
+    masterKey,
+    fromBase64(blob.ciphertextB64),
+  );
+  const dec = new TextDecoder();
+  const parsed = JSON.parse(dec.decode(decryptedBuffer)) as unknown;
+  return Array.isArray(parsed) ? (parsed as T[]) : [];
+}

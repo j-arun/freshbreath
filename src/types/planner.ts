@@ -1,4 +1,8 @@
-import { ProfileDraftState } from './profile';
+import {
+  InferredProfileState,
+  InferredWeeklyVersion,
+  ProfileDraftState,
+} from './profile';
 
 export type ChallengeKind = 'daily' | 'project';
 export type ChallengeStage = 'discovering' | 'choosing_path' | 'blueprint';
@@ -151,7 +155,12 @@ export interface EncryptedVaultPayload {
   version: 1;
   username: string;
   profileCompleted: boolean;
+  /** Copy 1: Authoritative Explicit Profile (updated strictly by onboarding and manual updates only) */
   profile: ProfileDraftState;
+  /** Copy 2: Inferred Knowledge Profile (updated strictly by manual inference runs and weekly versioned) */
+  inferredProfile?: InferredProfileState;
+  /** Encrypted week-by-week Copy 2 snapshots for Revert / Ignore Last Week / Ignore Last Month */
+  inferredWeeklyVersions?: InferredWeeklyVersion[];
   challenges: ChallengeItem[];
   localLlmConfig: LocalLlmConfig;
   fableConfig?: FableConfig;

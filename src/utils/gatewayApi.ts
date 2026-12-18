@@ -4,7 +4,7 @@ import {
   OutboundProviderEndpointConfig,
   OutboundProviderId,
 } from '../types/planner';
-import { WrappedVaultBlob } from './vaultCrypto';
+import { WrappedPendingQueueBlob, WrappedVaultBlob } from './vaultCrypto';
 
 export interface VaultStatusResponse {
   hasAnyVault: boolean;
@@ -56,6 +56,7 @@ export async function loginVaultOnServer(params: {
   token: string;
   username: string;
   slotUsed: 1 | 2;
+  totpEnabled: boolean;
   vaultBlob: WrappedVaultBlob;
   updatedAt: string;
 }> {
@@ -69,6 +70,7 @@ export async function loginVaultOnServer(params: {
     token?: string;
     username?: string;
     slotUsed?: 1 | 2;
+    totpEnabled?: boolean;
     vaultBlob?: WrappedVaultBlob;
     updatedAt?: string;
   };
@@ -79,6 +81,7 @@ export async function loginVaultOnServer(params: {
     token: data.token,
     username: data.username,
     slotUsed: data.slotUsed ?? 1,
+    totpEnabled: Boolean(data.totpEnabled),
     vaultBlob: data.vaultBlob,
     updatedAt: data.updatedAt ?? new Date().toISOString(),
   };
@@ -138,6 +141,152 @@ export async function verifyPassphraseOnServer(token: string, passphrase: string
   if (!res.ok || !data.verified) {
     throw new Error(data.error || 'Invalid passphrase.');
   }
+}
+
+export async function fetchTotpStatus(
+  token: string,
+): Promise<{ enabled: boolean; enrolledAt: string | null }> {
+  const res = await fetch('/api/vault/totp/status', {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = (await res.json()) as {
+    error?: string;
+    enabled?: boolean;
+    enrolledAt?: string | null;
+  };
+  if (!res.ok) {
+    throw new Error(data.error || 'Could not check Authenticator status.');
+  }
+  return {
+    enabled: Boolean(data.enabled),
+    enrolledAt: data.enrolledAt ?? null,
+  };
+}
+
+export async function beginTotpSetupOnServer(
+  token: string,
+  passphrase: string,
+): Promise<{ otpauthUri: string; manualSecret: string; qrDataUrl: string }> {
+  const res = await fetch('/api/vault/totp/begin-setup', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({ passphrase }),
+  });
+  const data = (await res.json()) as {
+    error?: string;
+    otpauthUri?: string;
+    manualSecret?: string;
+    qrDataUrl?: string;
+  };
+  if (!res.ok || !data.otpauthUri || !data.manualSecret || !data.qrDataUrl) {
+    throw new Error(data.error || 'Failed to generate Authenticator QR code.');
+  }
+  return {
+    otpauthUri: data.otpauthUri,
+    manualSecret: data.manualSecret,
+    qrDataUrl: data.qrDataUrl,
+  };
+}
+
+export async function confirmTotpSetupOnServer(
+  token: string,
+  passphrase: string,
+  code: string,
+): Promise<{ enabled: boolean; enrolledAt: string }> {
+  const res = await fetch('/api/vault/totp/confirm-setup', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({ passphrase, code }),
+  });
+  const data = (await res.json()) as {
+    error?: string;
+    enabled?: boolean;
+    enrolledAt?: string;
+  };
+  if (!res.ok || !data.enabled) {
+    throw new Error(data.error || 'Could not verify Authenticator code.');
+  }
+  return {
+    enabled: true,
+    enrolledAt: data.enrolledAt ?? new Date().toISOString(),
+  };
+}
+
+export class SensitiveUnlockError extends Error {
+  needsTotpSetup?: boolean;
+  constructor(message: string, needsTotpSetup?: boolean) {
+    super(message);
+    this.needsTotpSetup = needsTotpSetup;
+  }
+}
+
+export async function unlockSensitiveModeOnServer(
+  token: string,
+  passphrase: string,
+  code: string,
+): Promise<void> {
+  const res = await fetch('/api/vault/sensitive-unlock', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({ passphrase, code }),
+  });
+  const data = (await res.json()) as {
+    error?: string;
+    unlocked?: boolean;
+    needsTotpSetup?: boolean;
+  };
+  if (!res.ok || !data.unlocked) {
+    throw new SensitiveUnlockError(
+      data.error || 'Could not verify Passphrase + Authenticator code.',
+      data.needsTotpSetup,
+    );
+  }
+}
+
+export async function fetchPendingInferenceBlob(
+  token: string,
+): Promise<WrappedPendingQueueBlob | null> {
+  const res = await fetch('/api/vault/pending-inference', {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!res.ok) return null;
+  const data = (await res.json()) as {
+    exists?: boolean;
+    pendingBlob?: WrappedPendingQueueBlob | null;
+  };
+  return data.exists && data.pendingBlob ? data.pendingBlob : null;
+}
+
+export async function savePendingInferenceBlob(
+  token: string,
+  pendingBlob: WrappedPendingQueueBlob,
+  keepalive = false,
+): Promise<void> {
+  await fetch('/api/vault/pending-inference', {
+    method: 'PUT',
+    keepalive,
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({ pendingBlob }),
+  });
+}
+
+export async function clearPendingInferenceBlob(token: string): Promise<void> {
+  await fetch('/api/vault/pending-inference', {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${token}` },
+  });
 }
 
 export async function testOutboundAdapter(

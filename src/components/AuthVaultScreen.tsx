@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Lock, KeyRound, Copy, Check, RefreshCw, ShieldCheck, ArrowRight } from 'lucide-react';
+import { EMPTY_INFERRED_PROFILE } from '../utils/inferredProfile';
 import { EMPTY_PROFILE_DRAFT } from '../utils/profileDefaults';
 import { createDefaultOutboundProviders } from '../utils/outboundProviders';
 import { EncryptedVaultPayload } from '../types/planner';
@@ -20,6 +21,7 @@ interface AuthVaultScreenProps {
     token: string;
     username: string;
     masterKey: CryptoKey;
+    totpEnabled: boolean;
     vaultBlob: WrappedVaultBlob;
     payload: EncryptedVaultPayload;
   }) => void;
@@ -118,6 +120,8 @@ export const AuthVaultScreen: React.FC<AuthVaultScreenProps> = ({ onAuthenticate
         username: cleanUser,
         profileCompleted: false,
         profile: EMPTY_PROFILE_DRAFT(),
+        inferredProfile: EMPTY_INFERRED_PROFILE(),
+        inferredWeeklyVersions: [],
         challenges: [],
         localLlmConfig: {
           providerType: 'ollama',
@@ -146,6 +150,7 @@ export const AuthVaultScreen: React.FC<AuthVaultScreenProps> = ({ onAuthenticate
         token: created.token,
         username: created.username,
         masterKey,
+        totpEnabled: false,
         vaultBlob: blob,
         payload: initialPayload,
       });
@@ -179,6 +184,7 @@ export const AuthVaultScreen: React.FC<AuthVaultScreenProps> = ({ onAuthenticate
         token: res.token,
         username: res.username,
         masterKey: unlocked.masterKey,
+        totpEnabled: res.totpEnabled,
         vaultBlob: res.vaultBlob,
         payload: unlocked.payload,
       });

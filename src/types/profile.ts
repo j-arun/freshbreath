@@ -64,3 +64,49 @@ export interface ProfileDraftState {
   customFacts: CustomProfileFact[];
   updatedAt: string;
 }
+
+export type AppOperatingMode = 'normal' | 'sensitive';
+
+export interface InferredFact {
+  id: string;
+  section: string;
+  label: string;
+  value: string;
+  confidence: 'high' | 'medium';
+  sourceSummary: string;
+  inferredAt: string;
+  weekKey: string;
+}
+
+export interface InferredProfileState {
+  facts: InferredFact[];
+  updatedAt: string;
+}
+
+export interface InferredWeeklyVersion {
+  weekKey: string;
+  weekLabel: string;
+  weekStartIso: string;
+  weekEndIso: string;
+  snapshotFacts: InferredFact[];
+  itemsLearnedCount: number;
+  updatedAt: string;
+}
+
+export interface PendingInferencePrompt {
+  id: string;
+  source: 'thread_goal' | 'bubble_answer' | 'path_selection' | 'manual_profile_update';
+  threadId?: string;
+  threadTitle?: string;
+  promptText: string;
+  createdAt: string;
+}
+
+export interface PortableProfileBackup {
+  format: 'fresh-breath-profile-backup-v1';
+  exportedAt: string;
+  sourceUsername?: string;
+  originalProfile: ProfileDraftState;
+  inferredProfile?: InferredProfileState;
+  inferredWeeklyVersions?: InferredWeeklyVersion[];
+}

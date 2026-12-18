@@ -4,7 +4,11 @@ import { GeometricFanBackdrop } from './components/GeometricFanBackdrop';
 import { OneTimeProfileSetup } from './components/OneTimeProfileSetup';
 import { PlannerWorkspace } from './components/PlannerWorkspace';
 import { EncryptedVaultPayload } from './types/planner';
-import { ProfileDraftState } from './types/profile';
+import {
+  InferredProfileState,
+  InferredWeeklyVersion,
+  ProfileDraftState,
+} from './types/profile';
 import { deleteVaultOnServer, logoutVaultOnServer, saveVaultToServer } from './utils/gatewayApi';
 import { reencryptVaultBlobWithMasterKey, WrappedVaultBlob } from './utils/vaultCrypto';
 
@@ -12,6 +16,7 @@ interface ActiveSession {
   token: string;
   username: string;
   masterKey: CryptoKey;
+  totpEnabled: boolean;
   vaultBlob: WrappedVaultBlob;
   payload: EncryptedVaultPayload;
 }
@@ -59,7 +64,13 @@ export default function App() {
     return task;
   };
 
-  const handleCompleteOneTimeProfile = async (profile: ProfileDraftState) => {
+  const handleCompleteOneTimeProfile = async (
+    profile: ProfileDraftState,
+    importedExtras?: {
+      inferredProfile?: InferredProfileState;
+      inferredWeeklyVersions?: InferredWeeklyVersion[];
+    },
+  ) => {
     if (!sessionRef.current) return;
     setSetupError(null);
     try {
@@ -67,11 +78,24 @@ export default function App() {
         ...prev,
         profileCompleted: true,
         profile,
+        ...(importedExtras?.inferredProfile ? { inferredProfile: importedExtras.inferredProfile } : {}),
+        ...(importedExtras?.inferredWeeklyVersions
+          ? { inferredWeeklyVersions: importedExtras.inferredWeeklyVersions }
+          : {}),
         updatedAt: new Date().toISOString(),
       }));
     } catch (err) {
       setSetupError(err instanceof Error ? err.message : 'Failed to encrypt and save profile.');
     }
+  };
+
+  const handleTotpEnrolled = () => {
+    setSession((prev) => {
+      if (!prev) return prev;
+      const next = { ...prev, totpEnabled: true };
+      sessionRef.current = next;
+      return next;
+    });
   };
 
   const handleLockVault = () => {
@@ -111,10 +135,13 @@ export default function App() {
           />
         ) : !session.payload.profileCompleted ? (
           <OneTimeProfileSetup
+            token={session.token}
             username={session.username}
+            totpEnabled={session.totpEnabled}
             initialProfile={session.payload.profile}
             saving={savingVault}
             error={setupError}
+            onTotpEnrolled={handleTotpEnrolled}
             onCompleteAndEncrypt={handleCompleteOneTimeProfile}
             onLogout={handleLockVault}
           />
@@ -122,9 +149,12 @@ export default function App() {
           <PlannerWorkspace
             token={session.token}
             username={session.username}
+            masterKey={session.masterKey}
+            totpEnabled={session.totpEnabled}
             payload={session.payload}
             vaultBlob={session.vaultBlob}
             savingVault={savingVault}
+            onTotpEnrolled={handleTotpEnrolled}
             onUpdatePayload={persistEncryptedPayload}
             onLockVault={handleLockVault}
             onDeleteVault={handleDeleteVault}

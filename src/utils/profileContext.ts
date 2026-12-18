@@ -1,5 +1,10 @@
 import { PROFILE_QUESTIONS, PROFILE_SECTIONS } from '../data/profileQuestions';
-import { AnswerValue, ProfileDraftState } from '../types/profile';
+import {
+  AnswerValue,
+  AppOperatingMode,
+  InferredProfileState,
+  ProfileDraftState,
+} from '../types/profile';
 
 export function formatAnswerValue(value: AnswerValue | undefined): string {
   if (!value) return '';
@@ -57,10 +62,21 @@ export function computeProfileStats(draft: ProfileDraftState) {
   };
 }
 
-export function buildPrivateLocalPromptContext(draft: ProfileDraftState): string {
+export function buildPrivateLocalPromptContext(
+  draft: ProfileDraftState,
+  options?: {
+    mode?: AppOperatingMode;
+    inferredProfile?: InferredProfileState;
+  },
+): string {
+  const mode: AppOperatingMode = options?.mode === 'sensitive' ? 'sensitive' : 'normal';
+  const inferredFacts = options?.inferredProfile?.facts ?? [];
+
   const lines: string[] = [
-    '[LOCAL PRIVATE PROFILE CONTEXT — IN-MEMORY ONLY]',
-    'Complete decrypted state of the user profile vault (organized by section):',
+    mode === 'sensitive'
+      ? '[MODE: SENSITIVE — USING COPY 1 (ORIGINAL EXPLICIT PROFILE) + COPY 2 (INFERRED KNOWLEDGE PROFILE) · STRICTLY LOCAL]'
+      : '[MODE: NORMAL — USING COPY 1 (ORIGINAL EXPLICIT PROFILE) ONLY]',
+    'Complete decrypted Copy 1 state of the user profile vault (organized by section):',
     '',
   ];
 
@@ -114,7 +130,21 @@ export function buildPrivateLocalPromptContext(draft: ProfileDraftState): string
   }
 
   if (!hasAny) {
-    lines.push('(No profile fields answered yet. Answer or update your profile so your Local LLM has full personal context.)');
+    lines.push('(No Copy 1 profile fields answered yet. Answer or update your profile so your Local LLM has explicit context.)');
+  }
+
+  if (mode === 'sensitive') {
+    lines.push('');
+    lines.push('[COPY 2 — INFERRED KNOWLEDGE PROFILE (LEARNED FROM PRIOR THREADS · STRICTLY LOCAL ONLY)]');
+    if (inferredFacts.length === 0) {
+      lines.push('(No inferred knowledge saved in Copy 2 yet.)');
+    } else {
+      for (const inf of inferredFacts) {
+        lines.push(
+          `  - [${inf.section}] ${inf.label}: ${inf.value} (confidence: ${inf.confidence}, week: ${inf.weekKey}, source: ${inf.sourceSummary})`,
+        );
+      }
+    }
   }
 
   return lines.join('\n');
@@ -348,6 +378,7 @@ function escapeRegExp(value: string): string {
 export function detectPrivateProfileLeaks(
   promptText: string,
   draft: ProfileDraftState,
+  inferredProfile?: InferredProfileState,
 ): DetectedPrivacyLeak[] {
   if (!promptText.trim()) return [];
 
@@ -406,6 +437,12 @@ export function detectPrivateProfileLeaks(
     if (fact.privacyPolicy !== 'private_only') continue;
     if (!fact.value.trim()) continue;
     addCandidate(`Custom (${fact.label.trim()})`, fact.value, '[REDACTED: private fact]');
+  }
+
+  // Also guard Copy 2 Inferred Knowledge values so learned behaviors never leak outbound
+  for (const inf of inferredProfile?.facts ?? []) {
+    if (!inf.value.trim()) continue;
+    addCandidate(`Inferred (${inf.label.trim()})`, inf.value, '[REDACTED: inferred knowledge]');
   }
 
   // Detect common sensitive identifiers (email, PAN, 10-12 digit phone/Aadhaar numbers)

@@ -28,7 +28,7 @@ import {
   OutboundProvidersConfig,
   PreparedEscalationDraft,
 } from '../types/planner';
-import { ProfileDraftState } from '../types/profile';
+import { InferredProfileState, ProfileDraftState } from '../types/profile';
 import { escalateToSuperiorThought } from '../utils/gatewayApi';
 import { prepareEscalationDraftLocally } from '../utils/localLlm';
 import {
@@ -45,6 +45,7 @@ interface EscalationGateModalProps {
   token: string;
   challenge: ChallengeItem;
   profile: ProfileDraftState;
+  inferredProfile?: InferredProfileState;
   localLlmConfig: LocalLlmConfig;
   outboundProviders: OutboundProvidersConfig;
   sessionProviderKeys?: Partial<Record<OutboundProviderId, string>>;
@@ -65,6 +66,7 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
   token,
   challenge,
   profile,
+  inferredProfile,
   localLlmConfig,
   outboundProviders,
   sessionProviderKeys = {},
@@ -123,8 +125,8 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
       : activeConfig.enabled && Boolean(activeConfig.endpointUrl.trim());
 
   const detectedLeaks = useMemo(
-    () => detectPrivateProfileLeaks(literalPrompt, profile),
-    [literalPrompt, profile],
+    () => detectPrivateProfileLeaks(literalPrompt, profile, inferredProfile),
+    [inferredProfile, literalPrompt, profile],
   );
 
   const runContextDraft = useCallback(

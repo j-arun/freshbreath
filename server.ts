@@ -5,7 +5,9 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import QRCode from 'qrcode';
 import { resolveOutboundAdapter } from './server/outboundAdapters';
+import { buildOtpAuthUri, generateTotpSecret, verifyTotpCode } from './server/totp';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -13,6 +15,13 @@ const __dirname = path.dirname(__filename);
 const PORT = Number(process.env.PORT) || 8001;
 const VAULT_DIR = path.resolve(__dirname, 'data', 'vaults');
 fs.mkdirSync(VAULT_DIR, { recursive: true });
+
+interface StoredTotpState {
+  enabled: boolean;
+  secret?: string;
+  pendingSecret?: string;
+  enrolledAt?: string;
+}
 
 interface StoredVaultRecord {
   username: string;
@@ -23,6 +32,7 @@ interface StoredVaultRecord {
   passphrase2Salt: string;
   passphrase2Hash: string;
   vaultBlob: unknown;
+  totp?: StoredTotpState;
   createdAt: string;
   updatedAt: string;
 }
@@ -46,6 +56,14 @@ function resolveVaultFile(username: string): string {
   const resolved = path.resolve(VAULT_DIR, `${username}.fbvault.json`);
   if (!resolved.startsWith(VAULT_DIR + path.sep)) {
     throw new Error('Invalid vault path');
+  }
+  return resolved;
+}
+
+function resolvePendingFile(username: string): string {
+  const resolved = path.resolve(VAULT_DIR, `${username}.pending.enc.json`);
+  if (!resolved.startsWith(VAULT_DIR + path.sep)) {
+    throw new Error('Invalid pending queue path');
   }
   return resolved;
 }
@@ -214,6 +232,7 @@ async function startServer() {
         token,
         username,
         slotUsed: matches1 ? 1 : 2,
+        totpEnabled: Boolean(record.totp?.enabled),
         vaultBlob: record.vaultBlob,
         updatedAt: record.updatedAt,
       });
@@ -328,6 +347,10 @@ async function startServer() {
       }
 
       fs.unlinkSync(filePath);
+      const pendingPath = resolvePendingFile(username);
+      if (fs.existsSync(pendingPath)) {
+        fs.unlinkSync(pendingPath);
+      }
       if (req.authToken) {
         sessions.delete(req.authToken);
       }
@@ -335,6 +358,244 @@ async function startServer() {
       res.json({ deleted: true });
     } catch {
       res.status(500).json({ error: 'Failed to delete encrypted vault.' });
+    }
+  });
+
+  // Check whether an Authenticator (TOTP) app is bound to this vault
+  app.get('/api/vault/totp/status', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const username = req.authUsername;
+      if (!username) {
+        res.status(401).json({ error: 'Authentication required.' });
+        return;
+      }
+      const filePath = resolveVaultFile(username);
+      if (!fs.existsSync(filePath)) {
+        res.status(404).json({ error: 'Encrypted vault file not found.' });
+        return;
+      }
+      const record = JSON.parse(fs.readFileSync(filePath, 'utf8')) as StoredVaultRecord;
+      res.json({
+        enabled: Boolean(record.totp?.enabled && record.totp?.secret),
+        enrolledAt: record.totp?.enrolledAt ?? null,
+      });
+    } catch {
+      res.status(500).json({ error: 'Failed to read Authenticator status.' });
+    }
+  });
+
+  // Begin Authenticator (TOTP) enrollment (requires vault passphrase first)
+  app.post('/api/vault/totp/begin-setup', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const username = req.authUsername;
+      const { passphrase } = req.body ?? {};
+      if (!username) {
+        res.status(401).json({ error: 'Authentication required.' });
+        return;
+      }
+      if (typeof passphrase !== 'string' || !passphrase.trim()) {
+        res.status(400).json({ error: 'Please enter your passphrase to configure Authenticator 2FA.' });
+        return;
+      }
+      const filePath = resolveVaultFile(username);
+      if (!fs.existsSync(filePath)) {
+        res.status(404).json({ error: 'Encrypted vault file not found.' });
+        return;
+      }
+      const record = JSON.parse(fs.readFileSync(filePath, 'utf8')) as StoredVaultRecord;
+      const trimmed = passphrase.trim();
+      const matches =
+        verifySecret(trimmed, record.passphrase1Salt, record.passphrase1Hash) ||
+        verifySecret(trimmed, record.passphrase2Salt, record.passphrase2Hash);
+      if (!matches) {
+        res.status(401).json({ error: 'Invalid passphrase.' });
+        return;
+      }
+
+      const pendingSecret = generateTotpSecret();
+      const otpauthUri = buildOtpAuthUri(username, pendingSecret);
+      const qrDataUrl = await QRCode.toDataURL(otpauthUri, { width: 220, margin: 1 });
+
+      record.totp = {
+        enabled: Boolean(record.totp?.enabled && record.totp?.secret),
+        secret: record.totp?.secret,
+        enrolledAt: record.totp?.enrolledAt,
+        pendingSecret,
+      };
+      record.updatedAt = new Date().toISOString();
+      fs.writeFileSync(filePath, JSON.stringify(record, null, 2), 'utf8');
+
+      res.json({
+        otpauthUri,
+        manualSecret: pendingSecret,
+        qrDataUrl,
+      });
+    } catch {
+      res.status(500).json({ error: 'Failed to initialize Authenticator setup.' });
+    }
+  });
+
+  // Confirm Authenticator (TOTP) enrollment by verifying passphrase + first 6-digit code
+  app.post('/api/vault/totp/confirm-setup', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const username = req.authUsername;
+      const { passphrase, code } = req.body ?? {};
+      if (!username) {
+        res.status(401).json({ error: 'Authentication required.' });
+        return;
+      }
+      if (typeof passphrase !== 'string' || !passphrase.trim() || typeof code !== 'string') {
+        res.status(400).json({ error: 'Passphrase and 6-digit Authenticator code are required.' });
+        return;
+      }
+      const filePath = resolveVaultFile(username);
+      if (!fs.existsSync(filePath)) {
+        res.status(404).json({ error: 'Encrypted vault file not found.' });
+        return;
+      }
+      const record = JSON.parse(fs.readFileSync(filePath, 'utf8')) as StoredVaultRecord;
+      const trimmed = passphrase.trim();
+      const matches =
+        verifySecret(trimmed, record.passphrase1Salt, record.passphrase1Hash) ||
+        verifySecret(trimmed, record.passphrase2Salt, record.passphrase2Hash);
+      if (!matches) {
+        res.status(401).json({ error: 'Invalid passphrase.' });
+        return;
+      }
+
+      const pendingSecret = record.totp?.pendingSecret;
+      if (!pendingSecret) {
+        res.status(400).json({ error: 'No Authenticator setup in progress. Generate a QR code first.' });
+        return;
+      }
+      if (!verifyTotpCode(pendingSecret, code)) {
+        res.status(401).json({ error: 'Invalid 6-digit Authenticator code. Check device time and try again.' });
+        return;
+      }
+
+      const now = new Date().toISOString();
+      record.totp = {
+        enabled: true,
+        secret: pendingSecret,
+        enrolledAt: now,
+      };
+      record.updatedAt = now;
+      fs.writeFileSync(filePath, JSON.stringify(record, null, 2), 'utf8');
+
+      res.json({ enabled: true, enrolledAt: now });
+    } catch {
+      res.status(500).json({ error: 'Failed to confirm Authenticator binding.' });
+    }
+  });
+
+  // Unlock Sensitive Mode using BOTH Passphrase + 6-digit Authenticator (TOTP) code
+  app.post('/api/vault/sensitive-unlock', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const username = req.authUsername;
+      const { passphrase, code } = req.body ?? {};
+      if (!username) {
+        res.status(401).json({ error: 'Authentication required.' });
+        return;
+      }
+      const filePath = resolveVaultFile(username);
+      if (!fs.existsSync(filePath)) {
+        res.status(404).json({ error: 'Encrypted vault file not found.' });
+        return;
+      }
+      const record = JSON.parse(fs.readFileSync(filePath, 'utf8')) as StoredVaultRecord;
+
+      if (!record.totp?.enabled || !record.totp?.secret) {
+        res.status(403).json({
+          error: 'Bind an Authenticator app before unlocking Sensitive Mode.',
+          needsTotpSetup: true,
+        });
+        return;
+      }
+      if (typeof passphrase !== 'string' || !passphrase.trim() || typeof code !== 'string' || !code.trim()) {
+        res.status(400).json({ error: 'Both your vault passphrase and 6-digit Authenticator code are required.' });
+        return;
+      }
+
+      const trimmed = passphrase.trim();
+      const matchesPassphrase =
+        verifySecret(trimmed, record.passphrase1Salt, record.passphrase1Hash) ||
+        verifySecret(trimmed, record.passphrase2Salt, record.passphrase2Hash);
+      if (!matchesPassphrase) {
+        res.status(401).json({ error: 'Invalid vault passphrase.' });
+        return;
+      }
+      if (!verifyTotpCode(record.totp.secret, code)) {
+        res.status(401).json({ error: 'Invalid 6-digit Authenticator code.' });
+        return;
+      }
+
+      res.json({ unlocked: true, verifiedAt: new Date().toISOString() });
+    } catch {
+      res.status(500).json({ error: 'Failed to verify Sensitive Mode credentials.' });
+    }
+  });
+
+  // Encrypted pending-inference queue file endpoints (stores AES-GCM ciphertext only, never plaintext)
+  app.get('/api/vault/pending-inference', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const username = req.authUsername;
+      if (!username) {
+        res.status(401).json({ error: 'Authentication required.' });
+        return;
+      }
+      const pendingPath = resolvePendingFile(username);
+      if (!fs.existsSync(pendingPath)) {
+        res.json({ exists: false, pendingBlob: null });
+        return;
+      }
+      const pendingBlob = JSON.parse(fs.readFileSync(pendingPath, 'utf8')) as unknown;
+      res.json({ exists: true, pendingBlob });
+    } catch {
+      res.status(500).json({ error: 'Failed to read encrypted pending queue.' });
+    }
+  });
+
+  app.put('/api/vault/pending-inference', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const username = req.authUsername;
+      const { pendingBlob } = req.body ?? {};
+      const blobObj =
+        pendingBlob && typeof pendingBlob === 'object'
+          ? (pendingBlob as Record<string, unknown>)
+          : null;
+      if (
+        !username ||
+        !blobObj ||
+        blobObj.format !== 'fresh-breath-pending-v1' ||
+        blobObj.cipher !== 'AES-GCM-256' ||
+        typeof blobObj.ivB64 !== 'string' ||
+        typeof blobObj.ciphertextB64 !== 'string'
+      ) {
+        res.status(400).json({ error: 'Valid AES-GCM encrypted pending queue payload required.' });
+        return;
+      }
+      const pendingPath = resolvePendingFile(username);
+      fs.writeFileSync(pendingPath, JSON.stringify(pendingBlob, null, 2), 'utf8');
+      res.json({ ok: true });
+    } catch {
+      res.status(500).json({ error: 'Failed to save encrypted pending queue.' });
+    }
+  });
+
+  app.delete('/api/vault/pending-inference', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const username = req.authUsername;
+      if (!username) {
+        res.status(401).json({ error: 'Authentication required.' });
+        return;
+      }
+      const pendingPath = resolvePendingFile(username);
+      if (fs.existsSync(pendingPath)) {
+        fs.unlinkSync(pendingPath);
+      }
+      res.json({ cleared: true });
+    } catch {
+      res.status(500).json({ error: 'Failed to clear encrypted pending queue.' });
     }
   });
 

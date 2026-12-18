@@ -16,10 +16,13 @@ import {
   EyeOff,
   FileText,
   GitBranch,
+  History,
   Lock,
   LogOut,
   Plus,
   RefreshCw,
+  RotateCcw,
+  Shield,
   ShieldCheck,
   Sparkles,
   Square,
@@ -44,8 +47,26 @@ import {
   PreparedEscalationDraft,
   SolutionPathOption,
 } from '../types/planner';
-import { ProfileDraftState } from '../types/profile';
-import { testOutboundAdapter, verifyPassphraseOnServer } from '../utils/gatewayApi';
+import {
+  AppOperatingMode,
+  PendingInferencePrompt,
+  ProfileDraftState,
+} from '../types/profile';
+import {
+  clearPendingInferenceBlob,
+  fetchPendingInferenceBlob,
+  savePendingInferenceBlob,
+  testOutboundAdapter,
+  verifyPassphraseOnServer,
+} from '../utils/gatewayApi';
+import {
+  applyInferredFactsWithWeeklyVersion,
+  buildPortableProfileBackup,
+  EMPTY_INFERRED_PROFILE,
+  ignoreInferredRecentWindow,
+  removeSingleInferredFact,
+  revertInferredToWeek,
+} from '../utils/inferredProfile';
 import {
   buildFallbackDailyFocusEventsFromThread,
   buildStructuredThreadSummary,
@@ -54,7 +75,9 @@ import {
   generateDailyFocusEventsFromThread,
   generateNextReasoningBubble,
   generateThreadSummaryLocally,
+  inferKnowledgeFromPendingPrompts,
   prepareEscalationDraftLocally,
+  ProfileRuntimeContext,
   proposeSolutionPaths,
   testLocalLlmConnection,
 } from '../utils/localLlm';
@@ -66,16 +89,28 @@ import {
 } from '../utils/outboundProviders';
 import { formatAnswerValue } from '../utils/profileContext';
 import { formatElapsedDuration, useElapsedSeconds } from '../utils/useElapsedTimer';
-import { WrappedVaultBlob } from '../utils/vaultCrypto';
+import {
+  decryptPendingQueueWithMasterKey,
+  encryptPendingQueueWithMasterKey,
+  WrappedPendingQueueBlob,
+  WrappedVaultBlob,
+} from '../utils/vaultCrypto';
 import { EscalationGateModal } from './EscalationGateModal';
 import { ProfileUpdateModal } from './ProfileUpdateModal';
+import {
+  AuthenticatorEnrollmentPanel,
+  SensitiveModeUnlockModal,
+} from './SensitiveModeUnlockModal';
 
 interface PlannerWorkspaceProps {
   token: string;
   username: string;
+  masterKey: CryptoKey;
+  totpEnabled: boolean;
   payload: EncryptedVaultPayload;
   vaultBlob: WrappedVaultBlob;
   savingVault: boolean;
+  onTotpEnrolled: () => void;
   onUpdatePayload: (next: PayloadUpdater) => Promise<void>;
   onLockVault: () => void;
   onDeleteVault: (passphrase: string) => Promise<void>;
@@ -86,14 +121,29 @@ type WorkspaceView = 'challenges' | 'daily' | 'settings';
 export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
   token,
   username,
+  masterKey,
+  totpEnabled,
   payload,
   vaultBlob,
   savingVault,
+  onTotpEnrolled,
   onUpdatePayload,
   onLockVault,
   onDeleteVault,
 }) => {
   const [view, setView] = useState<WorkspaceView>('challenges');
+  // Session operating mode always starts cleanly in Normal Mode (Copy 1 only)
+  const [operatingMode, setOperatingMode] = useState<AppOperatingMode>('normal');
+  const [showSensitiveUnlockModal, setShowSensitiveUnlockModal] = useState(false);
+
+  // Manual Inference Pipeline: RAM cache + AES-256-GCM pre-encrypted offload buffer
+  const [pendingQueue, setPendingQueue] = useState<PendingInferencePrompt[]>([]);
+  const pendingQueueRef = useRef<PendingInferencePrompt[]>([]);
+  const preEncryptedPendingRef = useRef<WrappedPendingQueueBlob | null>(null);
+  const [inferringProfile, setInferringProfile] = useState(false);
+  const [inferenceNotice, setInferenceNotice] = useState<string | null>(null);
+  const inferSeconds = useElapsedSeconds(inferringProfile);
+
   // Pre-existing/stored threads start locked behind passphrase so nobody can see old discussions without unlocking
   const [lockedThreadIds, setLockedThreadIds] = useState<string[]>(() =>
     payload.challenges.map((c) => c.id),
@@ -166,9 +216,13 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
   } | null>(null);
   const [testingConn, setTestingConn] = useState(false);
 
-  // Settings > View & Delete Profile (passphrase-protected)
+  // Settings > View & Delete Profile (passphrase-protected) + Copy 2 weekly version controls
   const [profileViewPromptOpen, setProfileViewPromptOpen] = useState(false);
   const [profileViewUnlocked, setProfileViewUnlocked] = useState(false);
+  const [profileViewTab, setProfileViewTab] = useState<'copy1' | 'copy2'>('copy1');
+  const [exportIncludeCopy2, setExportIncludeCopy2] = useState(true);
+  const [pendingCopy2Action, setPendingCopy2Action] = useState<string | null>(null);
+  const [copy2Notice, setCopy2Notice] = useState<string | null>(null);
   const [viewPassphrase, setViewPassphrase] = useState('');
   const [verifyingView, setVerifyingView] = useState(false);
   const [viewError, setViewError] = useState<string | null>(null);
@@ -185,6 +239,84 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
   const formattedThinkingTime = formatElapsedDuration(thinkingSeconds);
   const thinkingLabel = `Private LLM thinking... (${formattedThinkingTime})`;
   const [error, setError] = useState<string | null>(null);
+
+  const currentInferredProfile = payload.inferredProfile ?? EMPTY_INFERRED_PROFILE();
+  const currentWeeklyVersions = payload.inferredWeeklyVersions ?? [];
+  const profileRuntimeContext: ProfileRuntimeContext = {
+    mode: operatingMode,
+    inferredProfile: operatingMode === 'sensitive' ? currentInferredProfile : undefined,
+  };
+
+  // Load any previously offloaded encrypted pending inference prompts on login (NO auto-inference!)
+  useEffect(() => {
+    let active = true;
+    fetchPendingInferenceBlob(token)
+      .then(async (blob) => {
+        if (!active || !blob) return;
+        const decrypted = await decryptPendingQueueWithMasterKey<PendingInferencePrompt>(
+          masterKey,
+          blob,
+        );
+        if (!active) return;
+        pendingQueueRef.current = decrypted;
+        preEncryptedPendingRef.current = decrypted.length > 0 ? blob : null;
+        setPendingQueue(decrypted);
+      })
+      .catch(() => {
+        // Ignore corrupt/unreadable pending file on mount
+      });
+
+    const flushEncryptedOnHideOrExit = () => {
+      if (pendingQueueRef.current.length > 0 && preEncryptedPendingRef.current) {
+        void savePendingInferenceBlob(token, preEncryptedPendingRef.current, true);
+      }
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        flushEncryptedOnHideOrExit();
+      }
+    };
+
+    window.addEventListener('pagehide', flushEncryptedOnHideOrExit);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      active = false;
+      window.removeEventListener('pagehide', flushEncryptedOnHideOrExit);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [masterKey, token]);
+
+  const enqueuePendingPrompt = async (
+    entry: Omit<PendingInferencePrompt, 'id' | 'createdAt'>,
+    options: { persistEncryptedNow?: boolean } = {},
+  ) => {
+    const item: PendingInferencePrompt = {
+      ...entry,
+      id: `pq-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      createdAt: new Date().toISOString(),
+    };
+    const nextQueue = [...pendingQueueRef.current, item];
+    pendingQueueRef.current = nextQueue;
+    setPendingQueue(nextQueue);
+    const encryptedBlob = await encryptPendingQueueWithMasterKey(masterKey, nextQueue);
+    preEncryptedPendingRef.current = encryptedBlob;
+    if (options.persistEncryptedNow) {
+      await savePendingInferenceBlob(token, encryptedBlob);
+    }
+  };
+
+  const handleLockWithFlush = async () => {
+    if (pendingQueueRef.current.length > 0 && preEncryptedPendingRef.current) {
+      try {
+        await savePendingInferenceBlob(token, preEncryptedPendingRef.current);
+      } catch {
+        // Still proceed to lock vault cleanly
+      }
+    }
+    setOperatingMode('normal');
+    onLockVault();
+  };
 
   const activeChallenge =
     payload.challenges.find((c) => c.id === activeChallengeId) ?? null;
@@ -258,12 +390,19 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
         payload.localLlmConfig,
         payload.profile,
         draftChallenge,
+        profileRuntimeContext,
       );
       const saved: ChallengeItem = {
         ...draftChallenge,
         bubbles: [firstBubble],
       };
       await replaceChallenge(saved);
+      await enqueuePendingPrompt({
+        source: 'thread_goal',
+        threadId: saved.id,
+        threadTitle: saved.title,
+        promptText: `Goal: ${saved.title}\nContext: ${saved.initialContext}`,
+      });
       setActiveChallengeId(saved.id);
       setCreatingNew(false);
       setNewTitle('');
@@ -328,10 +467,12 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
       setBubbleAnswer('');
       setChosenWorkaround('');
 
+      const resolvedAnswerText = bubbleAnswer.trim() || chosenWorkaround.trim();
       const nextBubble = await generateNextReasoningBubble(
         payload.localLlmConfig,
         payload.profile,
         updatedChallenge,
+        profileRuntimeContext,
       );
       const totalResolveSeconds = Math.max(
         1,
@@ -342,6 +483,14 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
         ...updatedChallenge,
         bubbles: [...finalResolvedBubbles, nextBubble],
         updatedAt: new Date().toISOString(),
+      });
+      await enqueuePendingPrompt({
+        source: 'bubble_answer',
+        threadId: updatedChallenge.id,
+        threadTitle: updatedChallenge.title,
+        promptText: `Question: ${activeBubble.question}\nUser Answer: ${resolvedAnswerText}${
+          chosenWorkaround.trim() ? `\nChosen Workaround: ${chosenWorkaround.trim()}` : ''
+        }`,
       });
       setBackgroundReadyTitle(updatedChallenge.title);
     } catch (err) {
@@ -360,6 +509,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
         payload.localLlmConfig,
         payload.profile,
         activeChallenge,
+        profileRuntimeContext,
       );
       await replaceChallenge({
         ...activeChallenge,
@@ -392,6 +542,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
         payload.localLlmConfig,
         payload.profile,
         interim,
+        profileRuntimeContext,
       );
       setBubbleAnswer('');
       setChosenWorkaround('');
@@ -418,6 +569,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
         payload.profile,
         activeChallenge,
         path,
+        profileRuntimeContext,
       );
       await replaceChallenge({
         ...activeChallenge,
@@ -425,6 +577,12 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
         selectedPathId: path.id,
         tasks,
         updatedAt: new Date().toISOString(),
+      });
+      await enqueuePendingPrompt({
+        source: 'path_selection',
+        threadId: activeChallenge.id,
+        threadTitle: activeChallenge.title,
+        promptText: `Chosen Focused Path: ${path.label} (${path.timeline}, ${path.effortLevel} effort)\nSummary: ${path.summary}`,
       });
       if (tasks.length > 0) {
         setExpandedTaskIds([tasks[0].id]);
@@ -443,6 +601,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
       payload.profile,
       activeChallenge,
       record,
+      profileRuntimeContext,
     );
     const fullRecord: EscalationRecord = {
       ...record,
@@ -631,12 +790,129 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
     }
   };
 
-  const handleApplyProfileUpgrade = async (updatedProfile: ProfileDraftState) => {
+  const handleApplyProfileUpgrade = async (
+    updatedProfile: ProfileDraftState,
+    queueInferenceText?: string,
+  ) => {
     await onUpdatePayload((prev) => ({
       ...prev,
       profile: updatedProfile,
       updatedAt: new Date().toISOString(),
     }));
+    if (queueInferenceText && queueInferenceText.trim()) {
+      await enqueuePendingPrompt(
+        {
+          source: 'manual_profile_update',
+          threadTitle: 'Manual Copy 1 Profile Update',
+          promptText: `User manually updated Copy 1 profile with: "${queueInferenceText.trim()}"`,
+        },
+        { persistEncryptedNow: true },
+      );
+      setInferenceNotice(
+        'Copy 1 updated and this manual change was written to your encrypted pending queue for your next Manual Inference run.',
+      );
+    }
+  };
+
+  const handleRunManualInference = async () => {
+    if (pendingQueue.length === 0 || inferringProfile) return;
+    setError(null);
+    setInferenceNotice(null);
+    setInferringProfile(true);
+    try {
+      const result = await inferKnowledgeFromPendingPrompts(
+        payload.localLlmConfig,
+        payload.profile,
+        currentInferredProfile,
+        pendingQueue,
+      );
+      const { nextInferred, nextVersions, addedOrUpdatedCount } =
+        applyInferredFactsWithWeeklyVersion(
+          currentInferredProfile,
+          currentWeeklyVersions,
+          result.candidates,
+        );
+      await onUpdatePayload((prev) => ({
+        ...prev,
+        inferredProfile: nextInferred,
+        inferredWeeklyVersions: nextVersions,
+        updatedAt: new Date().toISOString(),
+      }));
+      // Clear processed prompts from BOTH RAM cache and encrypted pending file
+      pendingQueueRef.current = [];
+      preEncryptedPendingRef.current = null;
+      setPendingQueue([]);
+      await clearPendingInferenceBlob(token);
+
+      setInferenceNotice(
+        `${result.summary} Saved weekly encrypted snapshot (${addedOrUpdatedCount} item(s) updated in Copy 2). Cleared pending prompts from cache and encrypted queue file.`,
+      );
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? `${err.message} (Pending prompts were kept intact in cache/encrypted queue.)`
+          : 'Manual inference failed. Pending prompts were preserved.',
+      );
+    } finally {
+      setInferringProfile(false);
+    }
+  };
+
+  const handleRevertToWeek = async (weekKey: string) => {
+    setCopy2Notice(null);
+    const { nextInferred, nextVersions } = revertInferredToWeek(currentWeeklyVersions, weekKey);
+    await onUpdatePayload((prev) => ({
+      ...prev,
+      inferredProfile: nextInferred,
+      inferredWeeklyVersions: nextVersions,
+      updatedAt: new Date().toISOString(),
+    }));
+    setPendingCopy2Action(null);
+    setCopy2Notice(`Reverted Copy 2 Inferred Knowledge Profile back to weekly snapshot ${weekKey}.`);
+  };
+
+  const handleIgnoreRecentWindow = async (daysBack: 7 | 30) => {
+    setCopy2Notice(null);
+    const { nextInferred, nextVersions, removedFactsCount, removedWeeksCount } =
+      ignoreInferredRecentWindow(currentInferredProfile, currentWeeklyVersions, daysBack);
+    await onUpdatePayload((prev) => ({
+      ...prev,
+      inferredProfile: nextInferred,
+      inferredWeeklyVersions: nextVersions,
+      updatedAt: new Date().toISOString(),
+    }));
+    setPendingCopy2Action(null);
+    setCopy2Notice(
+      `Overwrote Copy 2 (Ignored last ${
+        daysBack === 7 ? 'week' : 'month'
+      }): removed ${removedFactsCount} inferred fact(s) and ${removedWeeksCount} weekly version snapshot(s).`,
+    );
+  };
+
+  const handleDeleteSingleInferred = async (factId: string) => {
+    const nextInferred = removeSingleInferredFact(currentInferredProfile, factId);
+    await onUpdatePayload((prev) => ({
+      ...prev,
+      inferredProfile: nextInferred,
+      updatedAt: new Date().toISOString(),
+    }));
+  };
+
+  const handleDownloadPortableBackup = () => {
+    const backup = buildPortableProfileBackup({
+      username,
+      originalProfile: payload.profile,
+      inferredProfile: currentInferredProfile,
+      inferredWeeklyVersions: currentWeeklyVersions,
+      includeInferred: exportIncludeCopy2,
+    });
+    const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${username}.fbprofile.json`;
+    a.click();
+    URL.revokeObjectURL(url);
   };
 
   const handleUnlockThread = async (e: React.FormEvent) => {
@@ -674,6 +950,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
         payload.localLlmConfig,
         payload.profile,
         activeChallenge,
+        profileRuntimeContext,
       );
       await replaceChallenge({
         ...activeChallenge,
@@ -707,6 +984,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
         payload.localLlmConfig,
         payload.profile,
         activeChallenge,
+        profileRuntimeContext,
       );
       const preserved = activeChallenge.tasks.filter((t) => t.completed || t.dailyFocus);
       const nextTasks = [...preserved, ...events];
@@ -914,11 +1192,68 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
             </button>
           </nav>
 
-          {/* Corner Icon-Only Log Out Button */}
-          <div className="shrink-0 flex items-center">
+          {/* Mode Switcher, Manual Inference Trigger & Log Out */}
+          <div className="shrink-0 flex items-center gap-2.5">
             <button
               type="button"
-              onClick={onLockVault}
+              disabled={pendingQueue.length === 0 || inferringProfile}
+              onClick={() => void handleRunManualInference()}
+              title={
+                pendingQueue.length === 0
+                  ? 'No pending prompts in RAM cache or encrypted queue to infer into Copy 2'
+                  : `Manually infer ${pendingQueue.length} pending prompt(s) into Copy 2`
+              }
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors whitespace-nowrap ${
+                pendingQueue.length > 0
+                  ? 'border-teal-700/75 bg-teal-50/85 text-teal-950 hover:bg-teal-100/85 cursor-pointer'
+                  : 'border-white/70 bg-white/45 text-slate-400 cursor-not-allowed'
+              }`}
+            >
+              {inferringProfile ? (
+                <RefreshCw className="w-3.5 h-3.5 animate-spin text-teal-700 shrink-0" aria-hidden="true" />
+              ) : (
+                <Sparkles className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              )}
+              <span>
+                {inferringProfile
+                  ? `Inferring... (${formatElapsedDuration(inferSeconds)})`
+                  : `Infer Profile (${pendingQueue.length})`}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                if (operatingMode === 'sensitive') {
+                  setOperatingMode('normal');
+                } else {
+                  setShowSensitiveUnlockModal(true);
+                }
+              }}
+              title={
+                operatingMode === 'sensitive'
+                  ? 'Sensitive Mode active (Copy 1 + Copy 2). Click to return to Normal Mode.'
+                  : 'Normal Mode active (Copy 1 only). Click to unlock Sensitive Mode with Passphrase + Authenticator.'
+              }
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors whitespace-nowrap cursor-pointer ${
+                operatingMode === 'sensitive'
+                  ? 'border-amber-600/80 bg-amber-100/85 text-amber-950 hover:bg-amber-200/80'
+                  : 'border-white/75 bg-white/60 text-slate-700 hover:bg-white/85'
+              }`}
+            >
+              {operatingMode === 'sensitive' ? (
+                <ShieldCheck className="w-3.5 h-3.5 text-amber-800 shrink-0" aria-hidden="true" />
+              ) : (
+                <Shield className="w-3.5 h-3.5 text-slate-600 shrink-0" aria-hidden="true" />
+              )}
+              <span>
+                {operatingMode === 'sensitive' ? 'Sensitive Mode' : 'Normal Mode'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void handleLockWithFlush()}
               aria-label="Lock Vault & Log Out"
               title="Lock Vault & Log Out"
               className="inline-flex items-center justify-center p-2 text-slate-700 hover:text-slate-900 hover:bg-white/60 rounded-lg transition-colors shrink-0 cursor-pointer"
@@ -1056,6 +1391,19 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
 
           {/* Main Workspace Area */}
           <section className="lg:col-span-9 flex flex-col gap-5">
+            {inferenceNotice && (
+              <div className="rounded-2xl bg-teal-50/80 backdrop-blur-md border border-teal-200/80 px-4 py-3 text-xs text-teal-950 flex items-start justify-between gap-3">
+                <div>{inferenceNotice}</div>
+                <button
+                  type="button"
+                  onClick={() => setInferenceNotice(null)}
+                  className="font-semibold underline whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  Dismiss
+                </button>
+              </div>
+            )}
+
             {error && (
               <div className="rounded-2xl bg-red-50/75 backdrop-blur-md border border-red-200/80 px-4 py-3 text-xs text-red-900 flex items-start justify-between gap-3">
                 <div>{error}</div>
@@ -2549,15 +2897,32 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                     </div>
                   </div>
 
-                  {/* Passphrase-Protected View Profile (Text Format) */}
+                  {/* Sensitive Mode Authenticator (2FA) Settings */}
+                  <div className="pt-4 border-t border-white/60 flex flex-col gap-3">
+                    <div>
+                      <h2 className="text-sm font-bold text-slate-900">
+                        Authenticator App (2FA for Sensitive Mode)
+                      </h2>
+                      <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">
+                        Entering Sensitive Mode (which enables Copy 2 Inferred Knowledge) requires both your Vault Passphrase and a live 6-digit Authenticator code.
+                      </p>
+                    </div>
+                    <AuthenticatorEnrollmentPanel
+                      token={token}
+                      totpEnabled={totpEnabled}
+                      onEnrolled={onTotpEnrolled}
+                    />
+                  </div>
+
+                  {/* Passphrase-Protected View Dual Profiles (Copy 1 & Copy 2 Weekly Versions) + Portable Backup */}
                   <div className="pt-4 border-t border-white/60 flex flex-col gap-3">
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div>
                         <h2 className="text-sm font-bold text-slate-900">
-                          View Stored Profile (Text Format)
+                          View Dual Profiles, Weekly Versions &amp; Portable Backup
                         </h2>
                         <p className="text-xs text-slate-600 mt-0.5">
-                          Live plain-text view of everything loaded into your Local Private LLM. Automatically updates when you run Profile Update. Passphrase protected.
+                          Inspect Copy 1 (Original), manage Copy 2 (Inferred Knowledge &amp; weekly snapshots), or export a portable <code className="font-mono text-[11px]">.fbprofile.json</code> backup for re-onboarding. Passphrase protected.
                         </p>
                       </div>
 
@@ -2572,42 +2937,27 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                           className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-800 glass-subpanel hover:bg-white/80 rounded-lg cursor-pointer whitespace-nowrap"
                         >
                           <Eye className="w-3.5 h-3.5" aria-hidden="true" />
-                          <span>View Profile</span>
+                          <span>Unlock Profiles &amp; Versions</span>
                         </button>
                       )}
 
                       {profileViewUnlocked && (
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
                           <button
                             type="button"
-                            onClick={async () => {
-                              try {
-                                await navigator.clipboard.writeText(formattedProfileText);
-                                setCopiedProfileText(true);
-                                setTimeout(() => setCopiedProfileText(false), 1800);
-                              } catch {
-                                // Ignore clipboard block
-                              }
-                            }}
-                            className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-slate-700 border border-slate-200 hover:bg-slate-50 rounded-lg cursor-pointer"
+                            onClick={handleDownloadPortableBackup}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-teal-900 bg-teal-50/85 border border-teal-200/80 hover:bg-teal-100/85 rounded-lg cursor-pointer"
                           >
-                            {copiedProfileText ? (
-                              <>
-                                <Check className="w-3.5 h-3.5 text-teal-700" aria-hidden="true" />
-                                <span>Copied</span>
-                              </>
-                            ) : (
-                              <>
-                                <Copy className="w-3.5 h-3.5" aria-hidden="true" />
-                                <span>Copy Text</span>
-                              </>
-                            )}
+                            <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>Export Portable Backup (.fbprofile.json)</span>
                           </button>
                           <button
                             type="button"
                             onClick={() => {
                               setProfileViewUnlocked(false);
                               setProfileViewPromptOpen(false);
+                              setPendingCopy2Action(null);
+                              setCopy2Notice(null);
                               setViewPassphrase('');
                             }}
                             className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg cursor-pointer"
@@ -2648,7 +2998,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                           htmlFor="view-profile-passphrase"
                           className="text-xs font-semibold text-slate-800"
                         >
-                          Enter your passphrase to view your loaded profile in text format
+                          Enter your passphrase to unlock Copy 1, Copy 2 Weekly Versions &amp; Portable Backup
                         </label>
                         <input
                           id="view-profile-passphrase"
@@ -2683,16 +3033,266 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                             className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-50 rounded-lg cursor-pointer"
                           >
                             <Lock className="w-3.5 h-3.5" aria-hidden="true" />
-                            <span>{verifyingView ? 'Verifying...' : 'Unlock Profile Text'}</span>
+                            <span>{verifyingView ? 'Verifying...' : 'Unlock Profile View'}</span>
                           </button>
                         </div>
                       </form>
                     )}
 
                     {profileViewUnlocked && (
-                      <pre className="rounded-xl glass-code text-slate-100 p-4 text-xs leading-relaxed font-mono overflow-x-auto max-h-[380px] whitespace-pre-wrap break-words">
-                        {formattedProfileText}
-                      </pre>
+                      <div className="flex flex-col gap-3">
+                        <label className="inline-flex items-center gap-2 text-xs text-slate-700 cursor-pointer select-none">
+                          <input
+                            type="checkbox"
+                            checked={exportIncludeCopy2}
+                            onChange={(e) => setExportIncludeCopy2(e.target.checked)}
+                            className="rounded border-slate-300 text-teal-700"
+                          />
+                          <span>
+                            Include Copy 2 (Inferred Knowledge &amp; weekly snapshots) when exporting portable <code className="font-mono">.fbprofile.json</code> backup
+                          </span>
+                        </label>
+
+                        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/70 pb-2">
+                          <div className="flex items-center gap-1.5 p-1 glass-subpanel rounded-xl">
+                            <button
+                              type="button"
+                              onClick={() => setProfileViewTab('copy1')}
+                              className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
+                                profileViewTab === 'copy1'
+                                  ? 'bg-white/95 text-slate-900 shadow-xs'
+                                  : 'text-slate-600 hover:text-slate-900'
+                              }`}
+                            >
+                              Copy 1 · Original Profile
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setProfileViewTab('copy2')}
+                              className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
+                                profileViewTab === 'copy2'
+                                  ? 'bg-white/95 text-slate-900 shadow-xs'
+                                  : 'text-slate-600 hover:text-slate-900'
+                              }`}
+                            >
+                              Copy 2 · Inferred ({currentInferredProfile.facts.length}) &amp; Weekly Versions ({currentWeeklyVersions.length})
+                            </button>
+                          </div>
+
+                          {profileViewTab === 'copy1' && (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                try {
+                                  await navigator.clipboard.writeText(formattedProfileText);
+                                  setCopiedProfileText(true);
+                                  setTimeout(() => setCopiedProfileText(false), 1800);
+                                } catch {
+                                  // Ignore clipboard block
+                                }
+                              }}
+                              className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-slate-700 border border-slate-200 hover:bg-slate-50 rounded-lg cursor-pointer"
+                            >
+                              {copiedProfileText ? (
+                                <>
+                                  <Check className="w-3.5 h-3.5 text-teal-700" aria-hidden="true" />
+                                  <span>Copied Copy 1</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+                                  <span>Copy Copy 1 Text</span>
+                                </>
+                              )}
+                            </button>
+                          )}
+                        </div>
+
+                        {profileViewTab === 'copy1' && (
+                          <pre className="rounded-xl glass-code text-slate-100 p-4 text-xs leading-relaxed font-mono overflow-x-auto max-h-[380px] whitespace-pre-wrap break-words">
+                            {formattedProfileText}
+                          </pre>
+                        )}
+
+                        {profileViewTab === 'copy2' && (
+                          <div className="flex flex-col gap-4">
+                            {copy2Notice && (
+                              <div className="rounded-xl border border-teal-200/80 bg-teal-50/75 px-3.5 py-2.5 text-xs text-teal-950 font-medium">
+                                {copy2Notice}
+                              </div>
+                            )}
+
+                            {/* Ignore Last Week / Ignore Last Month Overwrite Controls */}
+                            <div className="rounded-xl border border-amber-200/80 bg-amber-50/65 p-3.5 flex flex-col gap-2.5">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div>
+                                  <div className="text-xs font-bold text-amber-950">
+                                    Ignore Recent Learning (Overwrite Copy 2)
+                                  </div>
+                                  <p className="text-[11px] text-amber-900 mt-0.5">
+                                    Discard inferred knowledge from the last week or last month and overwrite Copy 2 back to the earlier state. Copy 1 is never affected.
+                                  </p>
+                                </div>
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <button
+                                    type="button"
+                                    disabled={currentInferredProfile.facts.length === 0 && currentWeeklyVersions.length === 0}
+                                    onClick={() => setPendingCopy2Action('ignore-week')}
+                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-amber-950 bg-white/80 hover:bg-white border border-amber-300/80 disabled:opacity-45 rounded-lg cursor-pointer"
+                                  >
+                                    <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                                    <span>Ignore Last Week</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={currentInferredProfile.facts.length === 0 && currentWeeklyVersions.length === 0}
+                                    onClick={() => setPendingCopy2Action('ignore-month')}
+                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-red-900 bg-white/80 hover:bg-white border border-red-300/80 disabled:opacity-45 rounded-lg cursor-pointer"
+                                  >
+                                    <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                                    <span>Ignore Last Month</span>
+                                  </button>
+                                </div>
+                              </div>
+
+                              {(pendingCopy2Action === 'ignore-week' ||
+                                pendingCopy2Action === 'ignore-month') && (
+                                <div className="rounded-lg bg-white/85 border border-amber-300/80 px-3 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                                  <span className="font-medium text-slate-900">
+                                    Confirm overwriting Copy 2 by discarding all inferred knowledge from the{' '}
+                                    {pendingCopy2Action === 'ignore-week' ? 'last week' : 'last month'}?
+                                  </span>
+                                  <div className="flex items-center gap-2 shrink-0">
+                                    <button
+                                      type="button"
+                                      onClick={() => setPendingCopy2Action(null)}
+                                      className="px-2.5 py-1 text-slate-600 hover:text-slate-900 cursor-pointer"
+                                    >
+                                      Cancel
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        void handleIgnoreRecentWindow(
+                                          pendingCopy2Action === 'ignore-week' ? 7 : 30,
+                                        )
+                                      }
+                                      className="px-3 py-1 font-semibold text-white bg-amber-700 hover:bg-amber-800 rounded-md cursor-pointer"
+                                    >
+                                      Confirm Overwrite
+                                    </button>
+                                  </div>
+                                </div>
+                              )}
+                            </div>
+
+                            {/* Active Copy 2 Learned Facts */}
+                            <div className="rounded-xl glass-subpanel p-3.5 flex flex-col gap-2">
+                              <div className="text-xs font-bold text-slate-900">
+                                Active Inferred Knowledge (Copy 2 · {currentInferredProfile.facts.length} items)
+                              </div>
+                              {currentInferredProfile.facts.length === 0 ? (
+                                <div className="text-xs text-slate-500 py-2">
+                                  No inferred knowledge stored in Copy 2 yet. Use <span className="font-semibold">Infer Profile</span> on the top bar when prompts are queued.
+                                </div>
+                              ) : (
+                                <div className="divide-y divide-white/60 max-h-60 overflow-y-auto">
+                                  {currentInferredProfile.facts.map((fact) => (
+                                    <div
+                                      key={fact.id}
+                                      className="py-2 flex items-start justify-between gap-3 text-xs"
+                                    >
+                                      <div className="min-w-0">
+                                        <div className="font-semibold text-slate-900">
+                                          [{fact.section}] {fact.label}
+                                        </div>
+                                        <div className="text-slate-700 mt-0.5 leading-relaxed">
+                                          {fact.value}
+                                        </div>
+                                        <div className="text-[11px] text-slate-500 font-mono mt-0.5">
+                                          Week {fact.weekKey} · {fact.confidence} confidence · {fact.sourceSummary}
+                                        </div>
+                                      </div>
+                                      <button
+                                        type="button"
+                                        onClick={() => void handleDeleteSingleInferred(fact.id)}
+                                        aria-label={`Delete inferred ${fact.label}`}
+                                        className="p-1.5 text-slate-400 hover:text-red-700 rounded-md shrink-0 cursor-pointer"
+                                      >
+                                        <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                                      </button>
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+
+                            {/* Week-by-Week Encrypted Snapshots */}
+                            <div className="rounded-xl glass-subpanel p-3.5 flex flex-col gap-2">
+                              <div className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
+                                <History className="w-3.5 h-3.5 text-teal-800" aria-hidden="true" />
+                                <span>Week-by-Week Encrypted Copy 2 Versions</span>
+                              </div>
+                              {currentWeeklyVersions.length === 0 ? (
+                                <div className="text-xs text-slate-500 py-1">
+                                  Weekly snapshots appear automatically each time you run Manual Inference.
+                                </div>
+                              ) : (
+                                <div className="divide-y divide-white/60">
+                                  {currentWeeklyVersions.map((ver) => {
+                                    const confirmingThis = pendingCopy2Action === `revert:${ver.weekKey}`;
+                                    return (
+                                      <div
+                                        key={ver.weekKey}
+                                        className="py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
+                                      >
+                                        <div>
+                                          <div className="font-semibold text-slate-900">
+                                            {ver.weekLabel}
+                                          </div>
+                                          <div className="text-[11px] text-slate-500">
+                                            {ver.snapshotFacts.length} total inferred fact(s) · {ver.itemsLearnedCount} learned in this week
+                                          </div>
+                                        </div>
+
+                                        {confirmingThis ? (
+                                          <div className="flex items-center gap-1.5">
+                                            <button
+                                              type="button"
+                                              onClick={() => setPendingCopy2Action(null)}
+                                              className="px-2 py-1 text-slate-600 hover:text-slate-900 cursor-pointer"
+                                            >
+                                              Cancel
+                                            </button>
+                                            <button
+                                              type="button"
+                                              onClick={() => void handleRevertToWeek(ver.weekKey)}
+                                              className="px-2.5 py-1 font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-md cursor-pointer"
+                                            >
+                                              Confirm Revert
+                                            </button>
+                                          </div>
+                                        ) : (
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              setPendingCopy2Action(`revert:${ver.weekKey}`)
+                                            }
+                                            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-teal-900 bg-teal-50/80 border border-teal-200/80 hover:bg-teal-100/85 rounded-lg cursor-pointer"
+                                          >
+                                            <RotateCcw className="w-3 h-3" aria-hidden="true" />
+                                            <span>Revert to This Week</span>
+                                          </button>
+                                        )}
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        )}
+                      </div>
                     )}
                   </div>
 
@@ -3230,6 +3830,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
           token={token}
           challenge={activeChallenge}
           profile={payload.profile}
+          inferredProfile={currentInferredProfile}
           localLlmConfig={payload.localLlmConfig}
           outboundProviders={normalizedOutbound}
           sessionProviderKeys={sessionProviderKeys}
@@ -3239,6 +3840,20 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
           initialSuggestedReason={escalationModalState.suggestedReason}
           onClose={() => setEscalationModalState(null)}
           onConsolidate={handleConsolidateEscalation}
+        />
+      )}
+
+      {/* Dual-Factor Sensitive Mode Unlock Modal (Passphrase + Authenticator 2FA) */}
+      {showSensitiveUnlockModal && (
+        <SensitiveModeUnlockModal
+          token={token}
+          totpEnabled={totpEnabled}
+          onTotpEnrolled={onTotpEnrolled}
+          onUnlocked={() => {
+            setOperatingMode('sensitive');
+            setShowSensitiveUnlockModal(false);
+          }}
+          onClose={() => setShowSensitiveUnlockModal(false)}
         />
       )}
     </div>

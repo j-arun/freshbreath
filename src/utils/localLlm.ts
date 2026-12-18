@@ -12,7 +12,10 @@ import {
 } from '../types/planner';
 import {
   AnswerValue,
+  AppOperatingMode,
   CustomProfileFact,
+  InferredProfileState,
+  PendingInferencePrompt,
   PrivacyPolicy,
   ProfileDraftState,
 } from '../types/profile';
@@ -22,7 +25,13 @@ import {
   buildScrubbedEscalationDraft,
   formatAnswerValue,
 } from './profileContext';
+import { IncomingInferredCandidate } from './inferredProfile';
 import { formatProviderDisplayName } from './outboundProviders';
+
+export interface ProfileRuntimeContext {
+  mode: AppOperatingMode;
+  inferredProfile?: InferredProfileState;
+}
 
 function normalizeBaseUrl(raw: string): string {
   return raw.trim().replace(/\/+$/, '');
@@ -174,8 +183,9 @@ export async function generateNextReasoningBubble(
   config: LocalLlmConfig,
   profile: ProfileDraftState,
   challenge: ChallengeItem,
+  runtimeContext?: ProfileRuntimeContext,
 ): Promise<ReasoningBubble> {
-  const profileContext = buildPrivateLocalPromptContext(profile);
+  const profileContext = buildPrivateLocalPromptContext(profile, runtimeContext);
   const resolvedHistory = challenge.bubbles
     .filter((b) => b.resolved)
     .map(
@@ -300,8 +310,9 @@ export async function proposeSolutionPaths(
   config: LocalLlmConfig,
   profile: ProfileDraftState,
   challenge: ChallengeItem,
+  runtimeContext?: ProfileRuntimeContext,
 ): Promise<SolutionPathOption[]> {
-  const profileContext = buildPrivateLocalPromptContext(profile);
+  const profileContext = buildPrivateLocalPromptContext(profile, runtimeContext);
   const resolvedHistory = challenge.bubbles
     .filter((b) => b.resolved)
     .map(
@@ -367,8 +378,9 @@ export async function buildTaskBlueprintForPath(
   profile: ProfileDraftState,
   challenge: ChallengeItem,
   chosenPath: SolutionPathOption,
+  runtimeContext?: ProfileRuntimeContext,
 ): Promise<ActionTask[]> {
-  const profileContext = buildPrivateLocalPromptContext(profile);
+  const profileContext = buildPrivateLocalPromptContext(profile, runtimeContext);
   const resolvedHistory = challenge.bubbles
     .filter((b) => b.resolved)
     .map((b) => `Q: ${b.question} -> A: ${b.answer}`)
@@ -619,11 +631,12 @@ export async function consolidateSuperiorResponseLocally(
   profile: ProfileDraftState,
   challenge: ChallengeItem,
   escalation: EscalationRecord,
+  runtimeContext?: ProfileRuntimeContext,
 ): Promise<{
   consolidatedSummary: string;
   followUpBubble: ReasoningBubble;
 }> {
-  const profileContext = buildPrivateLocalPromptContext(profile);
+  const profileContext = buildPrivateLocalPromptContext(profile, runtimeContext);
 
   const systemPrompt = `You are Fresh Breath's Local Private LLM receiving an answer back from the external Superior Thought Process (${escalation.provider}).
 Merge the external general insights PRIVATELY with the user's encrypted local profile (budget, vehicles, family support, Aadhaar/Bank/PAN anchors, household items) to create:
@@ -1393,8 +1406,9 @@ export async function generateThreadSummaryLocally(
   config: LocalLlmConfig,
   profile: ProfileDraftState,
   challenge: ChallengeItem,
+  runtimeContext?: ProfileRuntimeContext,
 ): Promise<ThreadSummaryRecord> {
-  const profileContext = buildPrivateLocalPromptContext(profile);
+  const profileContext = buildPrivateLocalPromptContext(profile, runtimeContext);
   const fullThreadContext = buildFullThreadContextSummary(challenge);
 
   const systemPrompt = `You are Fresh Breath's Local Private Thread Summarizer.
@@ -1514,8 +1528,9 @@ export async function generateDailyFocusEventsFromThread(
   config: LocalLlmConfig,
   profile: ProfileDraftState,
   challenge: ChallengeItem,
+  runtimeContext?: ProfileRuntimeContext,
 ): Promise<ActionTask[]> {
-  const profileContext = buildPrivateLocalPromptContext(profile);
+  const profileContext = buildPrivateLocalPromptContext(profile, runtimeContext);
   const fullThreadContext = buildFullThreadContextSummary(challenge);
 
   const systemPrompt = `You are Fresh Breath's Private Daily Focus Event Planner.
@@ -1588,4 +1603,119 @@ Generate 3 to 6 complete Daily Focus events covering what to take care of, Do's,
     completed: false,
     dailyFocus: false,
   }));
+}
+
+/**
+ * Manual-only inference step:
+ * Reads Copy 1 (Original Explicit Profile), current Copy 2 (Inferred Knowledge), and all pending prompts,
+ * then extracts durable learned insights for Copy 2 without altering Copy 1.
+ */
+export async function inferKnowledgeFromPendingPrompts(
+  config: LocalLlmConfig,
+  originalProfile: ProfileDraftState,
+  currentInferred: InferredProfileState,
+  pendingItems: PendingInferencePrompt[],
+): Promise<{
+  summary: string;
+  candidates: IncomingInferredCandidate[];
+}> {
+  if (pendingItems.length === 0) {
+    return {
+      summary: 'No pending prompts in cache or encrypted queue.',
+      candidates: [],
+    };
+  }
+
+  const copy1Context = buildPrivateLocalPromptContext(originalProfile, { mode: 'normal' });
+  const existingCopy2Lines =
+    currentInferred.facts.length > 0
+      ? currentInferred.facts
+          .map(
+            (f) =>
+              `- [${f.section}] ${f.label}: ${f.value} (week: ${f.weekKey}, source: ${f.sourceSummary})`,
+          )
+          .join('\n')
+      : '(Empty — no inferred knowledge learned yet.)';
+
+  const pendingBlock = pendingItems
+    .map(
+      (item, idx) =>
+        `${idx + 1}. [${item.source}]${item.threadTitle ? ` (${item.threadTitle})` : ''} @ ${item.createdAt}\n   ${item.promptText}`,
+    )
+    .join('\n\n');
+
+  const systemPrompt = `You are Fresh Breath's Private Inferred Knowledge Engine.
+Your task is to analyze the user's queued prompts and manual updates, compare them against Copy 1 (Original Explicit Profile) and existing Copy 2 (Inferred Knowledge Profile), and extract ONLY durable, reusable personal insights that belong in Copy 2.
+
+STRICT RULES:
+1. NEVER modify or repeat Copy 1 raw answers verbatim unless adding an inferred behavioral implication, pattern, or preference.
+2. Focus on durable patterns, priorities, habits, constraints, decision-making style, health/eating/sleep tendencies, risk posture, schedule patterns, and unspoken blockers.
+3. Ignore purely one-time fleeting logistics (e.g. "call tomorrow at 4pm").
+4. If an item matches an existing Copy 2 label in the same section, emit the updated value using the same section & label so it merges cleanly.
+5. Respond ONLY with valid JSON:
+{
+  "summary": "1-2 sentences summarizing what was learned across these pending prompts",
+  "inferences": [
+    {
+      "section": "e.g. Work & Schedule Patterns | Habits & Wellness | Decision Style | Financial Priorities | Mobility & Logistics | Family & Support",
+      "label": "Short clear pattern/insight title",
+      "value": "Specific durable knowledge inferred about the user",
+      "confidence": "high" | "medium",
+      "sourceSummary": "Thread title or 'Manual Copy 1 Update'"
+    }
+  ]
+}`;
+
+  const userPrompt = `${copy1Context}
+
+[EXISTING COPY 2 — CURRENT INFERRED KNOWLEDGE]
+${existingCopy2Lines}
+
+[PENDING QUEUED PROMPTS & UPDATES TO ANALYZE (${pendingItems.length})]
+${pendingBlock}
+
+Analyze these pending prompts against Copy 1 & Copy 2 and return durable inferred knowledge updates.`;
+
+  const parsed = await callLocalChatJson<{
+    summary?: string;
+    inferences?: Array<{
+      section?: string;
+      label?: string;
+      value?: string;
+      confidence?: string;
+      sourceSummary?: string;
+    }>;
+  }>(config, systemPrompt, userPrompt);
+
+  const candidates: IncomingInferredCandidate[] = (Array.isArray(parsed.inferences) ? parsed.inferences : [])
+    .filter(
+      (item) =>
+        item &&
+        typeof item.label === 'string' &&
+        item.label.trim().length > 0 &&
+        typeof item.value === 'string' &&
+        item.value.trim().length > 0,
+    )
+    .map((item) => ({
+      section:
+        typeof item.section === 'string' && item.section.trim()
+          ? item.section.trim()
+          : 'Learned Patterns',
+      label: item.label!.trim(),
+      value: item.value!.trim(),
+      confidence: item.confidence === 'medium' ? 'medium' : 'high',
+      sourceSummary:
+        typeof item.sourceSummary === 'string' && item.sourceSummary.trim()
+          ? item.sourceSummary.trim()
+          : pendingItems[0]?.threadTitle || 'Pending Prompts',
+    }));
+
+  return {
+    summary:
+      parsed.summary?.trim() ||
+      (candidates.length > 0
+        ? `Inferred ${candidates.length} durable insight(s) into Copy 2.`
+        : 'Reviewed pending prompts; no new durable long-term patterns needed adding to Copy 2.'),
+    candidates,
+  };
 }

@@ -14,7 +14,7 @@ interface ProfileUpdateModalProps {
   localLlmConfig: LocalLlmConfig;
   saving: boolean;
   onClose: () => void;
-  onApplyUpgrade: (updatedProfile: ProfileDraftState) => Promise<void>;
+  onApplyUpgrade: (updatedProfile: ProfileDraftState, queueInferenceText?: string) => Promise<void>;
 }
 
 export const ProfileUpdateModal: React.FC<ProfileUpdateModalProps> = ({
@@ -32,6 +32,7 @@ export const ProfileUpdateModal: React.FC<ProfileUpdateModalProps> = ({
   const [unlockError, setUnlockError] = useState<string | null>(null);
 
   const [upgradeInput, setUpgradeInput] = useState('');
+  const [queueForInference, setQueueForInference] = useState(false);
   const [analyzing, setAnalyzing] = useState(false);
   const thinkingSeconds = useElapsedSeconds(analyzing);
   const [parsedDiff, setParsedDiff] = useState<ParsedProfileUpgrade | null>(null);
@@ -137,7 +138,10 @@ export const ProfileUpdateModal: React.FC<ProfileUpdateModalProps> = ({
         customFacts: mergedCustomFacts,
         updatedAt: new Date().toISOString(),
       };
-      await onApplyUpgrade(nextProfile);
+      await onApplyUpgrade(
+        nextProfile,
+        queueForInference ? upgradeInput.trim() : undefined,
+      );
       handleClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to encrypt and save profile update.');
@@ -159,12 +163,12 @@ export const ProfileUpdateModal: React.FC<ProfileUpdateModalProps> = ({
             <Lock className="w-4 h-4 text-teal-800 shrink-0" aria-hidden="true" />
             <div>
               <h2 id="profile-update-title" className="text-base font-bold text-slate-900">
-                Profile Update · Passphrase Protected
+                Profile Update · Copy 1 (Original Explicit Profile)
               </h2>
               <p className="text-xs text-slate-600">
                 {passphraseUnlocked
-                  ? 'Passphrase verified—describe what changed and your Local Private LLM will re-encrypt your vault.'
-                  : 'Enter your vault passphrase first so only you can view diffs or modify your encrypted profile.'}
+                  ? 'Passphrase verified—describe what changed and your Local Private LLM will re-encrypt Copy 1.'
+                  : 'Enter your vault passphrase first so only you can view diffs or modify Copy 1.'}
               </p>
             </div>
           </div>
@@ -359,23 +363,42 @@ export const ProfileUpdateModal: React.FC<ProfileUpdateModalProps> = ({
                   {(Object.keys(parsedDiff.answerUpdates).length > 0 ||
                     parsedDiff.updatedCustomFacts.length > 0 ||
                     parsedDiff.newCustomFacts.length > 0) && (
-                    <div className="flex items-center justify-end gap-3">
-                      <button
-                        type="button"
-                        onClick={() => setParsedDiff(null)}
-                        className="px-3 py-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 cursor-pointer"
-                      >
-                        Cancel
-                      </button>
-                      <button
-                        type="button"
-                        disabled={saving}
-                        onClick={handleConfirmAndEncrypt}
-                        className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-50 rounded-lg transition-colors cursor-pointer"
-                      >
-                        <Check className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>{saving ? 'Re-Encrypting Vault...' : 'Apply & Re-Encrypt Vault'}</span>
-                      </button>
+                    <div className="flex flex-col gap-3 pt-1">
+                      <label className="flex items-start gap-2.5 rounded-xl border border-teal-200/80 bg-white/75 px-3.5 py-2.5 text-xs text-slate-800 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={queueForInference}
+                          onChange={(e) => setQueueForInference(e.target.checked)}
+                          className="mt-0.5 rounded border-slate-300 text-teal-700"
+                        />
+                        <span>
+                          <span className="font-semibold text-slate-900">
+                            Also queue this manual update for Inferred Knowledge (Copy 2)
+                          </span>
+                          <span className="block text-[11px] text-slate-600 mt-0.5">
+                            Writes this update into your encrypted pending queue file so your next Manual Inference click also extracts deeper patterns into Copy 2. Leave unchecked to update Copy 1 strictly.
+                          </span>
+                        </span>
+                      </label>
+
+                      <div className="flex items-center justify-end gap-3">
+                        <button
+                          type="button"
+                          onClick={() => setParsedDiff(null)}
+                          className="px-3 py-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          disabled={saving}
+                          onClick={handleConfirmAndEncrypt}
+                          className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-50 rounded-lg transition-colors cursor-pointer"
+                        >
+                          <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>{saving ? 'Re-Encrypting Copy 1...' : 'Apply & Re-Encrypt Vault'}</span>
+                        </button>
+                      </div>
                     </div>
                   )}
                 </div>

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   ChevronLeft,
   ChevronRight,
@@ -6,8 +6,10 @@ import {
   LogOut,
   Plus,
   RotateCcw,
+  ShieldCheck,
   Sparkles,
   Trash2,
+  Upload,
 } from 'lucide-react';
 import {
   PROFILE_QUESTIONS,
@@ -17,32 +19,55 @@ import {
 import {
   AnswerValue,
   CustomProfileFact,
+  InferredProfileState,
+  InferredWeeklyVersion,
   PrivacyPolicy,
   ProfileDraftState,
   ProfileSectionId,
 } from '../types/profile';
+import { parsePortableProfileBackup } from '../utils/inferredProfile';
 import { computeProfileStats, isQuestionAnswered } from '../utils/profileContext';
 import { QuestionCard } from './QuestionCard';
 import { LiveFeedInspector } from './LiveFeedInspector';
+import { AuthenticatorEnrollmentPanel } from './SensitiveModeUnlockModal';
 
 interface OneTimeProfileSetupProps {
+  token: string;
   username: string;
+  totpEnabled: boolean;
   initialProfile: ProfileDraftState;
   saving: boolean;
   error: string | null;
-  onCompleteAndEncrypt: (profile: ProfileDraftState) => void;
+  onTotpEnrolled: () => void;
+  onCompleteAndEncrypt: (
+    profile: ProfileDraftState,
+    importedExtras?: {
+      inferredProfile?: InferredProfileState;
+      inferredWeeklyVersions?: InferredWeeklyVersion[];
+    },
+  ) => void;
   onLogout: () => void;
 }
 
 export const OneTimeProfileSetup: React.FC<OneTimeProfileSetupProps> = ({
+  token,
   username,
+  totpEnabled,
   initialProfile,
   saving,
   error,
+  onTotpEnrolled,
   onCompleteAndEncrypt,
   onLogout,
 }) => {
   const [draft, setDraft] = useState<ProfileDraftState>(initialProfile);
+  const [importedExtras, setImportedExtras] = useState<{
+    inferredProfile?: InferredProfileState;
+    inferredWeeklyVersions?: InferredWeeklyVersion[];
+  } | undefined>(undefined);
+  const [importNotice, setImportNotice] = useState<string | null>(null);
+  const [importError, setImportError] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [activeSection, setActiveSection] = useState<ProfileSectionId>('identity');
   const [viewMode, setViewMode] = useState<'section' | 'all'>('section');
 
@@ -136,6 +161,40 @@ export const OneTimeProfileSetup: React.FC<OneTimeProfileSetupProps> = ({
       customFacts: [],
       updatedAt: new Date().toISOString(),
     });
+    setImportedExtras(undefined);
+    setImportNotice(null);
+    setImportError(null);
+  };
+
+  const handleImportBackupFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setImportError(null);
+    setImportNotice(null);
+    try {
+      const text = await file.text();
+      const parsed = parsePortableProfileBackup(text);
+      setDraft(parsed.originalProfile);
+      setImportedExtras(
+        parsed.inferredProfile || parsed.inferredWeeklyVersions
+          ? {
+              inferredProfile: parsed.inferredProfile,
+              inferredWeeklyVersions: parsed.inferredWeeklyVersions,
+            }
+          : undefined,
+      );
+      const ansCount = Object.keys(parsed.originalProfile.answers).length;
+      const factCount = parsed.originalProfile.customFacts.length;
+      const infCount = parsed.inferredProfile?.facts.length ?? 0;
+      setImportNotice(
+        `Imported backup (${ansCount} profile answers, ${factCount} custom facts${
+          infCount > 0 ? `, ${infCount} Copy 2 inferred facts` : ''
+        }). Review below and click Save & Encrypt Profile when ready.`,
+      );
+    } catch (err) {
+      setImportError(err instanceof Error ? err.message : 'Failed to import profile backup.');
+    }
   };
 
   const handleNavSectionClick = (sectionId: ProfileSectionId) => {
@@ -186,7 +245,7 @@ export const OneTimeProfileSetup: React.FC<OneTimeProfileSetupProps> = ({
             <button
               type="button"
               disabled={saving}
-              onClick={() => onCompleteAndEncrypt(draft)}
+              onClick={() => onCompleteAndEncrypt(draft, importedExtras)}
               className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Lock className="w-3.5 h-3.5" aria-hidden="true" />
@@ -262,6 +321,21 @@ export const OneTimeProfileSetup: React.FC<OneTimeProfileSetupProps> = ({
             </div>
 
             <div className="glass-panel rounded-2xl p-4 flex flex-col gap-2">
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".json,.fbprofile.json"
+                onChange={handleImportBackupFile}
+                className="hidden"
+              />
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-900 bg-white/80 hover:bg-white border border-white rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+              >
+                <Upload className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>Import Profile Backup</span>
+              </button>
               <button
                 type="button"
                 onClick={handleLoadSample}
@@ -315,17 +389,51 @@ export const OneTimeProfileSetup: React.FC<OneTimeProfileSetupProps> = ({
               </div>
 
               <h1 className="text-2xl font-bold text-slate-900 tracking-tight text-balance mb-2">
-                Create your encrypted personal profile
+                Create your encrypted personal profile (Copy 1)
               </h1>
               <p className="text-sm text-slate-600 leading-relaxed max-w-2xl">
-                Answer whatever feels helpful and skip anything you want. Once saved, this encrypts into your private vault file and feeds only your Local Private LLM—never shown again on login.
+                Answer whatever feels helpful, import a backed-up <code className="font-mono text-xs">.fbprofile.json</code> file, or bind your Authenticator app below. Once saved, this encrypts into your Authoritative Explicit Profile (Copy 1) and never auto-changes without your action.
               </p>
+
+              {importNotice && (
+                <div className="mt-4 rounded-xl bg-teal-50/80 border border-teal-200/80 px-4 py-3 text-xs text-teal-950 font-medium">
+                  {importNotice}
+                </div>
+              )}
+
+              {importError && (
+                <div className="mt-4 rounded-xl bg-red-50/80 border border-red-200/80 px-4 py-3 text-xs text-red-800">
+                  {importError}
+                </div>
+              )}
 
               {error && (
                 <div className="mt-4 rounded-lg bg-red-50 border border-red-200 px-4 py-3 text-xs text-red-800">
                   {error}
                 </div>
               )}
+            </div>
+
+            {/* Authenticator (2FA for Sensitive Mode) Onboarding Card */}
+            <div className="glass-panel rounded-2xl p-5 flex flex-col gap-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <ShieldCheck className="w-4 h-4 text-teal-800 shrink-0" aria-hidden="true" />
+                  <div>
+                    <h2 className="text-sm font-bold text-slate-900">
+                      Authenticator App Binding (Required for Sensitive Mode)
+                    </h2>
+                    <p className="text-xs text-slate-600">
+                      Bind Google Authenticator, Microsoft Authenticator, or Authy during onboarding (or later in Settings) to protect Copy 2 Inferred Knowledge.
+                    </p>
+                  </div>
+                </div>
+              </div>
+              <AuthenticatorEnrollmentPanel
+                token={token}
+                totpEnabled={totpEnabled}
+                onEnrolled={onTotpEnrolled}
+              />
             </div>
 
             {visibleSections.map((section) => {
@@ -391,7 +499,7 @@ export const OneTimeProfileSetup: React.FC<OneTimeProfileSetupProps> = ({
                   <button
                     type="button"
                     disabled={saving}
-                    onClick={() => onCompleteAndEncrypt(draft)}
+                    onClick={() => onCompleteAndEncrypt(draft, importedExtras)}
                     className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
                   >
                     <Lock className="w-3.5 h-3.5" aria-hidden="true" />
