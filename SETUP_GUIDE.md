@@ -1,12 +1,12 @@
-# FreshBrite (Fresh Breath) — Complete Help, Architecture & Setup Guide
+# Fresh Breath — Complete Help, Architecture & Setup Guide
 
-> **Fresh Breath** *(also referred to as **FreshBrite**)* is a privacy-first personal conversational planner and encrypted knowledge vault. It pairs a **Local Private LLM** running on your own hardware with a strict, user-approved **Zero-PII Outbound Escalation Gateway** powered by **Google's Gemini** and **Anthropic's Claude (Fable)**.
+> **Fresh Breath** is a privacy-first personal conversational planner and encrypted knowledge vault. It pairs a **Local Private LLM** running on your own hardware with a strict, user-approved **Zero-PII Outbound Escalation Gateway** powered by **Google's Gemini** and **Anthropic's Claude (Fable)**.
 
 ---
 
 ## Table of Contents
 
-1. [What is FreshBrite (Fresh Breath)?](#1-what-is-freshbrite-fresh-breath)
+1. [What is Fresh Breath?](#1-what-is-fresh-breath)
 2. [How It Works](#2-how-it-works)
 3. [How It Resolves Your Ideas](#3-how-it-resolves-your-ideas)
 4. [Escalation Process & Outbound Providers (Gemini & Claude)](#4-escalation-process--outbound-providers-gemini--claude)
@@ -23,20 +23,20 @@
 
 ---
 
-## 1. What is FreshBrite (Fresh Breath)?
+## 1. What is Fresh Breath?
 
-**FreshBrite (Fresh Breath)** is a personal planning workspace designed so your most sensitive life context—salary, rent, household assets, family responsibilities, identity document anchors, health notes, eating habits, and sleep routines—never silently leaks to public cloud AI services.
+**Fresh Breath** is a personal planning workspace designed so your most sensitive life context—salary, rent, household assets, family responsibilities, identity document anchors, health notes, eating habits, and sleep routines—never silently leaks to public cloud AI services.
 
-Instead of sending your personal biography to a remote chatbot every time you ask a question, FreshBrite establishes a **two-tier intelligence boundary**:
+Instead of sending your personal biography to a remote chatbot every time you ask a question, Fresh Breath establishes a **two-tier intelligence boundary**:
 
 - **Tier 1 — Private Local Boundary (First Point of Contact):** Your browser communicates directly with a **Local Private LLM** (such as Ollama or LM Studio). The local model sees your decrypted profile and guides your thinking privately on your own machine.
-- **Tier 2 — Zero-PII Outbound Escalation Gateway:** When a problem genuinely requires live real-world information (traffic, store stock, doctor timings, transit rules) or heavy cloud computation, FreshBrite scrubs personal details locally and pauses at a **Man-in-the-Middle + 6-Digit Authenticator OTP Gate** before sending strictly your reviewed prompt to **Google's Gemini** or **Anthropic's Claude (Fable)**.
+- **Tier 2 — Zero-PII Outbound Escalation Gateway:** When a problem genuinely requires live real-world information (traffic, store stock, doctor timings, transit rules) or heavy cloud computation, Fresh Breath scrubs personal details locally and pauses at a **Man-in-the-Middle + 6-Digit Authenticator OTP Gate** before sending strictly your reviewed prompt to **Google's Gemini** or **Anthropic's Claude (Fable)**.
 
 ---
 
 ## 2. How It Works
 
-FreshBrite combines client-side cryptography, local inference, and strict server-verified gating:
+Fresh Breath combines client-side cryptography, local inference, and strict server-verified gating:
 
 1. **Client-Side `AES-256-GCM` Encrypted Vault (`<username>.fbvault.json`)**
    - All profile answers, custom facts, inferred insights, threads, reasoning bubbles, tasks, and configuration are encrypted inside your browser using the Web Crypto API (`AES-256-GCM`) before being persisted to disk.
@@ -55,7 +55,7 @@ FreshBrite combines client-side cryptography, local inference, and strict server
 
 ## 3. How It Resolves Your Ideas
 
-Whenever you bring an idea, relocation, purchase, health routine, or multi-step challenge into **Threads**, FreshBrite turns vague complexity into execution through a 3-stage local pipeline:
+Whenever you bring an idea, relocation, purchase, health routine, or multi-step challenge into **Threads**, Fresh Breath turns vague complexity into execution through a 3-stage local pipeline:
 
 ```text
 [Your Idea / Goal]
@@ -80,7 +80,7 @@ Whenever you bring an idea, relocation, purchase, health routine, or multi-step 
 
 ### Stage-by-Stage Breakdown
 - **Reasoning Bubbles:** Instead of dumping a generic 10-point list, the Local Private LLM asks one sharp dependency question at a time (with clickable options and built-in workarounds) tailored to your actual rent notice, vehicles, family support, and schedule.
-- **Focused Solution Path:** Once key blockers are resolved, FreshBrite explores **one focused, well-researched path** rather than splitting your attention across competing generic options.
+- **Focused Solution Path:** Once key blockers are resolved, Fresh Breath explores **one focused, well-researched path** rather than splitting your attention across competing generic options.
 - **Daily Focus Events & Blueprint:** Converts the path (or entire thread) into scheduled tasks with **Take Care Of** checklists, explicit **Do's / Don'ts**, step-by-step **How-To Steps**, and fallback **Workaround Notes**.
 
 ---
@@ -92,13 +92,13 @@ A Local Private LLM on your laptop is ideal for private reasoning, but it is **o
 - It does not know **live traffic**, **today's store availability/offers**, **hospital/doctor schedules**, or **current transit rules**.
 - It may struggle with **deep multi-variable analytical optimization** across large constraint sets.
 
-FreshBrite solves this without sacrificing privacy through an explicit **Secondary Outbound Escalation Process**.
+Fresh Breath solves this without sacrificing privacy through an explicit **Secondary Outbound Escalation Process**.
 
 ---
 
 ### The Two Outbound Providers: Where They Are Used & Their Purpose
 
-FreshBrite supports two categorized secondary outbound providers, both configurable in **Settings → Secondary Outbound Providers** and selectable inside the **Escalation Gate Modal**:
+Fresh Breath supports two categorized secondary outbound providers, both configurable in **Settings → Secondary Outbound Providers** and selectable inside the **Escalation Gate Modal**:
 
 | Provider | Model / Adapter | Where It Is Used | Primary Purpose |
 | :--- | :--- | :--- | :--- |
@@ -141,14 +141,14 @@ Nothing ever leaves your Local Private LLM automatically. Every escalation passe
 
 ### The Man-in-the-Middle (MITM) Checkpoint & Zero-PII Guarantee
 
-FreshBrite intentionally puts **you** in the **Man-in-the-Middle** seat between your Local Private LLM and external providers (Google's Gemini and Anthropic's Claude). **No prompt can ever leave your device silently or automatically.** Four overlapping privacy defenses ensure **zero PII** is sent outbound:
+Fresh Breath intentionally puts **you** in the **Man-in-the-Middle** seat between your Local Private LLM and external providers (Google's Gemini and Anthropic's Claude). **No prompt can ever leave your device silently or automatically.** Four overlapping privacy defenses ensure **zero PII** is sent outbound:
 
 1. **Per-Field Privacy Policies & Local Stripping:**
    - Every `private_only` Standard Profile field (name/alias, salary, rent & deposit, employer history, financial commitments, family/sibling details, Aadhaar/Bank/PAN anchors, health/climate/diet/sleep notes, residential history, and `private_only` custom facts) is stripped before a draft is even shown.
    - Your **Inferred Profile (Copy 2)** is **never** added to outbound drafts.
    - `generalize_on_escalate` location fields are generalized to broad regional tiers unless you explicitly check **"Keep public city/location names in the outbound prompt"** for live local lookups.
 2. **Real-Time Local Privacy Leak Scanner & Auto-Scrub:**
-   - While you review or edit the prompt inside the Escalation Gate, FreshBrite continuously scans the draft text in your browser against your `private_only` profile values (including numeric salary/rent figures), your Inferred Profile values, and sensitive identifier patterns (**email addresses**, **PAN IDs**, and **10–12 digit phone/Aadhaar numbers**).
+   - While you review or edit the prompt inside the Escalation Gate, Fresh Breath continuously scans the draft text in your browser against your `private_only` profile values (including numeric salary/rent figures), your Inferred Profile values, and sensitive identifier patterns (**email addresses**, **PAN IDs**, and **10–12 digit phone/Aadhaar numbers**).
    - If anything sensitive appears—even if you typed it manually—a red **Privacy Alert** flags each match and lets you redact it in one click with **Auto-Scrub Detected Info**.
 3. **Verbatim Editing & Exact Wire Payload Inspection (MITM Review):**
    - The **Exact Outbound Prompt** editor is 100% literal. You can rewrite, shorten, or delete any line, and click **Inspect Exact Wire Payload** to inspect the exact JSON object transmitted over HTTPS.
@@ -168,7 +168,7 @@ FreshBrite intentionally puts **you** in the **Man-in-the-Middle** seat between 
      - A **follow-up Reasoning Bubble** (`source: 'consolidated'`) so you can immediately act on the synthesized insight.
 2. **How It Gets Inferred (Manual-Only Profile Learning):**
    - Thread prompts, reasoning bubble answers, chosen paths, and escalated contexts are written into your **AES-GCM encrypted pending queue** (`*.pending.enc.json`).
-   - FreshBrite **never** runs background silent profiling. Only when you click the **Infer the profile** (Sparkles) button in the top bar does your Local Private LLM read your pending queue, compare it against your Standard Profile and existing Inferred Profile, and extract **durable, reusable patterns** into your **Inferred Profile** while saving that week's encrypted snapshot.
+   - Fresh Breath **never** runs background silent profiling. Only when you click the **Infer the profile** (Sparkles) button in the top bar does your Local Private LLM read your pending queue, compare it against your Standard Profile and existing Inferred Profile, and extract **durable, reusable patterns** into your **Inferred Profile** while saving that week's encrypted snapshot.
 
 ---
 
@@ -197,7 +197,7 @@ Your **Inferred Profile** (*"Copy 2"*) is an optional, learned behavioral and pa
 - **What It Stores:** Durable patterns, schedule tendencies, decision preferences, wellness habits, and recurring constraints inferred from your threads and optional manual upgrades (each entry records `section`, `label`, `value`, `confidence`, `weekKey`, and `sourceSummary`).
 - **Strictly Manual Trigger:** Only updated when pending items exist and you explicitly click **Infer the profile** in the top bar.
 - **Security Sensitive Mode Protection:** Inferred Profile is **excluded** from normal local reasoning by default. Toggle **Security Sensitive Mode** (Shield icon + 6-digit Authenticator OTP) whenever you want local reasoning to incorporate your Inferred Profile.
-- **5 Rolling Weekly Encrypted Snapshots:** Every week you run inference, FreshBrite saves an encrypted weekly snapshot (retaining up to **5 weekly snapshots**, roughly 1 month) so you can safely roll back one-time or temporary noise.
+- **5 Rolling Weekly Encrypted Snapshots:** Every week you run inference, Fresh Breath saves an encrypted weekly snapshot (retaining up to **5 weekly snapshots**, roughly 1 month) so you can safely roll back one-time or temporary noise.
 
 ---
 

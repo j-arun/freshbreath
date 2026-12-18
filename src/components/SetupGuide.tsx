@@ -38,7 +38,7 @@ interface GuideSectionMeta {
 }
 
 const GUIDE_SECTIONS: GuideSectionMeta[] = [
-  { id: 'what-is', number: '01', title: 'What is FreshBrite (Fresh Breath)?', shortLabel: 'What is FreshBrite' },
+  { id: 'what-is', number: '01', title: 'What is Fresh Breath?', shortLabel: 'What is Fresh Breath' },
   { id: 'how-it-works', number: '02', title: 'How It Works', shortLabel: 'How It Works' },
   { id: 'resolve-ideas', number: '03', title: 'How It Resolves Your Ideas', shortLabel: 'Resolving Ideas' },
   { id: 'escalation', number: '04', title: 'Escalation Process (Gemini & Claude)', shortLabel: 'Escalation & Providers' },
@@ -72,7 +72,7 @@ export const SetupGuideContent: React.FC<SetupGuideProps> = ({
           <div className="flex items-center gap-2 px-1 pb-1 border-b border-white/60">
             <BookOpen className="w-4 h-4 text-teal-800 shrink-0" aria-hidden="true" />
             <div>
-              <div className="text-xs font-bold text-slate-900">FreshBrite Setup Guide</div>
+              <div className="text-xs font-bold text-slate-900">Fresh Breath Setup Guide</div>
               <div className="text-[11px] text-slate-500">Architecture, Profiles &amp; Escalation</div>
             </div>
           </div>
@@ -130,23 +130,23 @@ export const SetupGuideContent: React.FC<SetupGuideProps> = ({
             <span>Help, Architecture &amp; Setup Reference</span>
           </div>
           <h1 className="text-2xl font-bold text-slate-900 tracking-tight text-balance">
-            FreshBrite (Fresh Breath) Complete Guide
+            Fresh Breath Complete Guide
           </h1>
           <p className="text-sm text-slate-700 leading-relaxed max-w-3xl">
-            FreshBrite (known in the workspace as <span className="font-semibold text-slate-900">Fresh Breath</span>) is a privacy-first personal conversational planner and encrypted knowledge vault. It keeps your personal life context on your own machine with a Local Private LLM while letting you escalate strictly reviewed, zero-PII queries to <span className="font-semibold text-slate-900">Google&apos;s Gemini</span> and <span className="font-semibold text-slate-900">Anthropic&apos;s Claude (Fable)</span> whenever live world data or heavy cloud computation is needed.
+            <span className="font-semibold text-slate-900">Fresh Breath</span> is a privacy-first personal conversational planner and encrypted knowledge vault. It keeps your personal life context on your own machine with a Local Private LLM while letting you escalate strictly reviewed, zero-PII queries to <span className="font-semibold text-slate-900">Google&apos;s Gemini</span> and <span className="font-semibold text-slate-900">Anthropic&apos;s Claude (Fable)</span> whenever live world data or heavy cloud computation is needed.
           </p>
         </div>
 
-        {/* 01. What is FreshBrite */}
+        {/* 01. What is Fresh Breath */}
         <section id="guide-what-is" className="glass-panel rounded-2xl p-6 flex flex-col gap-4 scroll-mt-24">
           <div className="flex items-center gap-2.5">
             <span className="font-mono text-xs font-bold text-teal-800 bg-teal-50/90 border border-teal-200/80 px-2 py-0.5 rounded-md">
               01
             </span>
-            <h2 className="text-lg font-bold text-slate-900">What is FreshBrite (Fresh Breath)?</h2>
+            <h2 className="text-lg font-bold text-slate-900">What is Fresh Breath?</h2>
           </div>
           <p className="text-sm text-slate-700 leading-relaxed">
-            Most AI planners require uploading your private life—income, rent obligations, family structure, medical sensitivities, dietary habits, and identity documents—to external cloud servers. FreshBrite reverses that model using a <span className="font-semibold text-slate-900">two-tier privacy boundary</span>:
+            Most AI planners require uploading your private life—income, rent obligations, family structure, medical sensitivities, dietary habits, and identity documents—to external cloud servers. Fresh Breath reverses that model using a <span className="font-semibold text-slate-900">two-tier privacy boundary</span>:
           </p>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
             <div className="rounded-xl glass-subpanel p-4 flex flex-col gap-1.5 border border-teal-200/70">
@@ -164,7 +164,7 @@ export const SetupGuideContent: React.FC<SetupGuideProps> = ({
                 <span>Tier 2 · Zero-PII Outbound Escalation Gateway</span>
               </div>
               <p className="text-xs text-slate-700 leading-relaxed">
-                When you need live traffic, store availability, doctor schedules, or deep cloud optimization, FreshBrite strips personal details locally and pauses at a Man-in-the-Middle + 6-digit Authenticator OTP gate before calling Gemini or Claude.
+                When you need live traffic, store availability, doctor schedules, or deep cloud optimization, Fresh Breath strips personal details locally and pauses at a Man-in-the-Middle + 6-digit Authenticator OTP gate before calling Gemini or Claude.
               </p>
             </div>
           </div>
@@ -230,7 +230,7 @@ export const SetupGuideContent: React.FC<SetupGuideProps> = ({
             <h2 className="text-lg font-bold text-slate-900">How It Resolves Your Ideas</h2>
           </div>
           <p className="text-sm text-slate-700 leading-relaxed">
-            When you create a new Thread for an idea, goal, relocation, purchase, or daily problem, FreshBrite resolves it through three structured stages inside your private local boundary:
+            When you create a new Thread for an idea, goal, relocation, purchase, or daily problem, Fresh Breath resolves it through three structured stages inside your private local boundary:
           </p>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
@@ -252,7 +252,7 @@ export const SetupGuideContent: React.FC<SetupGuideProps> = ({
               </div>
               <h3 className="text-sm font-bold text-slate-900">Focused Solution Path</h3>
               <p className="text-xs text-slate-700 leading-relaxed">
-                Instead of splitting attention across competing generic options, FreshBrite synthesizes your resolved bubbles and any consolidated external insights into <span className="font-semibold">one well-explored focused path</span> with timeline, effort level, trade-offs, and fallback workarounds.
+                Instead of splitting attention across competing generic options, Fresh Breath synthesizes your resolved bubbles and any consolidated external insights into <span className="font-semibold">one well-explored focused path</span> with timeline, effort level, trade-offs, and fallback workarounds.
               </p>
             </div>
 
@@ -365,10 +365,10 @@ export const SetupGuideContent: React.FC<SetupGuideProps> = ({
           <div className="rounded-xl border border-amber-300/80 bg-amber-50/65 p-4 flex flex-col gap-3">
             <div className="flex items-center gap-2 text-xs font-bold text-amber-950">
               <Eye className="w-4 h-4 text-amber-800 shrink-0" aria-hidden="true" />
-              <span>Man-in-the-Middle (MITM) Checkpoint &amp; How FreshBrite Guarantees Zero PII Outbound</span>
+              <span>Man-in-the-Middle (MITM) Checkpoint &amp; How Fresh Breath Guarantees Zero PII Outbound</span>
             </div>
             <p className="text-xs text-slate-700 leading-relaxed">
-              In FreshBrite, <span className="font-semibold text-slate-900">you act as the mandatory Man-in-the-Middle</span> between your Local Private LLM and external providers. No prompt ever auto-sends—four layered safeguards prevent PII from leaving your device:
+              In Fresh Breath, <span className="font-semibold text-slate-900">you act as the mandatory Man-in-the-Middle</span> between your Local Private LLM and external providers. No prompt ever auto-sends—four layered safeguards prevent PII from leaving your device:
             </p>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs text-slate-700 leading-relaxed">
               <div className="bg-white/80 rounded-lg p-3 border border-white">
@@ -414,7 +414,7 @@ export const SetupGuideContent: React.FC<SetupGuideProps> = ({
               <div className="bg-white/75 rounded-lg p-3 border border-white">
                 <div className="font-bold text-slate-900 mb-1">B. How Durable Patterns Are Inferred</div>
                 <p>
-                  Resolved bubbles, selected paths, and thread decisions are recorded into your AES-GCM encrypted pending queue. FreshBrite never mines them silently. When you click <span className="font-semibold">Infer the profile</span> (Sparkles icon in the top bar), your Local LLM evaluates the pending queue against your Standard Profile and existing Inferred Profile to extract durable habits, constraints, and preferences into your <span className="font-semibold">Inferred Profile</span>—and saves that week&apos;s encrypted snapshot.
+                  Resolved bubbles, selected paths, and thread decisions are recorded into your AES-GCM encrypted pending queue. Fresh Breath never mines them silently. When you click <span className="font-semibold">Infer the profile</span> (Sparkles icon in the top bar), your Local LLM evaluates the pending queue against your Standard Profile and existing Inferred Profile to extract durable habits, constraints, and preferences into your <span className="font-semibold">Inferred Profile</span>—and saves that week&apos;s encrypted snapshot.
                 </p>
               </div>
             </div>
@@ -709,7 +709,7 @@ export const SetupGuideModal: React.FC<SetupGuideModalProps> = ({ open, onClose 
             <BookOpen className="w-5 h-5 text-teal-800 shrink-0" aria-hidden="true" />
             <div>
               <h2 id="setup-guide-modal-title" className="text-base font-bold text-slate-900">
-                FreshBrite (Fresh Breath) · Help &amp; Setup Guide
+                Fresh Breath · Help &amp; Setup Guide
               </h2>
               <p className="text-xs text-slate-600">
                 Architecture, Idea Resolution, Gemini &amp; Claude Escalation, Standard vs. Inferred Profiles, Configuration &amp; Onboarding
