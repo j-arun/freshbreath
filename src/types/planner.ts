@@ -127,6 +127,7 @@ export interface ChallengeItem {
   initialContext: string;
   kind: ChallengeKind;
   stage: ChallengeStage;
+  isLive?: boolean;
   bubbles: ReasoningBubble[];
   escalationHistory: EscalationRecord[];
   proposedPaths: SolutionPathOption[];

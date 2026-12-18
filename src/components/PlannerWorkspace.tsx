@@ -879,6 +879,13 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
   const isActiveThreadLocked = activeChallenge
     ? lockedThreadIds.includes(activeChallenge.id)
     : false;
+  const isThreadLive = activeChallenge ? activeChallenge.isLive !== false : true;
+  const nonLiveThreadIds = new Set(
+    payload.challenges.filter((c) => c.isLive === false).map((c) => c.id),
+  );
+  const inferablePendingQueue = pendingQueue.filter(
+    (item) => !item.threadId || !nonLiveThreadIds.has(item.threadId),
+  );
 
   const replaceChallenge = async (updated: ChallengeItem) => {
     await onUpdatePayload((prev) => {
@@ -957,6 +964,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
       initialContext: newContext.trim(),
       kind: newKind,
       stage: 'discovering',
+      isLive: true,
       bubbles: [],
       escalationHistory: [],
       proposedPaths: [],
@@ -1020,6 +1028,10 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
 
   const handleResolveBubbleAndThinkNext = async () => {
     if (!activeChallenge) return;
+    if (activeChallenge.isLive === false) {
+      setError('Live is OFF for this thread. Toggle Live back ON to reiterate or dig deeper.');
+      return;
+    }
     const activeBubble = activeChallenge.bubbles.find((b) => !b.resolved);
     if (!activeBubble) return;
     if (!bubbleAnswer.trim() && !chosenWorkaround.trim()) {
@@ -1099,6 +1111,10 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
 
   const handleTriggerFirstBubble = async () => {
     if (!activeChallenge) return;
+    if (activeChallenge.isLive === false) {
+      setError('Live is OFF for this thread. Toggle Live back ON to continue iterating.');
+      return;
+    }
     setError(null);
     const controller = startLocalLlmAbortable();
     setThinking(true);
@@ -1128,7 +1144,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
   };
 
   const handleConsolidateEscalation = async (record: EscalationRecord) => {
-    if (!activeChallenge) return;
+    if (!activeChallenge || activeChallenge.isLive === false) return;
     const result = await consolidateSuperiorResponseLocally(
       payload.localLlmConfig,
       payload.profile,
@@ -1209,7 +1225,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
 
   const handleAddCustomTask = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!activeChallenge || !customTaskTitle.trim()) return;
+    if (!activeChallenge || activeChallenge.isLive === false || !customTaskTitle.trim()) return;
     const steps = customTaskHowTo
       .split('\n')
       .map((s) => s.trim())
@@ -1357,7 +1373,13 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
   };
 
   const handleRunManualInference = async () => {
-    if (pendingQueue.length === 0 || inferringProfile) return;
+    if (
+      inferablePendingQueue.length === 0 ||
+      inferringProfile ||
+      (view === 'challenges' && !creatingNew && activeChallenge && activeChallenge.isLive === false)
+    ) {
+      return;
+    }
     setError(null);
     setInferenceNotice(null);
     setInferringProfile(true);
@@ -1366,7 +1388,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
         payload.localLlmConfig,
         payload.profile,
         currentInferredProfile,
-        pendingQueue,
+        inferablePendingQueue,
       );
       const { nextInferred, nextVersions, addedOrUpdatedCount } =
         applyInferredFactsWithWeeklyVersion(
@@ -1380,11 +1402,19 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
         inferredWeeklyVersions: nextVersions,
         updatedAt: new Date().toISOString(),
       }));
-      // Clear processed prompts from BOTH RAM cache and encrypted pending file
-      pendingQueueRef.current = [];
-      preEncryptedPendingRef.current = null;
-      setPendingQueue([]);
-      await clearPendingInferenceBlob(token);
+      // Keep any held prompts belonging to threads whose Live toggle is currently OFF
+      const processedIds = new Set(inferablePendingQueue.map((item) => item.id));
+      const remainingQueue = pendingQueueRef.current.filter((item) => !processedIds.has(item.id));
+      pendingQueueRef.current = remainingQueue;
+      setPendingQueue(remainingQueue);
+      if (remainingQueue.length > 0) {
+        const encryptedBlob = await encryptPendingQueueWithMasterKey(masterKey, remainingQueue);
+        preEncryptedPendingRef.current = encryptedBlob;
+        await savePendingInferenceBlob(token, encryptedBlob);
+      } else {
+        preEncryptedPendingRef.current = null;
+        await clearPendingInferenceBlob(token);
+      }
 
       setInferenceNotice(
         `${result.summary} Saved encrypted weekly snapshot for Inferred Profile (${addedOrUpdatedCount} item(s) updated; up to 5 weekly snapshots kept).`,
@@ -1482,10 +1512,26 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
     }
   };
 
-  const handleLockThread = (threadId: string) => {
-    setLockedThreadIds((prev) => (prev.includes(threadId) ? prev : [...prev, threadId]));
-    setThreadUnlockCode('');
-    setThreadUnlockError(null);
+  const handleToggleThreadLive = async () => {
+    if (!activeChallenge) return;
+    const nextIsLive = activeChallenge.isLive === false;
+    if (!nextIsLive && localLlmAbortRef.current) {
+      localLlmAbortRef.current.abort();
+      localLlmAbortRef.current = null;
+      setThinking(false);
+      setSummarizingThread(false);
+      setGeneratingEvents(false);
+    }
+    setPausedNotice(null);
+    setError(null);
+    if (!nextIsLive) {
+      setEditingTaskId(null);
+    }
+    await replaceChallenge({
+      ...activeChallenge,
+      isLive: nextIsLive,
+      updatedAt: new Date().toISOString(),
+    });
   };
 
   const handleUnlockEscalationsAudit = async (e: React.FormEvent) => {
@@ -1514,6 +1560,10 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
 
   const handleGenerateThreadSummary = async () => {
     if (!activeChallenge) return;
+    if (activeChallenge.isLive === false) {
+      setSummaryNotice('Live is OFF for this thread. Toggle Live back ON to refresh the summary.');
+      return;
+    }
     setSummaryNotice(null);
     const controller = startLocalLlmAbortable();
     setSummarizingThread(true);
@@ -1554,6 +1604,10 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
 
   const handleGenerateDailyFocusEvents = async () => {
     if (!activeChallenge) return;
+    if (activeChallenge.isLive === false) {
+      setEventsNotice('Live is OFF for this thread. Toggle Live back ON to generate or regenerate Daily Focus Events.');
+      return;
+    }
     setEventsNotice(null);
     const controller = startLocalLlmAbortable();
     setGeneratingEvents(true);
@@ -1721,24 +1775,40 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
 
           {/* Icon-only Manual Inference Trigger, Sensitive Mode Toggle & Log Out */}
           <div className="shrink-0 flex items-center gap-2">
-            <button
-              type="button"
-              disabled={pendingQueue.length === 0 || inferringProfile}
-              onClick={() => void handleRunManualInference()}
-              aria-label="Infer the profile"
-              title="Infer the profile"
-              className={`inline-flex items-center justify-center p-2 rounded-lg border transition-colors ${
-                pendingQueue.length > 0 && !inferringProfile
-                  ? 'border-teal-700/75 bg-teal-50/85 text-teal-900 hover:bg-teal-100/85 cursor-pointer'
-                  : 'border-white/70 bg-white/45 text-slate-400 cursor-not-allowed'
-              }`}
-            >
+            {(() => {
+              const blockedByCurrentThreadOff =
+                view === 'challenges' && !creatingNew && !!activeChallenge && !isThreadLive;
+              const canInfer =
+                inferablePendingQueue.length > 0 && !inferringProfile && !blockedByCurrentThreadOff;
+              return (
+                <button
+                  type="button"
+                  disabled={!canInfer}
+                  onClick={() => void handleRunManualInference()}
+                  aria-label={
+                    blockedByCurrentThreadOff
+                      ? 'Live is OFF for this thread — turn Live ON to infer'
+                      : 'Infer the profile'
+                  }
+                  title={
+                    blockedByCurrentThreadOff
+                      ? 'Live is OFF for this thread — turn Live ON to infer'
+                      : 'Infer the profile'
+                  }
+                  className={`inline-flex items-center justify-center p-2 rounded-lg border transition-colors ${
+                    canInfer
+                      ? 'border-teal-700/75 bg-teal-50/85 text-teal-900 hover:bg-teal-100/85 cursor-pointer'
+                      : 'border-white/70 bg-white/45 text-slate-400 cursor-not-allowed'
+                  }`}
+                >
               {inferringProfile ? (
                 <RefreshCw className="w-4 h-4 animate-spin text-teal-700" aria-hidden="true" />
               ) : (
                 <Sparkles className="w-4 h-4" aria-hidden="true" />
               )}
-            </button>
+                </button>
+              );
+            })()}
 
             <button
               type="button"
@@ -1883,7 +1953,9 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                                   ch.tasks.length > 0
                                     ? `${ch.tasks.filter((t) => t.completed).length}/${ch.tasks.length} events · `
                                     : ''
-                                }${ch.bubbles.filter((b) => b.resolved).length} iterations`}
+                                }${ch.bubbles.filter((b) => b.resolved).length} iterations${
+                                  ch.isLive === false ? ' · Live Off' : ''
+                                }`}
                           </div>
                         </button>
 
@@ -2255,9 +2327,14 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                     <div className="flex flex-wrap items-center gap-2">
                       <button
                         type="button"
-                        disabled={generatingEvents}
+                        disabled={generatingEvents || !isThreadLive}
                         onClick={handleGenerateDailyFocusEvents}
-                        className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-teal-900 bg-teal-50/80 backdrop-blur-sm hover:bg-teal-100/85 border border-teal-200/80 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+                        title={
+                          !isThreadLive
+                            ? 'Turn Live ON to generate Daily Focus Events'
+                            : 'Generate Daily Focus Events'
+                        }
+                        className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-teal-900 bg-teal-50/80 backdrop-blur-sm hover:bg-teal-100/85 disabled:opacity-45 disabled:cursor-not-allowed border border-teal-200/80 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
                       >
                         <CalendarCheck className="w-3.5 h-3.5" aria-hidden="true" />
                         <span>
@@ -2268,9 +2345,14 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                       </button>
                       <button
                         type="button"
-                        disabled={summarizingThread}
+                        disabled={summarizingThread || !isThreadLive}
                         onClick={handleGenerateThreadSummary}
-                        className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-800 glass-subpanel hover:bg-white/75 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+                        title={
+                          !isThreadLive
+                            ? 'Turn Live ON to generate or refresh Thread Summary'
+                            : 'Thread Summary'
+                        }
+                        className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-800 glass-subpanel hover:bg-white/75 disabled:opacity-45 disabled:cursor-not-allowed rounded-lg transition-colors whitespace-nowrap cursor-pointer"
                       >
                         <FileText className="w-3.5 h-3.5" aria-hidden="true" />
                         <span>
@@ -2281,15 +2363,48 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                       </button>
                       <button
                         type="button"
-                        onClick={() => handleLockThread(activeChallenge.id)}
-                        title="Lock thread behind Authenticator code"
-                        className="inline-flex items-center gap-1 px-2.5 py-2 text-xs font-medium text-slate-700 hover:text-slate-900 hover:bg-white/60 rounded-lg cursor-pointer"
+                        role="switch"
+                        aria-checked={isThreadLive}
+                        aria-label="Live thread toggle"
+                        onClick={() => void handleToggleThreadLive()}
+                        title={
+                          isThreadLive
+                            ? 'Live is ON — toggle OFF when this thread reaches resolution'
+                            : 'Live is OFF — toggle ON to continue iterating or generating events'
+                        }
+                        className={`inline-flex items-center gap-2 px-3 py-1.5 text-xs font-semibold rounded-lg border transition-colors whitespace-nowrap cursor-pointer ${
+                          isThreadLive
+                            ? 'bg-teal-50/85 border-teal-200/80 text-teal-900 hover:bg-teal-100/85'
+                            : 'bg-white/60 border-slate-300/80 text-slate-700 hover:bg-white/85'
+                        }`}
                       >
-                        <Lock className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>Lock</span>
+                        <span>Live</span>
+                        <span
+                          aria-hidden="true"
+                          className={`relative inline-flex h-4 w-7 items-center rounded-full transition-colors ${
+                            isThreadLive ? 'bg-teal-700' : 'bg-slate-400'
+                          }`}
+                        >
+                          <span
+                            className={`inline-block h-3 w-3 transform rounded-full bg-white transition-transform ${
+                              isThreadLive ? 'translate-x-3.5' : 'translate-x-0.5'
+                            }`}
+                          />
+                        </span>
+                        <span className="font-mono text-[11px] uppercase tracking-wide">
+                          {isThreadLive ? 'ON' : 'OFF'}
+                        </span>
                       </button>
                     </div>
                   </div>
+
+                  {!isThreadLive && (
+                    <div className="mt-4 pt-3 border-t border-white/60 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-700">
+                      <span>
+                        <span className="font-semibold text-slate-900">Live is OFF</span> — this thread has reached resolution. Reiterate &amp; Dig Deeper, profile inference, and Daily Focus Event generation are disabled until you toggle Live back ON.
+                      </span>
+                    </div>
+                  )}
 
                   {anyThinking && (
                     <div className="mt-4 pt-3 border-t border-white/60 flex flex-wrap items-center justify-between gap-3">
@@ -2464,110 +2579,115 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                             {activeBubble.options.map((opt) => {
                               const selected = bubbleAnswer === opt;
                               return (
-                                <button
-                                  key={opt}
-                                  type="button"
-                                  onClick={() => setBubbleAnswer(opt)}
-                                  className={`px-3.5 py-2 rounded-xl border text-xs transition-colors cursor-pointer ${
-                                    selected
-                                      ? 'border-teal-700/75 bg-teal-50/80 text-teal-950 font-semibold'
-                                      : 'border-white/75 bg-white/55 text-slate-700 hover:bg-white/85'
-                                  }`}
-                                >
-                                  {opt}
-                                </button>
-                              );
-                            })}
-                          </div>
+                              <button
+                                type="button"
+                                disabled={!isThreadLive}
+                                onClick={() => setBubbleAnswer(opt)}
+                                className={`px-3.5 py-2 rounded-xl border text-xs transition-colors ${
+                                  !isThreadLive ? 'opacity-60 cursor-not-allowed ' : 'cursor-pointer '
+                                }${
+                                  selected
+                                    ? 'border-teal-700/75 bg-teal-50/80 text-teal-950 font-semibold'
+                                    : 'border-white/75 bg-white/55 text-slate-700 hover:bg-white/85'
+                                }`}
+                              >
+                                {opt}
+                              </button>
+                            );
+                          })}
                         </div>
-                      )}
+                      </div>
+                    )}
 
-                      {activeBubble.workarounds.length > 0 && (
-                        <div>
-                          <div className="text-xs font-semibold text-slate-700 mb-2">
-                            Suggested Workarounds
-                          </div>
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                            {activeBubble.workarounds.map((w) => {
-                              const selected = chosenWorkaround === w;
-                              return (
-                                <button
-                                  key={w}
-                                  type="button"
-                                  onClick={() => setChosenWorkaround(selected ? '' : w)}
-                                  className={`text-left px-3.5 py-2.5 rounded-xl border text-xs leading-relaxed transition-colors cursor-pointer ${
-                                    selected
-                                      ? 'border-teal-700/75 bg-teal-50/80 text-teal-950 font-medium'
-                                      : 'border-white/75 bg-white/45 text-slate-700 hover:bg-white/75'
-                                  }`}
-                                >
-                                  {w}
-                                </button>
-                              );
-                            })}
-                          </div>
+                    {activeBubble.workarounds.length > 0 && (
+                      <div>
+                        <div className="text-xs font-semibold text-slate-700 mb-2">
+                          Suggested Workarounds
                         </div>
-                      )}
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          {activeBubble.workarounds.map((w) => {
+                            const selected = chosenWorkaround === w;
+                            return (
+                              <button
+                                key={w}
+                                type="button"
+                                disabled={!isThreadLive}
+                                onClick={() => setChosenWorkaround(selected ? '' : w)}
+                                className={`text-left px-3.5 py-2.5 rounded-xl border text-xs leading-relaxed transition-colors ${
+                                  !isThreadLive ? 'opacity-60 cursor-not-allowed ' : 'cursor-pointer '
+                                }${
+                                  selected
+                                    ? 'border-teal-700/75 bg-teal-50/80 text-teal-950 font-medium'
+                                    : 'border-white/75 bg-white/45 text-slate-700 hover:bg-white/75'
+                                }`}
+                              >
+                                {w}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
 
-                      {activeBubble.suggestEscalation && (
-                        <div className="rounded-xl bg-amber-50/80 border border-amber-200/85 p-3.5 flex flex-wrap items-center justify-between gap-3">
-                          <div className="flex items-start gap-2 text-xs text-amber-950 max-w-xl">
-                            <Zap className="w-4 h-4 text-amber-800 shrink-0 mt-0.5" aria-hidden="true" />
-                            <div>
-                              <div className="font-semibold">
-                                Escalation Recommended ·{' '}
-                                {activeBubble.capabilityAssessment?.suggestedProvider === 'claude'
-                                  ? "Anthropic's Claude"
-                                  : "Google's Gemini"}
-                              </div>
-                              <p className="text-amber-900 mt-0.5 leading-relaxed">
-                                {activeBubble.escalationReason ||
-                                  activeBubble.capabilityAssessment?.suggestedProviderReason ||
-                                  'Live lookup or heavy cloud optimization can sharpen this step. Escalate with Zero-PII review and apply the result straight back here.'}
-                              </p>
+                    {activeBubble.suggestEscalation && isThreadLive && (
+                      <div className="rounded-xl bg-amber-50/80 border border-amber-200/85 p-3.5 flex flex-wrap items-center justify-between gap-3">
+                        <div className="flex items-start gap-2 text-xs text-amber-950 max-w-xl">
+                          <Zap className="w-4 h-4 text-amber-800 shrink-0 mt-0.5" aria-hidden="true" />
+                          <div>
+                            <div className="font-semibold">
+                              Escalation Recommended ·{' '}
+                              {activeBubble.capabilityAssessment?.suggestedProvider === 'claude'
+                                ? "Anthropic's Claude"
+                                : "Google's Gemini"}
                             </div>
-                          </div>
-                          <div className="flex flex-wrap items-center gap-2">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                void replaceChallenge({
-                                  ...activeChallenge,
-                                  bubbles: activeChallenge.bubbles.map((b) =>
-                                    b.id === activeBubble.id
-                                      ? { ...b, suggestEscalation: false, escalationReason: undefined }
-                                      : b,
-                                  ),
-                                })
-                              }
-                              className="px-3 py-2 text-xs font-medium text-amber-950 hover:text-slate-900 cursor-pointer whitespace-nowrap"
-                            >
-                              Stay Local
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setEscalationModalState({
-                                  goalNote: `${activeBubble.question}${
-                                    activeBubble.escalationReason ? `\nReason: ${activeBubble.escalationReason}` : ''
-                                  }${bubbleAnswer.trim() ? `\nExtra input: ${bubbleAnswer.trim()}` : ''}`,
-                                  suggestedProvider: activeBubble.capabilityAssessment?.suggestedProvider,
-                                  suggestedReason: activeBubble.escalationReason,
-                                })
-                              }
-                              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-amber-700 hover:bg-amber-800 rounded-lg cursor-pointer whitespace-nowrap"
-                            >
-                              <Zap className="w-3.5 h-3.5" aria-hidden="true" />
-                              <span>
-                                Escalate to{' '}
-                                {activeBubble.capabilityAssessment?.suggestedProvider === 'claude'
-                                  ? 'Claude'
-                                  : 'Gemini'}
-                              </span>
-                            </button>
+                            <p className="text-amber-900 mt-0.5 leading-relaxed">
+                              {activeBubble.escalationReason ||
+                                activeBubble.capabilityAssessment?.suggestedProviderReason ||
+                                'Live lookup or heavy cloud optimization can sharpen this step. Escalate with Zero-PII review and apply the result straight back here.'}
+                            </p>
                           </div>
                         </div>
-                      )}
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void replaceChallenge({
+                                ...activeChallenge,
+                                bubbles: activeChallenge.bubbles.map((b) =>
+                                  b.id === activeBubble.id
+                                    ? { ...b, suggestEscalation: false, escalationReason: undefined }
+                                    : b,
+                                ),
+                              })
+                            }
+                            className="px-3 py-2 text-xs font-medium text-amber-950 hover:text-slate-900 cursor-pointer whitespace-nowrap"
+                          >
+                            Stay Local
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setEscalationModalState({
+                                goalNote: `${activeBubble.question}${
+                                  activeBubble.escalationReason ? `\nReason: ${activeBubble.escalationReason}` : ''
+                                }${bubbleAnswer.trim() ? `\nExtra input: ${bubbleAnswer.trim()}` : ''}`,
+                                suggestedProvider: activeBubble.capabilityAssessment?.suggestedProvider,
+                                suggestedReason: activeBubble.escalationReason,
+                              })
+                            }
+                            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-amber-700 hover:bg-amber-800 rounded-lg cursor-pointer whitespace-nowrap"
+                          >
+                            <Zap className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>
+                              Escalate to{' '}
+                              {activeBubble.capabilityAssessment?.suggestedProvider === 'claude'
+                                ? 'Claude'
+                                : 'Gemini'}
+                            </span>
+                          </button>
+                        </div>
+                      </div>
+                    )}
 
                       <div className="rounded-xl border border-teal-200/80 bg-teal-50/60 px-3.5 py-2.5 flex items-center gap-2 text-xs text-teal-900">
                         <ShieldCheck className="w-4 h-4 text-teal-800 shrink-0" aria-hidden="true" />
@@ -2581,11 +2701,17 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                           <textarea
                             id="bubble-answer-input"
                             rows={3}
-                            readOnly={thinking}
+                            readOnly={thinking || !isThreadLive}
                             value={bubbleAnswer}
                             onChange={(e) => setBubbleAnswer(e.target.value)}
-                            placeholder="Answer this step or add extra requirements for the Private LLM to consider in the next iteration..."
-                            className="w-full rounded-xl glass-input px-3.5 py-2.5 text-sm block"
+                            placeholder={
+                              isThreadLive
+                                ? 'Answer this step or add extra requirements for the Private LLM to consider in the next iteration...'
+                                : 'Live is OFF — toggle Live back ON above if you want to reiterate or dig deeper.'
+                            }
+                            className={`w-full rounded-xl glass-input px-3.5 py-2.5 text-sm block ${
+                              !isThreadLive ? 'opacity-70 cursor-not-allowed' : ''
+                            }`}
                           />
                           {thinking && <div aria-hidden="true" className="fan-box-sweep" />}
                         </div>
@@ -2602,9 +2728,14 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                           )}
                           <button
                             type="button"
-                            disabled={thinking}
+                            disabled={thinking || !isThreadLive}
                             onClick={handleResolveBubbleAndThinkNext}
-                            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-50 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+                            title={
+                              !isThreadLive
+                                ? 'Turn Live ON to reiterate and dig deeper'
+                                : 'Reiterate & Dig Deeper'
+                            }
+                            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-45 disabled:cursor-not-allowed rounded-lg transition-colors cursor-pointer whitespace-nowrap"
                           >
                             <GitBranch className="w-3.5 h-3.5" aria-hidden="true" />
                             <span className="tabular-nums">
@@ -2624,10 +2755,14 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                     {thinking && <div aria-hidden="true" className="fan-card-sweep" />}
                     <div className="relative z-10 flex flex-col items-center gap-3">
                       <div className="text-sm font-semibold text-slate-900">
-                        Ready to continue Reiterate &amp; Dig Deeper
+                        {isThreadLive
+                          ? 'Ready to continue Reiterate & Dig Deeper'
+                          : 'Thread concluded (Live is OFF)'}
                       </div>
                       <p className="text-xs text-slate-600 max-w-md">
-                        All prior context is archived in your Resolved Context Locker above. Click below to open the next iteration locally.
+                        {isThreadLive
+                          ? 'All prior context is archived in your Resolved Context Locker above. Click below to open the next iteration locally.'
+                          : 'All prior context is archived in your Resolved Context Locker above. Toggle Live ON in the header if you ever want to reopen iteration.'}
                       </p>
                       <div className="flex items-center gap-2">
                         {thinking && (
@@ -2642,9 +2777,9 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                         )}
                         <button
                           type="button"
-                          disabled={thinking}
+                          disabled={thinking || !isThreadLive}
                           onClick={handleTriggerFirstBubble}
-                          className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-50 rounded-lg cursor-pointer whitespace-nowrap"
+                          className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-45 disabled:cursor-not-allowed rounded-lg cursor-pointer whitespace-nowrap"
                         >
                           <GitBranch className="w-3.5 h-3.5" aria-hidden="true" />
                           <span className="tabular-nums">
@@ -2697,9 +2832,14 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                       )}
                       <button
                         type="button"
-                        disabled={generatingEvents}
+                        disabled={generatingEvents || !isThreadLive}
                         onClick={handleGenerateDailyFocusEvents}
-                        className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 disabled:opacity-50 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+                        title={
+                          !isThreadLive
+                            ? 'Turn Live ON to generate or regenerate Daily Focus Events'
+                            : 'Generate Daily Focus Events'
+                        }
+                        className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 disabled:opacity-45 disabled:cursor-not-allowed rounded-lg transition-colors cursor-pointer whitespace-nowrap"
                       >
                         <RefreshCw
                           className={`w-3.5 h-3.5 ${generatingEvents ? 'animate-spin' : ''}`}
@@ -2777,19 +2917,29 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                                 </button>
                                 <button
                                   type="button"
+                                  disabled={!isThreadLive}
                                   onClick={() => handleStartEditTask(ev)}
-                                  title="Edit event & steps"
+                                  title={
+                                    isThreadLive
+                                      ? 'Edit event & steps'
+                                      : 'Turn Live ON to edit thread events'
+                                  }
                                   aria-label={`Edit ${ev.title}`}
-                                  className="p-1.5 text-slate-400 hover:text-slate-800 rounded-md cursor-pointer"
+                                  className="p-1.5 text-slate-400 hover:text-slate-800 disabled:opacity-40 disabled:cursor-not-allowed rounded-md cursor-pointer"
                                 >
                                   <Edit3 className="w-4 h-4" aria-hidden="true" />
                                 </button>
                                 <button
                                   type="button"
+                                  disabled={!isThreadLive}
                                   onClick={() => handleDeleteTask(activeChallenge, ev.id)}
-                                  title="Remove event"
+                                  title={
+                                    isThreadLive
+                                      ? 'Remove event'
+                                      : 'Turn Live ON to remove thread events'
+                                  }
                                   aria-label={`Remove ${ev.title}`}
-                                  className="p-1.5 text-slate-400 hover:text-red-600 rounded-md cursor-pointer"
+                                  className="p-1.5 text-slate-400 hover:text-red-600 disabled:opacity-40 disabled:cursor-not-allowed rounded-md cursor-pointer"
                                 >
                                   <Trash2 className="w-4 h-4" aria-hidden="true" />
                                 </button>
@@ -2935,21 +3085,28 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                     <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
                       <input
                         type="text"
+                        disabled={!isThreadLive}
                         value={customTaskTitle}
                         onChange={(e) => setCustomTaskTitle(e.target.value)}
-                        placeholder="Event or task title"
-                        className="sm:col-span-5 rounded-xl glass-input px-3 py-2 text-xs"
+                        placeholder={
+                          isThreadLive
+                            ? 'Event or task title'
+                            : 'Live is OFF — turn Live ON to add new events'
+                        }
+                        className="sm:col-span-5 rounded-xl glass-input px-3 py-2 text-xs disabled:opacity-60 disabled:cursor-not-allowed"
                       />
                       <input
                         type="text"
+                        disabled={!isThreadLive}
                         value={customTaskHowTo}
                         onChange={(e) => setCustomTaskHowTo(e.target.value)}
                         placeholder="How to do it (step summary)"
-                        className="sm:col-span-5 rounded-xl glass-input px-3 py-2 text-xs"
+                        className="sm:col-span-5 rounded-xl glass-input px-3 py-2 text-xs disabled:opacity-60 disabled:cursor-not-allowed"
                       />
                       <button
                         type="submit"
-                        className="sm:col-span-2 px-3 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg cursor-pointer whitespace-nowrap"
+                        disabled={!isThreadLive}
+                        className="sm:col-span-2 px-3 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 disabled:opacity-45 disabled:cursor-not-allowed rounded-lg cursor-pointer whitespace-nowrap"
                       >
                         Add Event
                       </button>
@@ -3017,9 +3174,14 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
 
                       <button
                         type="button"
-                        disabled={summarizingThread}
+                        disabled={summarizingThread || !isThreadLive}
                         onClick={handleGenerateThreadSummary}
-                        className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-50 rounded-lg transition-colors cursor-pointer"
+                        title={
+                          !isThreadLive
+                            ? 'Turn Live ON to generate or refresh Thread Summary'
+                            : 'Thread Summary'
+                        }
+                        className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-45 disabled:cursor-not-allowed rounded-lg transition-colors cursor-pointer"
                       >
                         <RefreshCw
                           className={`w-3.5 h-3.5 ${summarizingThread ? 'animate-spin' : ''}`}
