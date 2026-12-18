@@ -101,6 +101,8 @@ import {
   WrappedVaultBlob,
 } from '../utils/vaultCrypto';
 import { EscalationGateModal } from './EscalationGateModal';
+import { GoogleSignInButton } from './GoogleSignInButton';
+import { GoogleTasksSyncModal } from './GoogleTasksSyncModal';
 import { ProfileUpdateModal } from './ProfileUpdateModal';
 import {
   formatVaultOwnerName,
@@ -111,6 +113,26 @@ import {
   SensitiveModeUnlockModal,
 } from './SensitiveModeUnlockModal';
 import { SetupGuideContent } from './SetupGuide';
+import type { User as FirebaseUser } from 'firebase/auth';
+import {
+  clearCachedGoogleAccessToken,
+  initGoogleWorkspaceAuth,
+  signInWithGoogleWorkspace,
+  signOutGoogleWorkspace,
+} from '../utils/googleWorkspaceAuth';
+import {
+  buildGoogleTasksSyncPlan,
+  buildImportedGoogleActionTask,
+  createGoogleTask,
+  fetchGoogleTaskLists,
+  fetchGoogleTasksInList,
+  GoogleTaskListItem,
+  GoogleTasksAuthError,
+  GoogleTasksSyncPlan,
+  InboundGoogleTaskAddition,
+  OutboundGoogleTaskChange,
+  updateGoogleTask,
+} from '../utils/googleTasksApi';
 
 interface PlannerWorkspaceProps {
   token: string;
@@ -262,11 +284,371 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
   const thinkingLabel = `Private LLM thinking... (${formattedThinkingTime})`;
   const [error, setError] = useState<string | null>(null);
 
+  // Google Sync (Firebase GoogleAuthProvider in-memory token + Google Tasks API)
+  const [googleUser, setGoogleUser] = useState<FirebaseUser | null>(null);
+  const [googleAccessToken, setGoogleAccessToken] = useState<string | null>(null);
+  const [googleAuthChecking, setGoogleAuthChecking] = useState(true);
+  const [googleSigningIn, setGoogleSigningIn] = useState(false);
+  const [googleAuthError, setGoogleAuthError] = useState<string | null>(null);
+  const [googleTaskLists, setGoogleTaskLists] = useState<GoogleTaskListItem[]>([]);
+  const [loadingGoogleLists, setLoadingGoogleLists] = useState(false);
+  const [googleSyncPlan, setGoogleSyncPlan] = useState<GoogleTasksSyncPlan | null>(null);
+  const [preparingGoogleSync, setPreparingGoogleSync] = useState(false);
+  const [executingGoogleSync, setExecutingGoogleSync] = useState(false);
+  const [googleSyncNotice, setGoogleSyncNotice] = useState<string | null>(null);
+  const [googleSyncError, setGoogleSyncError] = useState<string | null>(null);
+  const [quickDailyTodoTitle, setQuickDailyTodoTitle] = useState('');
+
   const currentInferredProfile = payload.inferredProfile ?? EMPTY_INFERRED_PROFILE();
   const currentWeeklyVersions = payload.inferredWeeklyVersions ?? [];
   const profileRuntimeContext: ProfileRuntimeContext = {
     mode: operatingMode,
     inferredProfile: operatingMode === 'sensitive' ? currentInferredProfile : undefined,
+  };
+
+  const loadGoogleTaskListsWithToken = async (accessToken: string) => {
+    setLoadingGoogleLists(true);
+    setGoogleAuthError(null);
+    try {
+      const lists = await fetchGoogleTaskLists(accessToken);
+      setGoogleTaskLists(lists);
+      if (lists.length > 0 && !payload.googleSyncConfig?.taskListId) {
+        const defaultList = lists[0];
+        await onUpdatePayload((prev) => ({
+          ...prev,
+          googleSyncConfig: {
+            enabled: prev.googleSyncConfig?.enabled ?? true,
+            ...prev.googleSyncConfig,
+            taskListId: defaultList.id,
+            taskListTitle: defaultList.title,
+          },
+          updatedAt: new Date().toISOString(),
+        }));
+      }
+    } catch (err) {
+      if (err instanceof GoogleTasksAuthError) {
+        clearCachedGoogleAccessToken();
+        setGoogleAccessToken(null);
+        setGoogleAuthError('Google authorization expired. Sign in with Google again to load your task lists.');
+      } else {
+        setGoogleAuthError(err instanceof Error ? err.message : 'Failed to load Google Task lists.');
+      }
+    } finally {
+      setLoadingGoogleLists(false);
+    }
+  };
+
+  useEffect(() => {
+    const unsubscribe = initGoogleWorkspaceAuth(
+      (signedInUser, accessToken) => {
+        setGoogleUser(signedInUser);
+        setGoogleAccessToken(accessToken);
+        setGoogleAuthChecking(false);
+      },
+      (rememberedUser) => {
+        setGoogleUser(rememberedUser);
+        setGoogleAccessToken(null);
+        setGoogleAuthChecking(false);
+      },
+    );
+    return unsubscribe;
+  }, []);
+
+  const handleConnectGoogleAccount = async () => {
+    setGoogleSigningIn(true);
+    setGoogleAuthError(null);
+    setGoogleSyncError(null);
+    setGoogleSyncNotice(null);
+    try {
+      const session = await signInWithGoogleWorkspace();
+      setGoogleUser(session.user);
+      setGoogleAccessToken(session.accessToken);
+      await onUpdatePayload((prev) => ({
+        ...prev,
+        googleSyncConfig: {
+          ...prev.googleSyncConfig,
+          enabled: true,
+          connectedEmail: session.user.email ?? prev.googleSyncConfig?.connectedEmail,
+        },
+        updatedAt: new Date().toISOString(),
+      }));
+      await loadGoogleTaskListsWithToken(session.accessToken);
+      setGoogleSyncNotice(
+        `Connected Google account${session.user.email ? ` (${session.user.email})` : ''}.`,
+      );
+    } catch (err) {
+      setGoogleAuthError(
+        err instanceof Error
+          ? err.message
+          : 'Google sign-in was cancelled or blocked. Please allow pop-ups and try again.',
+      );
+    } finally {
+      setGoogleSigningIn(false);
+    }
+  };
+
+  const handleDisconnectGoogleAccount = async () => {
+    setGoogleAuthError(null);
+    setGoogleSyncNotice(null);
+    setGoogleSyncError(null);
+    await signOutGoogleWorkspace();
+    setGoogleUser(null);
+    setGoogleAccessToken(null);
+    setGoogleTaskLists([]);
+    await onUpdatePayload((prev) => ({
+      ...prev,
+      googleSyncConfig: {
+        ...prev.googleSyncConfig,
+        enabled: false,
+        connectedEmail: undefined,
+      },
+      updatedAt: new Date().toISOString(),
+    }));
+  };
+
+  const handleToggleGoogleSyncEnabled = async (nextEnabled: boolean) => {
+    await onUpdatePayload((prev) => ({
+      ...prev,
+      googleSyncConfig: {
+        ...prev.googleSyncConfig,
+        enabled: nextEnabled,
+      },
+      updatedAt: new Date().toISOString(),
+    }));
+  };
+
+  const handleSelectGoogleTaskList = async (listId: string) => {
+    const selected = googleTaskLists.find((l) => l.id === listId);
+    await onUpdatePayload((prev) => ({
+      ...prev,
+      googleSyncConfig: {
+        enabled: prev.googleSyncConfig?.enabled ?? true,
+        ...prev.googleSyncConfig,
+        taskListId: listId,
+        taskListTitle: selected?.title ?? listId,
+      },
+      updatedAt: new Date().toISOString(),
+    }));
+  };
+
+  const handleAddQuickDailyTodo = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const title = quickDailyTodoTitle.trim();
+    if (!title) return;
+    const now = new Date().toISOString();
+    const newTask: ActionTask = {
+      id: `task-${Date.now()}`,
+      title,
+      phase: 'Daily Focus',
+      priority: 'medium',
+      estimatedTime: '30 mins',
+      howToSteps: ['Added directly from Daily Focus.'],
+      workaroundNote: '',
+      completed: false,
+      dailyFocus: true,
+      source: 'custom',
+    };
+
+    const existingInbox = payload.challenges.find((c) => c.id === 'daily-focus-custom');
+    if (existingInbox) {
+      await replaceChallenge({
+        ...existingInbox,
+        tasks: [...existingInbox.tasks, newTask],
+        updatedAt: now,
+      });
+    } else {
+      await replaceChallenge({
+        id: 'daily-focus-custom',
+        title: 'Daily Focus To-Dos',
+        initialContext: 'Direct Daily Focus tasks created inside Fresh Breath.',
+        kind: 'daily',
+        stage: 'blueprint',
+        bubbles: [],
+        escalationHistory: [],
+        proposedPaths: [],
+        tasks: [newTask],
+        createdAt: now,
+        updatedAt: now,
+      });
+    }
+    setLockedThreadIds((prev) => prev.filter((id) => id !== 'daily-focus-custom'));
+    setQuickDailyTodoTitle('');
+  };
+
+  const handlePrepareGoogleTasksSync = async () => {
+    if (!googleAccessToken) {
+      setGoogleSyncError('Sign in with Google first to sync with Google Tasks.');
+      return;
+    }
+    setPreparingGoogleSync(true);
+    setGoogleSyncError(null);
+    setGoogleSyncNotice(null);
+    try {
+      let activeListId = payload.googleSyncConfig?.taskListId;
+      let activeListTitle = payload.googleSyncConfig?.taskListTitle;
+      if (!activeListId) {
+        const lists = googleTaskLists.length > 0 ? googleTaskLists : await fetchGoogleTaskLists(googleAccessToken);
+        if (lists.length > 0) {
+          setGoogleTaskLists(lists);
+          activeListId = lists[0].id;
+          activeListTitle = lists[0].title;
+        } else {
+          activeListId = '@default';
+          activeListTitle = 'My Tasks';
+        }
+      }
+      const remoteTasks = await fetchGoogleTasksInList(googleAccessToken, activeListId);
+      const plan = buildGoogleTasksSyncPlan({
+        challenges: payload.challenges,
+        lockedThreadIds,
+        remoteTasks,
+        taskListId: activeListId,
+        taskListTitle: activeListTitle || 'My Tasks',
+      });
+      if (plan.outboundChanges.length === 0 && plan.inboundAdditions.length === 0) {
+        setGoogleSyncNotice(
+          `Already in sync with "${plan.taskListTitle}" (${plan.remoteCount} task(s) checked).`,
+        );
+        return;
+      }
+      setGoogleSyncPlan(plan);
+    } catch (err) {
+      if (err instanceof GoogleTasksAuthError) {
+        clearCachedGoogleAccessToken();
+        setGoogleAccessToken(null);
+        setGoogleSyncError('Google session expired. Click Sign in with Google again to authorize sync.');
+      } else {
+        setGoogleSyncError(err instanceof Error ? err.message : 'Failed to fetch tasks from Google Tasks.');
+      }
+    } finally {
+      setPreparingGoogleSync(false);
+    }
+  };
+
+  const handleConfirmGoogleTasksSync = async (finalPlan: {
+    outbound: OutboundGoogleTaskChange[];
+    inbound: InboundGoogleTaskAddition[];
+  }) => {
+    if (!googleAccessToken || !googleSyncPlan) return;
+    setExecutingGoogleSync(true);
+    setGoogleSyncError(null);
+    const listId = googleSyncPlan.taskListId;
+    const syncedAt = new Date().toISOString();
+
+    try {
+      const selectedOutbound = finalPlan.outbound.filter(
+        (item) => item.includeItem && item.outboundTitle.trim().length > 0,
+      );
+      const selectedInbound = finalPlan.inbound.filter((item) => item.includeItem);
+
+      const createdOrUpdatedLinks = new Map<string, string>();
+      for (const outItem of selectedOutbound) {
+        if (outItem.operation === 'create') {
+          const created = await createGoogleTask(googleAccessToken, listId, {
+            title: outItem.outboundTitle.trim(),
+            status: outItem.completed ? 'completed' : 'needsAction',
+          });
+          createdOrUpdatedLinks.set(outItem.taskId, created.id);
+        } else if (outItem.googleTaskId) {
+          const updated = await updateGoogleTask(
+            googleAccessToken,
+            listId,
+            outItem.googleTaskId,
+            {
+              title: outItem.outboundTitle.trim(),
+              status: outItem.completed ? 'completed' : 'needsAction',
+              completed: outItem.completed ? syncedAt : null,
+            },
+          );
+          createdOrUpdatedLinks.set(outItem.taskId, updated.id);
+        }
+      }
+
+      const importedTasks = selectedInbound.map((inItem) =>
+        buildImportedGoogleActionTask(inItem, listId),
+      );
+
+      await onUpdatePayload((prev) => {
+        const nextChallenges = prev.challenges.map((ch) => ({
+          ...ch,
+          tasks: ch.tasks.map((task) => {
+            const linkedGoogleId = createdOrUpdatedLinks.get(task.id);
+            if (!linkedGoogleId) return task;
+            return {
+              ...task,
+              googleTaskId: linkedGoogleId,
+              googleTaskListId: listId,
+              googleSyncedAt: syncedAt,
+            };
+          }),
+        }));
+
+        if (importedTasks.length > 0) {
+          const inboxIdx = nextChallenges.findIndex((c) => c.id === 'google-tasks-inbox');
+          if (inboxIdx >= 0) {
+            const existing = nextChallenges[inboxIdx];
+            const existingGoogleIds = new Set(
+              existing.tasks.map((t) => t.googleTaskId).filter(Boolean),
+            );
+            const dedupedNew = importedTasks.filter(
+              (t) => !t.googleTaskId || !existingGoogleIds.has(t.googleTaskId),
+            );
+            nextChallenges[inboxIdx] = {
+              ...existing,
+              tasks: [...existing.tasks, ...dedupedNew],
+              updatedAt: syncedAt,
+            };
+          } else {
+            nextChallenges.unshift({
+              id: 'google-tasks-inbox',
+              title: 'Google Tasks Inbox',
+              initialContext: `Imported from Google Tasks list "${googleSyncPlan.taskListTitle}" into your encrypted vault.`,
+              kind: 'daily',
+              stage: 'blueprint',
+              bubbles: [],
+              escalationHistory: [],
+              proposedPaths: [],
+              tasks: importedTasks,
+              createdAt: syncedAt,
+              updatedAt: syncedAt,
+            });
+          }
+        }
+
+        return {
+          ...prev,
+          challenges: nextChallenges,
+          googleSyncConfig: {
+            enabled: prev.googleSyncConfig?.enabled ?? true,
+            taskListId: listId,
+            taskListTitle: googleSyncPlan.taskListTitle,
+            lastSyncedAt: syncedAt,
+            connectedEmail: googleUser?.email ?? prev.googleSyncConfig?.connectedEmail,
+          },
+          updatedAt: syncedAt,
+        };
+      });
+
+      if (importedTasks.length > 0) {
+        setLockedThreadIds((prev) => prev.filter((id) => id !== 'google-tasks-inbox'));
+      }
+
+      setGoogleSyncPlan(null);
+      setGoogleSyncNotice(
+        `Synced ${selectedOutbound.length} item(s) to Google Tasks and imported ${importedTasks.length} item(s) into Daily Focus.`,
+      );
+    } catch (err) {
+      if (err instanceof GoogleTasksAuthError) {
+        clearCachedGoogleAccessToken();
+        setGoogleAccessToken(null);
+        setGoogleSyncPlan(null);
+        setGoogleSyncError('Google session expired mid-sync. Click Sign in with Google again.');
+      } else {
+        setGoogleSyncError(err instanceof Error ? err.message : 'Google Tasks sync failed.');
+      }
+    } finally {
+      setExecutingGoogleSync(false);
+    }
   };
 
   // Load any previously offloaded encrypted pending inference prompts on login (NO auto-inference!)
@@ -362,6 +744,9 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
     setEscalationsUnlockError(null);
     setExpandedAuditIds([]);
     setLastHandoffModalRecord(null);
+    clearCachedGoogleAccessToken();
+    setGoogleAccessToken(null);
+    setGoogleSyncPlan(null);
     onLockVault();
   };
 
@@ -2860,16 +3245,121 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
 
             {view === 'daily' && (
               <div className="glass-panel rounded-2xl p-6 max-w-4xl flex flex-col gap-4">
-                <div>
-                  <h1 className="text-xl font-bold text-slate-900">Daily Focus Checklist</h1>
-                  <p className="text-xs text-slate-600 mt-0.5">
-                    Actionable events sent from your threads—complete with what to take care of, Do&apos;s, Don&apos;ts, and step-by-step how-to guides.
-                  </p>
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <h1 className="text-xl font-bold text-slate-900">Daily Focus Checklist</h1>
+                    <p className="text-xs text-slate-600 mt-0.5">
+                      Actionable events sent from your threads—complete with what to take care of, Do&apos;s, Don&apos;ts, and step-by-step how-to guides.
+                    </p>
+                  </div>
+                  {!payload.googleSyncConfig?.enabled && (
+                    <button
+                      type="button"
+                      onClick={() => navigateToView('settings')}
+                      className="text-xs font-medium text-teal-800 hover:underline cursor-pointer whitespace-nowrap shrink-0"
+                    >
+                      Enable Google Sync in Settings
+                    </button>
+                  )}
                 </div>
+
+                {/* Google Sync Prompt at the top of Daily Focus when Google Sync is enabled */}
+                {payload.googleSyncConfig?.enabled && (
+                  <div className="rounded-2xl glass-subpanel p-4 flex flex-col gap-3">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="text-sm font-bold text-slate-900">
+                          Do you want to sync with Google Tasks?
+                        </div>
+                        <div className="text-xs text-slate-600 mt-0.5">
+                          {googleAccessToken ? (
+                            <>
+                              Connected{googleUser?.email ? ` as ${googleUser.email}` : ''} · List:{' '}
+                              <span className="font-medium text-slate-800">
+                                {payload.googleSyncConfig.taskListTitle || 'My Tasks'}
+                              </span>
+                              {payload.googleSyncConfig.lastSyncedAt && (
+                                <span className="font-mono tabular-nums">
+                                  {' '}
+                                  · Last synced {new Date(payload.googleSyncConfig.lastSyncedAt).toLocaleTimeString()}
+                                </span>
+                              )}
+                            </>
+                          ) : (
+                            <span>
+                              Sign in with your Google account to review and sync sanitized Daily Focus titles with Google Tasks.
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        {googleAuthChecking ? (
+                          <div className="h-9 w-40 rounded-lg bg-white/60 animate-pulse" />
+                        ) : !googleAccessToken ? (
+                          <GoogleSignInButton
+                            onClick={() => void handleConnectGoogleAccount()}
+                            disabled={googleSigningIn}
+                            label={googleSigningIn ? 'Connecting Google...' : 'Sign in with Google'}
+                          />
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={preparingGoogleSync}
+                            onClick={() => void handlePrepareGoogleTasksSync()}
+                            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-55 rounded-lg cursor-pointer whitespace-nowrap"
+                          >
+                            <RefreshCw
+                              className={`w-3.5 h-3.5 ${preparingGoogleSync ? 'animate-spin' : ''}`}
+                              aria-hidden="true"
+                            />
+                            <span>
+                              {preparingGoogleSync ? 'Checking Google Tasks...' : 'Sync with Google Tasks'}
+                            </span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {googleSyncNotice && (
+                      <div className="text-xs font-medium text-teal-900 bg-teal-50/75 border border-teal-200/80 rounded-lg px-3 py-2">
+                        {googleSyncNotice}
+                      </div>
+                    )}
+                    {(googleSyncError || googleAuthError) && (
+                      <div className="text-xs font-medium text-red-800 bg-red-50/80 border border-red-200/80 rounded-lg px-3 py-2">
+                        {googleSyncError || googleAuthError}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Quick Daily Focus To-Do Input */}
+                <form onSubmit={handleAddQuickDailyTodo} className="flex flex-wrap items-center gap-2">
+                  <label htmlFor="quick-daily-todo" className="sr-only">
+                    Add a Daily Focus to-do
+                  </label>
+                  <input
+                    id="quick-daily-todo"
+                    type="text"
+                    value={quickDailyTodoTitle}
+                    onChange={(e) => setQuickDailyTodoTitle(e.target.value)}
+                    placeholder="Add a Daily Focus to-do directly..."
+                    className="flex-1 min-w-[220px] rounded-xl glass-input px-3.5 py-2 text-xs"
+                  />
+                  <button
+                    type="submit"
+                    disabled={!quickDailyTodoTitle.trim()}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-teal-900 bg-teal-50/85 hover:bg-teal-100/90 border border-teal-200/80 disabled:opacity-45 rounded-xl cursor-pointer whitespace-nowrap"
+                  >
+                    <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Add To-Do</span>
+                  </button>
+                </form>
 
                 {allDailyTasks.length === 0 ? (
                   <div className="py-10 text-center text-sm text-slate-600">
-                    No events pinned to Daily Focus yet. Open a thread, generate Daily Focus Events, and click Go to Daily Focus.
+                    No events pinned to Daily Focus yet. Add a to-do above, sync from Google Tasks, or open a thread and send Daily Focus events here.
                   </div>
                 ) : (
                   <div className="divide-y divide-white/60 glass-subpanel rounded-2xl">
@@ -2919,6 +3409,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                                 <div className="text-xs text-slate-500 mt-0.5 font-mono tabular-nums">
                                   {challenge.title}
                                   {task.eventWhen ? ` · ${task.eventWhen}` : ''} · {task.estimatedTime} · {task.priority}
+                                  {task.googleTaskId ? ' · Google Tasks synced' : ''}
                                 </div>
                               </div>
                             </div>
@@ -4396,6 +4887,148 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                     </button>
                   </div>
                 </form>
+
+                {/* Settings > Google Sync (Phase 1 Connection & Phase 2 Google Tasks Target) */}
+                <div className="glass-panel rounded-2xl p-6 flex flex-col gap-4">
+                  <div className="flex flex-wrap items-start justify-between gap-4">
+                    <div>
+                      <h2 className="text-lg font-bold text-slate-900">
+                        Google Sync (Google Tasks)
+                      </h2>
+                      <p className="text-xs text-slate-600 mt-1 leading-relaxed">
+                        Connect your Google account so Daily Focus can prompt to push sanitized to-do titles and pull Google Tasks back into your encrypted vault—always after your explicit review.
+                      </p>
+                    </div>
+
+                    <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-800 cursor-pointer select-none whitespace-nowrap shrink-0">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(payload.googleSyncConfig?.enabled)}
+                        onChange={(e) => void handleToggleGoogleSyncEnabled(e.target.checked)}
+                        className="rounded border-slate-300 text-teal-700"
+                      />
+                      <span>Enable Google Sync</span>
+                    </label>
+                  </div>
+
+                  {/* Clean unboxed connection status */}
+                  <div className="text-xs text-slate-600 flex flex-wrap items-center gap-2">
+                    <span className="font-semibold text-slate-900">
+                      {googleAccessToken
+                        ? `Connected${googleUser?.email ? ` (${googleUser.email})` : ''}`
+                        : googleUser?.email || payload.googleSyncConfig?.connectedEmail
+                          ? `Session locked on reload (${googleUser?.email || payload.googleSyncConfig?.connectedEmail})`
+                          : 'Not connected'}
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span>
+                      Daily Focus Prompt:{' '}
+                      {payload.googleSyncConfig?.enabled ? 'Enabled' : 'Disabled'}
+                    </span>
+                    {payload.googleSyncConfig?.taskListTitle && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span>Target List: {payload.googleSyncConfig.taskListTitle}</span>
+                      </>
+                    )}
+                  </div>
+
+                  {googleAuthChecking ? (
+                    <div className="h-12 rounded-xl glass-subpanel animate-pulse" />
+                  ) : !googleAccessToken ? (
+                    <div className="rounded-xl glass-subpanel p-4 flex flex-wrap items-center justify-between gap-4">
+                      <div className="text-xs text-slate-700 leading-relaxed max-w-md">
+                        Sign into Google with permission to view and sync your Google Tasks lists. Access permission stays strictly in browser memory for this session.
+                      </div>
+                      <GoogleSignInButton
+                        onClick={() => void handleConnectGoogleAccount()}
+                        disabled={googleSigningIn}
+                        label={googleSigningIn ? 'Connecting Google...' : 'Sign in with Google'}
+                      />
+                    </div>
+                  ) : (
+                    <div className="rounded-xl glass-subpanel p-4 flex flex-col gap-3">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="flex flex-col gap-1 min-w-0">
+                          <label
+                            htmlFor="google-task-list-select"
+                            className="text-xs font-semibold text-slate-800"
+                          >
+                            Target Google Tasks List
+                          </label>
+                          {loadingGoogleLists ? (
+                            <div className="h-9 w-64 rounded-lg bg-white/70 animate-pulse" />
+                          ) : (
+                            <select
+                              id="google-task-list-select"
+                              value={payload.googleSyncConfig?.taskListId || googleTaskLists[0]?.id || '@default'}
+                              onChange={(e) => void handleSelectGoogleTaskList(e.target.value)}
+                              className="rounded-xl glass-input px-3 py-2 text-xs min-w-[240px]"
+                            >
+                              {googleTaskLists.length === 0 ? (
+                                <option value="@default">My Tasks (Default)</option>
+                              ) : (
+                                googleTaskLists.map((list) => (
+                                  <option key={list.id} value={list.id}>
+                                    {list.title}
+                                  </option>
+                                ))
+                              )}
+                            </select>
+                          )}
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={loadingGoogleLists}
+                            onClick={() => void loadGoogleTaskListsWithToken(googleAccessToken)}
+                            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 glass-subpanel hover:bg-white/85 rounded-lg cursor-pointer whitespace-nowrap"
+                          >
+                            <RefreshCw
+                              className={`w-3.5 h-3.5 ${loadingGoogleLists ? 'animate-spin' : ''}`}
+                              aria-hidden="true"
+                            />
+                            <span>Refresh Lists</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => navigateToView('daily')}
+                            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-teal-900 bg-teal-50/85 hover:bg-teal-100/90 border border-teal-200/80 rounded-lg cursor-pointer whitespace-nowrap"
+                          >
+                            <CalendarCheck className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>Open Daily Focus</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleDisconnectGoogleAccount()}
+                            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-red-800 bg-red-50/75 hover:bg-red-100/85 border border-red-200/80 rounded-lg cursor-pointer whitespace-nowrap"
+                          >
+                            <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>Disconnect</span>
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {googleSyncNotice && (
+                    <div className="rounded-xl bg-teal-50/75 border border-teal-200/80 px-3.5 py-2 text-xs font-medium text-teal-950">
+                      {googleSyncNotice}
+                    </div>
+                  )}
+
+                  {googleAuthError && (
+                    <div className="rounded-xl bg-red-50/80 border border-red-200/80 px-3.5 py-2 text-xs font-medium text-red-800">
+                      {googleAuthError}
+                    </div>
+                  )}
+
+                  <div className="rounded-xl bg-white/55 border border-white/75 p-3.5 text-xs text-slate-700 leading-relaxed">
+                    <span className="font-semibold text-slate-900">Encryption &amp; Middleman Protection Note: </span>
+                    All Google Tasks sync requests run over HTTPS directly from your browser so network middlemen cannot inspect them. Because the Google Tasks app cannot decrypt custom AES-256-GCM files natively, Fresh Breath sends only sanitized task titles and checkboxes (never your private how-to steps, Do&apos;s/Don&apos;ts, or vault answers), while storing everything imported back inside your encrypted Fresh Breath vault.
+                  </div>
+                </div>
               </div>
               );
             })()}
@@ -4530,6 +5163,20 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
             </div>
           </div>
         </div>
+      )}
+
+      {/* Google Tasks Sync Confirmation Modal */}
+      {googleSyncPlan && (
+        <GoogleTasksSyncModal
+          plan={googleSyncPlan}
+          syncing={executingGoogleSync}
+          error={googleSyncError}
+          onCancel={() => {
+            setGoogleSyncPlan(null);
+            setGoogleSyncError(null);
+          }}
+          onConfirm={handleConfirmGoogleTasksSync}
+        />
       )}
 
       {/* Authenticator Sensitive Mode Unlock Modal */}

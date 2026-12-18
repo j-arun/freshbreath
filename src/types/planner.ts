@@ -58,6 +58,10 @@ export interface ActionTask {
   workaroundNote: string;
   completed: boolean;
   dailyFocus: boolean;
+  googleTaskId?: string;
+  googleTaskListId?: string;
+  googleSyncedAt?: string;
+  source?: 'thread' | 'custom' | 'google_tasks';
 }
 
 export interface GroundingLink {
@@ -173,5 +177,12 @@ export interface EncryptedVaultPayload {
   localLlmConfig: LocalLlmConfig;
   fableConfig?: FableConfig;
   outboundProviders?: OutboundProvidersConfig;
+  googleSyncConfig?: {
+    enabled: boolean;
+    taskListId?: string;
+    taskListTitle?: string;
+    lastSyncedAt?: string;
+    connectedEmail?: string;
+  };
   updatedAt: string;
 }
