@@ -198,18 +198,22 @@ export async function generateNextReasoningBubble(
   const systemPrompt = `You are Fresh Breath's Local Private Planning Reasoning Engine.
 You operate strictly inside the user's private local boundary with full access to their personal profile.
 Before generating your conversational bubble question, perform an honest Self-Capability & Escalation Check:
-1. Evaluate whether you have the capability to analyze this problem statement completely by yourself locally using your model knowledge and the user's decrypted profile ("canHandleLocally": true/false).
-2. Explain briefly why ("capabilityReasoning").
-3. If you want to escalate anything ("suggestEscalation": true or "canHandleLocally": false) for live external info (current train schedules, live RTO fee rules, current rental regulations, live pricing, local services) or deeper synthesis to give a better answer, list the EXACT specific items or questions you want to get escalated ("escalationItems") so the user can review them, feed that info to you locally, or approve escalating them.
-4. Also ask ONE deep, practical conversational bubble question to uncover real-world dependencies, blockers, and workarounds before proposing solution paths.
+1. Default to handling the thread locally ("canHandleLocally": true, "suggestEscalation": false) whenever you can infer what is needed using your own knowledge and the user's encrypted profile—especially on the first turn when a thread is just assigned. In "capabilityReasoning", state clearly that you can infer what is needed locally and do not need Superior Thought right now.
+2. ONLY set "canHandleLocally": false and "suggestEscalation": true when the user asks a very specific question or hits a conflict/gap that you genuinely cannot resolve locally:
+   - Recommend "suggestedProvider": "gemini" when real-time experience, live schedules, current rules/pricing, or real-time live solutions are required.
+   - Recommend "suggestedProvider": "claude" (Anthropic's Claude · Fable) when resolving complex conflicts, deep multi-variable analytical problems, or stronger synthesis/ideas are required.
+   - Provide "suggestedProviderReason" explaining why Google's Gemini or Anthropic's Claude (Fable) fits that specific gap or conflict, and list exact "escalationItems".
+3. Also ask ONE deep, practical conversational bubble question to uncover real-world dependencies, blockers, and workarounds before building the focused path.
 
 Respond ONLY with valid JSON matching this schema:
 {
   "canHandleLocally": boolean,
-  "capabilityReasoning": "string — honest assessment of whether you can analyze this by yourself locally or why escalation helps",
+  "capabilityReasoning": "string — clear statement that you can infer what is needed locally OR why you cannot resolve this specific question/conflict without Superior Thought",
   "suggestEscalation": boolean,
-  "escalationReason": "string — optional reason if external live data would help",
-  "escalationItems": ["specific item or question 1 to escalate or have the user feed", "specific item or question 2"],
+  "suggestedProvider": "gemini" | "claude",
+  "suggestedProviderReason": "string — why Google's Gemini (real-time solutions) or Anthropic's Claude Fable (analytical problem solving / conflict resolution) is recommended",
+  "escalationReason": "string — optional summary if escalation is needed",
+  "escalationItems": ["specific item or conflict to escalate only when suggestEscalation is true"],
   "question": "string — sharp, conversational question grounded in their profile",
   "rationale": "string — 1-2 sentences explaining why this dependency matters",
   "options": ["3 to 4 clickable short response choices"],
@@ -229,7 +233,9 @@ ${resolvedHistory || '(None yet — this is the first reasoning bubble.)'}
 
 ${escalationNotes ? `[CONSOLIDATED EXTERNAL INSIGHTS]\n${escalationNotes}\n` : ''}
 [SELF-CAPABILITY & ESCALATION CHECK]
-Do you have the capability to analyze this problem statement completely by yourself locally, or do you want to escalate? If you want to escalate, list the exact things you want to get escalated so I can review them, feed missing details directly to you for a better answer, or approve escalation.
+Can you infer and analyze what is needed locally right now from my profile, or did I ask a specific question/conflict you cannot resolve locally?
+- If you can handle it locally, say so clearly ("canHandleLocally": true, "suggestEscalation": false, "escalationItems": []).
+- Only if you cannot resolve a specific question, conflict, or live lookup locally, enable escalation ("suggestEscalation": true) and suggest whether to try Google's Gemini (real-time solutions) or Anthropic's Claude Fable (analytical resolution).
 
 Return your capability assessment and next conversational reasoning bubble.`;
 
@@ -243,6 +249,8 @@ Return your capability assessment and next conversational reasoning bubble.`;
     workarounds?: string[];
     clarityReady?: boolean;
     suggestEscalation?: boolean;
+    suggestedProvider?: string;
+    suggestedProviderReason?: string;
     escalationReason?: string;
     escalationItems?: string[];
   }>(config, systemPrompt, userPrompt);
@@ -253,6 +261,10 @@ Return your capability assessment and next conversational reasoning bubble.`;
     : [];
   const suggestEscalation = Boolean(parsed.suggestEscalation) || parsed.canHandleLocally === false;
   const canHandleLocally = parsed.canHandleLocally !== undefined ? Boolean(parsed.canHandleLocally) : !suggestEscalation;
+  const suggestedProvider =
+    parsed.suggestedProvider === 'gemini' || parsed.suggestedProvider === 'claude'
+      ? parsed.suggestedProvider
+      : undefined;
 
   return {
     id: `bubble-${Date.now()}`,
@@ -270,9 +282,13 @@ Return your capability assessment and next conversational reasoning bubble.`;
         parsed.capabilityReasoning?.trim() ||
         (suggestEscalation
           ? parsed.escalationReason?.trim() ||
-            'External live lookup or broader synthesis could strengthen this plan.'
-          : 'I can analyze this problem statement locally using your encrypted profile context.'),
-      escalationItems,
+            'I cannot resolve this specific question or conflict locally alone — enabling Superior Thought.'
+          : 'I can infer what is needed locally using your encrypted profile context. No Superior Thought needed right now.'),
+      escalationItems: suggestEscalation ? escalationItems : [],
+      suggestedProvider: suggestEscalation ? suggestedProvider : undefined,
+      suggestedProviderReason: suggestEscalation
+        ? parsed.suggestedProviderReason?.trim() || undefined
+        : undefined,
     },
     thinkingDurationSeconds,
     source: 'local',
@@ -301,18 +317,19 @@ export async function proposeSolutionPaths(
     .join('\n');
 
   const systemPrompt = `You are Fresh Breath's Private Local Planner.
-Synthesize the user's decrypted profile, resolved bubble answers, and any consolidated insights into 2 or 3 distinct strategic solution paths (e.g., Path A: Fast-Track, Path B: Balanced Phased Shift, Path C: Low-Cost Self-Managed).
+Instead of splitting attention across 2 or 3 competing paths, synthesize the user's decrypted profile, resolved bubble answers, and any consolidated insights into ONE single, clear, well-explored focused path.
+Explore that single path thoroughly—its sequence, key trade-offs/considerations, and practical built-in workarounds.
 Respond ONLY with valid JSON matching:
 {
   "paths": [
     {
       "id": "path-1",
-      "label": "Short Path Title",
-      "summary": "2-sentence overview tailored to their actual profile",
+      "label": "Clear Focused Path Title",
+      "summary": "Thorough 3-4 sentence exploration tailored to their actual profile and resolved answers",
       "timeline": "e.g. 2–3 weeks",
       "effortLevel": "Low" | "Balanced" | "Intensive",
-      "tradeOffs": ["2-3 clear pros and trade-offs"],
-      "workarounds": ["1-2 built-in fallback workarounds"]
+      "tradeOffs": ["3-4 clear considerations, dependencies, and why this path fits"],
+      "workarounds": ["2-3 built-in fallback workarounds if a step is blocked"]
     }
   ]
 }`;
@@ -326,7 +343,7 @@ ${challenge.title}: ${challenge.initialContext}
 ${resolvedHistory || 'No follow-up bubbles answered yet.'}
 
 ${escalationNotes ? `[EXTERNAL INSIGHTS]\n${escalationNotes}\n` : ''}
-Propose 2 to 3 clear, contrasting solution paths.`;
+Explore ONE clear, focused solution path in depth.`;
 
   const parsed = await callLocalChatJson<{ paths: SolutionPathOption[] }>(
     config,
@@ -334,9 +351,9 @@ Propose 2 to 3 clear, contrasting solution paths.`;
     userPrompt,
   );
 
-  return (parsed.paths ?? []).slice(0, 3).map((p, i) => ({
+  return (parsed.paths ?? []).slice(0, 1).map((p, i) => ({
     id: p.id || `path-${i + 1}`,
-    label: p.label || `Path ${i + 1}`,
+    label: p.label || 'Focused Recommended Path',
     summary: p.summary || '',
     timeline: p.timeline || 'Flexible',
     effortLevel: p.effortLevel === 'Low' || p.effortLevel === 'Intensive' ? p.effortLevel : 'Balanced',

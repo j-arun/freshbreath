@@ -50,6 +50,8 @@ interface EscalationGateModalProps {
   sessionProviderKeys?: Partial<Record<OutboundProviderId, string>>;
   initialGoalNote?: string;
   initialPreparedDraft?: PreparedEscalationDraft | null;
+  initialSuggestedProvider?: OutboundProviderId;
+  initialSuggestedReason?: string;
   onClose: () => void;
   onConsolidate: (record: EscalationRecord) => Promise<void>;
 }
@@ -68,6 +70,8 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
   sessionProviderKeys = {},
   initialGoalNote = '',
   initialPreparedDraft = null,
+  initialSuggestedProvider,
+  initialSuggestedReason,
   onClose,
   onConsolidate,
 }) => {
@@ -75,7 +79,7 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
     initialPreparedDraft ? 'review' : 'preparing',
   );
   const [selectedProvider, setSelectedProvider] = useState<OutboundProviderId>(
-    outboundProviders.activeProvider || 'gemini',
+    initialSuggestedProvider || outboundProviders.activeProvider || 'gemini',
   );
   const [goalNote, setGoalNote] = useState(initialGoalNote);
   const [whyEscalate, setWhyEscalate] = useState(initialPreparedDraft?.whyEscalate ?? '');
@@ -102,7 +106,7 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
   const [responseText, setResponseText] = useState('');
   const [groundingLinks, setGroundingLinks] = useState<GroundingLink[]>([]);
   const [lastUsedProvider, setLastUsedProvider] = useState<OutboundProviderId>(
-    outboundProviders.activeProvider || 'gemini',
+    initialSuggestedProvider || outboundProviders.activeProvider || 'gemini',
   );
 
   const [busy, setBusy] = useState(!initialPreparedDraft);
@@ -307,7 +311,7 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
                 Secondary Outbound Escalation Gate · Review &amp; Passphrase Key Required
               </h2>
               <p className="text-xs text-amber-900">
-                Nothing leaves your Private Local LLM automatically. Choose Google&apos;s Gemini or Anthropic&apos;s Claude (Fabable), review the exact prompt, and unlock with your passphrase key.
+                Nothing leaves your Private Local LLM automatically. Choose Google&apos;s Gemini or Anthropic&apos;s Claude (Fable), review the exact prompt, and unlock with your passphrase key.
               </p>
             </div>
           </div>
@@ -496,6 +500,18 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
                     {activeMeta.adapterLabel}
                   </span>
                 </div>
+
+                {(initialSuggestedProvider || initialSuggestedReason) && (
+                  <div className="rounded-lg border border-teal-300/80 bg-teal-50/75 px-3 py-2 text-xs text-teal-950 leading-relaxed">
+                    <span className="font-semibold">
+                      Private LLM Suggestion:{' '}
+                      {initialSuggestedProvider
+                        ? `Try ${OUTBOUND_PROVIDER_CATALOG[initialSuggestedProvider].name}`
+                        : 'Select Best-Fit Outbound Provider'}
+                    </span>
+                    {initialSuggestedReason ? ` — ${initialSuggestedReason}` : ''}
+                  </div>
+                )}
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   {OUTBOUND_PROVIDER_ORDER.map((id) => {

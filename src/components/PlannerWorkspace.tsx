@@ -140,6 +140,8 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
   const [escalationModalState, setEscalationModalState] = useState<{
     goalNote: string;
     preparedDraft?: PreparedEscalationDraft | null;
+    suggestedProvider?: OutboundProviderId;
+    suggestedReason?: string;
   } | null>(null);
   const [preparedDrafts, setPreparedDrafts] = useState<Record<string, PreparedEscalationDraft>>({});
   const [preparingDraftKey, setPreparingDraftKey] = useState<string | null>(null);
@@ -400,7 +402,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
         updatedAt: new Date().toISOString(),
       });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not generate 2/3-way paths locally.');
+      setError(err instanceof Error ? err.message : 'Could not generate focused path locally.');
     } finally {
       setThinking(false);
     }
@@ -794,19 +796,14 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
     activeChallenge && activeBubble && activeBubbleNeedsEscalation
       ? `${activeChallenge.id}::${activeChallenge.updatedAt}::${activeBubble.id}::${bubbleEscalationNote}::${draftEnvKey}`
       : '';
-  const generalDraftCacheKey = activeChallenge
-    ? `${activeChallenge.id}::${activeChallenge.updatedAt}::general::${draftEnvKey}`
-    : '';
-
   const targetPreDraftKey =
     view === 'challenges' && !creatingNew && activeChallenge && !isActiveThreadLocked
-      ? bubbleDraftCacheKey || generalDraftCacheKey
+      ? bubbleDraftCacheKey
       : '';
   const targetPreDraftNote = bubbleDraftCacheKey ? bubbleEscalationNote : '';
 
   const preparedBubbleDraft = bubbleDraftCacheKey ? preparedDrafts[bubbleDraftCacheKey] ?? null : null;
   const isBubbleDraftReady = Boolean(preparedBubbleDraft);
-  const preparedGeneralDraft = generalDraftCacheKey ? preparedDrafts[generalDraftCacheKey] ?? null : null;
   const draftPrepSeconds = useElapsedSeconds(Boolean(preparingDraftKey));
 
   useEffect(() => {
@@ -1007,7 +1004,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                                   ch.stage === 'discovering'
                                     ? `${ch.bubbles.filter((b) => b.resolved).length} bubbles`
                                     : ch.stage === 'choosing_path'
-                                      ? `${ch.proposedPaths.length} paths`
+                                      ? 'Focused path'
                                       : `${ch.tasks.filter((t) => t.completed).length}/${ch.tasks.length} tasks`
                                 }`}
                           </div>
@@ -1314,19 +1311,24 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setEscalationModalState({
-                            goalNote: '',
-                            preparedDraft: preparedGeneralDraft,
-                          })
-                        }
-                        className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-amber-900 bg-amber-50/80 backdrop-blur-sm hover:bg-amber-100/85 border border-amber-200/80 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
-                      >
-                        <AlertTriangle className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>Escalate to Superior Thought</span>
-                      </button>
+                      {(activeBubbleNeedsEscalation || activeChallenge.escalationHistory.length > 0) && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setEscalationModalState({
+                              goalNote: activeBubbleNeedsEscalation ? bubbleEscalationNote : '',
+                              preparedDraft: activeBubbleNeedsEscalation ? preparedBubbleDraft : null,
+                              suggestedProvider: activeBubble?.capabilityAssessment?.suggestedProvider,
+                              suggestedReason:
+                                activeBubble?.capabilityAssessment?.suggestedProviderReason,
+                            })
+                          }
+                          className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-amber-900 bg-amber-50/80 backdrop-blur-sm hover:bg-amber-100/85 border border-amber-200/80 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+                        >
+                          <AlertTriangle className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>Escalate to Superior Thought</span>
+                        </button>
+                      )}
                       <button
                         type="button"
                         disabled={thinking}
@@ -1334,7 +1336,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                         className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-teal-900 bg-teal-50/80 backdrop-blur-sm hover:bg-teal-100/85 border border-teal-200/80 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
                       >
                         <GitBranch className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>Propose 2/3-Way Paths</span>
+                        <span>Explore Focused Path</span>
                       </button>
                       <button
                         type="button"
@@ -1525,24 +1527,37 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                               ) : (
                                 <ShieldCheck className="w-4 h-4 text-teal-800 shrink-0 mt-0.5" aria-hidden="true" />
                               )}
-                              <div>
-                                <div
-                                  className={`font-semibold ${
-                                    needsEscalation ? 'text-amber-950' : 'text-teal-950'
-                                  }`}
-                                >
-                                  {needsEscalation
-                                    ? 'Local Capability Check: Escalation Recommended (or Feed Info Locally)'
-                                    : 'Local Capability Check: Can Analyze Locally'}
+                                <div>
+                                  <div
+                                    className={`font-semibold ${
+                                      needsEscalation ? 'text-amber-950' : 'text-teal-950'
+                                    }`}
+                                  >
+                                    {needsEscalation
+                                      ? 'Local Capability Check: Superior Thought Enabled (or Feed Info Locally)'
+                                      : 'Local Capability Check: Handled Locally — No Superior Thought Needed'}
+                                  </div>
+                                  <p
+                                    className={`mt-0.5 leading-relaxed ${
+                                      needsEscalation ? 'text-amber-900' : 'text-teal-900'
+                                    }`}
+                                  >
+                                    {summaryText}
+                                  </p>
+                                  {needsEscalation && (cap?.suggestedProvider || cap?.suggestedProviderReason) && (
+                                    <div className="mt-1.5 text-[11px] font-medium text-amber-950 bg-white/70 border border-amber-200/80 rounded-lg px-2.5 py-1.5">
+                                      <span className="font-semibold">
+                                        Suggested Provider:{' '}
+                                        {cap?.suggestedProvider
+                                          ? OUTBOUND_PROVIDER_CATALOG[cap.suggestedProvider].name
+                                          : 'Choose best fit'}
+                                      </span>
+                                      {cap?.suggestedProviderReason
+                                        ? ` — ${cap.suggestedProviderReason}`
+                                        : ''}
+                                    </div>
+                                  )}
                                 </div>
-                                <p
-                                  className={`mt-0.5 leading-relaxed ${
-                                    needsEscalation ? 'text-amber-900' : 'text-teal-900'
-                                  }`}
-                                >
-                                  {summaryText}
-                                </p>
-                              </div>
                             </div>
                           </div>
 
@@ -1632,6 +1647,8 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                                     setEscalationModalState({
                                       goalNote: bubbleEscalationNote,
                                       preparedDraft: preparedBubbleDraft,
+                                      suggestedProvider: cap?.suggestedProvider,
+                                      suggestedReason: cap?.suggestedProviderReason,
                                     });
                                   }}
                                   className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-amber-700 hover:bg-amber-800 disabled:opacity-50 disabled:cursor-not-allowed rounded-md whitespace-nowrap cursor-pointer"
@@ -1670,7 +1687,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                           onClick={handleProposePaths}
                           className="text-xs font-medium text-teal-800 hover:underline cursor-pointer"
                         >
-                          Path is clear — propose 2 or 3 solution paths now
+                          Path is clear — explore the focused path now
                         </button>
                         <button
                           type="button"
@@ -1706,16 +1723,16 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                   </div>
                 )}
 
-                {/* 2-Way / 3-Way Solution Path Selection */}
+                {/* Single Focused Solution Path Exploration */}
                 {activeChallenge.stage === 'choosing_path' && (
                   <div className="flex flex-col gap-4">
-                    <div className="glass-panel rounded-2xl px-5 py-4 flex items-center justify-between">
+                    <div className="glass-panel rounded-2xl px-5 py-4 flex items-center justify-between gap-4">
                       <div>
                         <h2 className="text-lg font-bold text-slate-900">
-                          Proposed 2-Way / 3-Way Solution Paths
+                          Focused Solution Path
                         </h2>
                         <p className="text-xs text-slate-600">
-                          Compare trade-offs and choose one path to expand into step-by-step &ldquo;how to do it&rdquo; tasks.
+                          Explore this single tailored path in detail—its timeline, key considerations, and built-in workarounds—before expanding into step-by-step &ldquo;how to do it&rdquo; tasks.
                         </p>
                       </div>
                       <button
@@ -1723,60 +1740,64 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                         onClick={() =>
                           replaceChallenge({ ...activeChallenge, stage: 'discovering' })
                         }
-                        className="text-xs font-medium text-slate-700 hover:text-slate-900 cursor-pointer"
+                        className="text-xs font-medium text-slate-700 hover:text-slate-900 cursor-pointer shrink-0"
                       >
                         Back to Bubbles
                       </button>
                     </div>
 
-                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                      {activeChallenge.proposedPaths.map((path) => (
+                    <div className="grid grid-cols-1 gap-4">
+                      {activeChallenge.proposedPaths.slice(0, 1).map((path) => (
                         <div
                           key={path.id}
-                          className="glass-panel rounded-2xl p-5 flex flex-col justify-between gap-4"
+                          className="glass-panel rounded-2xl p-6 flex flex-col justify-between gap-4"
                         >
-                          <div className="flex flex-col gap-2.5">
+                          <div className="flex flex-col gap-3">
                             <div className="text-xs font-mono text-slate-600">
                               {path.timeline} · {path.effortLevel} effort
                             </div>
                             <h3 className="text-base font-bold text-slate-900">{path.label}</h3>
-                            <p className="text-xs text-slate-600 leading-relaxed">{path.summary}</p>
+                            <p className="text-sm text-slate-700 leading-relaxed">{path.summary}</p>
 
-                            {path.tradeOffs.length > 0 && (
-                              <div className="pt-2 border-t border-white/60">
-                                <div className="text-[11px] font-semibold text-slate-700 mb-1">
-                                  Trade-offs
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2 border-t border-white/60">
+                              {path.tradeOffs.length > 0 && (
+                                <div>
+                                  <div className="text-[11px] font-semibold text-slate-700 mb-1.5">
+                                    Key Considerations &amp; Dependencies
+                                  </div>
+                                  <ul className="text-xs text-slate-600 space-y-1.5 leading-relaxed">
+                                    {path.tradeOffs.map((t, i) => (
+                                      <li key={i}>· {t}</li>
+                                    ))}
+                                  </ul>
                                 </div>
-                                <ul className="text-xs text-slate-600 space-y-1">
-                                  {path.tradeOffs.map((t, i) => (
-                                    <li key={i}>· {t}</li>
-                                  ))}
-                                </ul>
-                              </div>
-                            )}
+                              )}
 
-                            {path.workarounds.length > 0 && (
-                              <div className="pt-2 border-t border-white/60">
-                                <div className="text-[11px] font-semibold text-slate-700 mb-1">
-                                  Workarounds
+                              {path.workarounds.length > 0 && (
+                                <div>
+                                  <div className="text-[11px] font-semibold text-slate-700 mb-1.5">
+                                    Built-In Workarounds
+                                  </div>
+                                  <ul className="text-xs text-slate-600 space-y-1.5 leading-relaxed">
+                                    {path.workarounds.map((w, i) => (
+                                      <li key={i}>· {w}</li>
+                                    ))}
+                                  </ul>
                                 </div>
-                                <ul className="text-xs text-slate-600 space-y-1">
-                                  {path.workarounds.map((w, i) => (
-                                    <li key={i}>· {w}</li>
-                                  ))}
-                                </ul>
-                              </div>
-                            )}
+                              )}
+                            </div>
                           </div>
 
-                          <button
-                            type="button"
-                            disabled={thinking}
-                            onClick={() => handleSelectPathAndBuildTasks(path)}
-                            className="w-full px-3.5 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-50 rounded-lg transition-colors cursor-pointer"
-                          >
-                            {thinking ? thinkingLabel : 'Select Path & Build How-To Tasks'}
-                          </button>
+                          <div className="flex justify-end pt-1">
+                            <button
+                              type="button"
+                              disabled={thinking}
+                              onClick={() => handleSelectPathAndBuildTasks(path)}
+                              className="px-4 py-2.5 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-50 rounded-lg transition-colors cursor-pointer"
+                            >
+                              {thinking ? thinkingLabel : 'Select Path & Build How-To Tasks'}
+                            </button>
+                          </div>
                         </div>
                       ))}
                     </div>
@@ -1803,7 +1824,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                           }
                           className="text-xs font-medium text-slate-700 hover:text-slate-900 cursor-pointer"
                         >
-                          Switch Path
+                          Review Path
                         </button>
                         <button
                           type="button"
@@ -2887,7 +2908,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                         Secondary Outbound Providers
                       </h3>
                       <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">
-                        Google&apos;s Gemini and Anthropic&apos;s Claude (Fabable). Configure direct or proxy URLs so your application can connect through each adapter, and run live connection tests below with formatted output.
+                        Google&apos;s Gemini and Anthropic&apos;s Claude (Fable). Configure direct or proxy URLs so your application can connect through each adapter, and run live connection tests below with formatted output.
                       </p>
                     </div>
 
@@ -3214,6 +3235,8 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
           sessionProviderKeys={sessionProviderKeys}
           initialGoalNote={escalationModalState.goalNote}
           initialPreparedDraft={escalationModalState.preparedDraft ?? null}
+          initialSuggestedProvider={escalationModalState.suggestedProvider}
+          initialSuggestedReason={escalationModalState.suggestedReason}
           onClose={() => setEscalationModalState(null)}
           onConsolidate={handleConsolidateEscalation}
         />

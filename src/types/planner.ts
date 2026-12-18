@@ -7,6 +7,8 @@ export interface CapabilityAssessment {
   canHandleLocally: boolean;
   reasoning: string;
   escalationItems: string[];
+  suggestedProvider?: OutboundProviderId;
+  suggestedProviderReason?: string;
 }
 
 export interface ReasoningBubble {

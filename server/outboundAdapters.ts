@@ -313,7 +313,7 @@ export class GeminiInteractionsAdapter implements OutboundProviderAdapter {
 
 export class AnthropicClaudeAdapter implements OutboundProviderAdapter {
   readonly providerId = 'claude' as const;
-  readonly adapterName = 'anthropic-claude-fabable-proxy';
+  readonly adapterName = 'anthropic-claude-fable-proxy';
 
   private resolveKey(config: AdapterProviderConfig, endpointUrl: URL): string | undefined {
     const key = config.apiKey?.trim() || process.env.ANTHROPIC_API_KEY?.trim() || '';
@@ -332,7 +332,8 @@ export class AnthropicClaudeAdapter implements OutboundProviderAdapter {
 
   private resolveModel(config: AdapterProviderConfig): string {
     const raw = config.model?.trim();
-    return raw || 'fabable';
+    if (!raw || raw.toLowerCase() === 'fabable') return 'fable';
+    return raw;
   }
 
   private async invokeUpstream(
@@ -419,7 +420,7 @@ export class AnthropicClaudeAdapter implements OutboundProviderAdapter {
       const apiKey = this.resolveKey(config, url);
 
       const diagnosticPrompt =
-        `Respond in 2 concise plain-text lines confirming connectivity:\nStatus: Connected (${model})\nSummary: Anthropic Claude Fabable analytical adapter verified.`;
+        `Respond in 2 concise plain-text lines confirming connectivity:\nStatus: Connected (${model})\nSummary: Anthropic Claude Fable analytical adapter verified.`;
 
       const res = await this.invokeUpstream(url, apiKey, model, diagnosticPrompt, 96);
       const latencyMs = Date.now() - started;
@@ -447,7 +448,7 @@ export class AnthropicClaudeAdapter implements OutboundProviderAdapter {
         message: `Anthropic's Claude (${model}) adapter verified in ${latencyMs}ms.`,
         sampleOutput:
           res.text ||
-          `Status: Connected (${model})\nSummary: Anthropic Claude Fabable analytical adapter verified.`,
+          `Status: Connected (${model})\nSummary: Anthropic Claude Fable analytical adapter verified.`,
         testedAt: new Date().toISOString(),
       };
     } catch (err) {

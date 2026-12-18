@@ -40,16 +40,16 @@ export const OUTBOUND_PROVIDER_CATALOG: Record<OutboundProviderId, OutboundProvi
   claude: {
     id: 'claude',
     name: "Anthropic's Claude",
-    category: 'Fabable · Analytical Super-Thinker',
-    badge: 'Fabable Only',
+    category: 'Fable · Analytical Super-Thinker',
+    badge: 'Fable Only',
     suggestion:
-      'Anthropic Claude (Fabable) — super best thinker in solving analytical problems, connecting directly to Anthropic or through your cyber proxy endpoint.',
-    adapterLabel: 'Anthropic Claude (Fabable) Proxy / Messages Adapter',
+      'Anthropic Claude (Fable) — super best thinker in solving analytical problems, connecting directly to Anthropic or through your cyber proxy endpoint.',
+    adapterLabel: 'Anthropic Claude (Fable) Proxy / Messages Adapter',
     defaultEndpointUrl: 'https://api.anthropic.com/v1/messages',
     endpointPlaceholder: 'https://api.anthropic.com/v1/messages or your cyber proxy URL',
-    defaultModel: 'fabable',
-    recommendedModels: ['fabable'],
-    modelHint: 'Configured exclusively for Anthropic Claude Fabable (custom proxy model IDs also supported).',
+    defaultModel: 'fable',
+    recommendedModels: ['fable'],
+    modelHint: 'Configured exclusively for Anthropic Claude Fable (custom proxy model IDs also supported).',
     supportsTransientSessionKey: true,
     sessionKeyLabel: 'Anthropic / Proxy Session Key (memory-only, optional if ANTHROPIC_API_KEY is set on server)',
   },
@@ -95,6 +95,7 @@ export function normalizeOutboundProviders(
   const rawClaudeModel = existing.claude?.model?.trim() || '';
   const migratedClaudeModel =
     !rawClaudeModel ||
+    rawClaudeModel.toLowerCase() === 'fabable' ||
     rawClaudeModel.startsWith('claude-sonnet-') ||
     rawClaudeModel.startsWith('claude-3-')
       ? defaults.claude.model
@@ -131,7 +132,7 @@ export function formatProviderDisplayName(provider: string): string {
     case 'claude':
     case 'fable':
     case 'public-llama':
-      return "Anthropic's Claude · Fabable";
+      return "Anthropic's Claude · Fable";
     default:
       return provider;
   }

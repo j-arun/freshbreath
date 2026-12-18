@@ -338,7 +338,7 @@ async function startServer() {
     }
   });
 
-  // Adapter Diagnostics Endpoint — tests Google's Gemini or Anthropic's Claude (Fabable) via direct/proxy adapters
+  // Adapter Diagnostics Endpoint — tests Google's Gemini or Anthropic's Claude (Fable) via direct/proxy adapters
   app.post('/api/gateway/test-adapter', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
     try {
       const { provider, config, apiKey } = req.body ?? {};
