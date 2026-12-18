@@ -130,53 +130,86 @@ async function fetchGoogleUserInfo(accessToken: string): Promise<GoogleUserSumma
   }
 }
 
-async function loadGisScriptIfNeeded(): Promise<boolean> {
+let gisLoadPromise: Promise<{ ok: boolean; reason?: string }> | null = null;
+
+async function loadGisScriptIfNeeded(): Promise<{ ok: boolean; reason?: string }> {
   if (window.google?.accounts?.oauth2?.initTokenClient) {
-    return true;
+    return { ok: true };
   }
-  return new Promise((resolve) => {
-    const existing = document.querySelector<HTMLScriptElement>(
-      'script[src="https://accounts.googleapis.com/gsi/client"]',
+  if (gisLoadPromise) {
+    return gisLoadPromise;
+  }
+
+  gisLoadPromise = new Promise<{ ok: boolean; reason?: string }>((resolve) => {
+    // Remove any stale/failed script tag before injecting a fresh one
+    const staleScripts = document.querySelectorAll<HTMLScriptElement>(
+      'script[src^="https://accounts.googleapis.com/gsi/client"]',
     );
-    if (existing) {
-      const timeout = window.setTimeout(
-        () => resolve(Boolean(window.google?.accounts?.oauth2?.initTokenClient)),
-        4000,
-      );
-      existing.addEventListener(
-        'load',
-        () => {
-          window.clearTimeout(timeout);
-          resolve(Boolean(window.google?.accounts?.oauth2?.initTokenClient));
-        },
-        { once: true },
-      );
-      existing.addEventListener(
-        'error',
-        () => {
-          window.clearTimeout(timeout);
-          resolve(false);
-        },
-        { once: true },
-      );
-      return;
-    }
+    staleScripts.forEach((node) => node.remove());
 
     const script = document.createElement('script');
     script.src = 'https://accounts.googleapis.com/gsi/client';
     script.async = true;
-    script.defer = true;
-    const timeout = window.setTimeout(() => resolve(false), 5000);
+
+    let settled = false;
+    const finish = (result: { ok: boolean; reason?: string }) => {
+      if (settled) return;
+      settled = true;
+      window.clearInterval(pollInterval);
+      window.clearTimeout(timeout);
+      if (!result.ok) {
+        gisLoadPromise = null;
+      }
+      resolve(result);
+    };
+
+    const pollInterval = window.setInterval(() => {
+      if (window.google?.accounts?.oauth2?.initTokenClient) {
+        finish({ ok: true });
+      }
+    }, 100);
+
+    const timeout = window.setTimeout(() => {
+      if (window.google?.accounts?.oauth2?.initTokenClient) {
+        finish({ ok: true });
+      } else {
+        finish({
+          ok: false,
+          reason:
+            navigator.onLine === false
+              ? 'Your browser appears to be offline.'
+              : 'Timed out waiting for https://accounts.googleapis.com/gsi/client (check firewall, DNS, or browser tracker/ad blockers).',
+        });
+      }
+    }, 8000);
+
     script.onload = () => {
-      window.clearTimeout(timeout);
-      resolve(Boolean(window.google?.accounts?.oauth2?.initTokenClient));
+      // Give GIS a moment to attach window.google.accounts.oauth2
+      window.setTimeout(() => {
+        if (window.google?.accounts?.oauth2?.initTokenClient) {
+          finish({ ok: true });
+        } else {
+          finish({
+            ok: false,
+            reason:
+              'https://accounts.googleapis.com/gsi/client loaded but did not initialize OAuth2.',
+          });
+        }
+      }, 150);
     };
+
     script.onerror = () => {
-      window.clearTimeout(timeout);
-      resolve(false);
+      finish({
+        ok: false,
+        reason:
+          'Your browser or network blocked https://accounts.googleapis.com/gsi/client (check ad-blocker, Brave Shields, tracking protection, or corporate proxy).',
+      });
     };
+
     document.head.appendChild(script);
   });
+
+  return gisLoadPromise;
 }
 
 export async function signInWithGoogleDirectGis(
@@ -184,17 +217,22 @@ export async function signInWithGoogleDirectGis(
 ): Promise<GoogleWorkspaceSession> {
   const clientId = customClientId?.trim() || firebaseConfig.oAuthClientId;
   if (!clientId) {
-    throw new Error('Google OAuth Client ID is missing. Enter your Web OAuth Client ID in Settings → Google Sync.');
-  }
-
-  const loaded = await loadGisScriptIfNeeded();
-  const oauth2 = window.google?.accounts?.oauth2;
-  if (!loaded || !oauth2?.initTokenClient) {
     throw new Error(
-      'Google Identity Services script could not load. Check internet connectivity and pop-up settings.',
+      'Google OAuth Client ID is missing. Enter your Web OAuth Client ID in Settings → Google Sync.',
     );
   }
 
+  // Only await script loading if it is not already warm on window (preserves synchronous click popup activation)
+  if (!window.google?.accounts?.oauth2?.initTokenClient) {
+    const loadResult = await loadGisScriptIfNeeded();
+    if (!loadResult.ok || !window.google?.accounts?.oauth2?.initTokenClient) {
+      throw new Error(
+        `Could not load Google Identity Services. ${loadResult.reason ?? 'Check internet connectivity or browser tracker/ad blockers.'}`,
+      );
+    }
+  }
+
+  const oauth2 = window.google.accounts.oauth2;
   isSigningIn = true;
   try {
     const tokenResponse = await new Promise<GisTokenResponse>((resolve, reject) => {
@@ -219,7 +257,7 @@ export async function signInWithGoogleDirectGis(
           if (reason === 'popup_closed') {
             reject(
               new Error(
-                `Google sign-in popup was closed before finishing. If Google showed an "origin_mismatch" error, add "${window.location.origin}" to Authorized JavaScript origins in Google Cloud Console below.`,
+                `Google sign-in popup was closed before finishing. If Google showed an "origin_mismatch" error, add "${window.location.origin}" to Authorized JavaScript origins in Google Cloud Console.`,
               ),
             );
             return;
