@@ -1474,14 +1474,14 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
     e.preventDefault();
     if (!activeChallenge) return;
     if (threadUnlockCode.trim().length !== 6) {
-      setThreadUnlockError('Enter your 6-digit Authenticator code to unlock and view this encrypted thread.');
+      setThreadUnlockError('Enter your 6-digit Authenticator code to unlock your encrypted threads for this session.');
       return;
     }
     setThreadUnlockError(null);
     setUnlockingThread(true);
     try {
       await verifyTotpOnServer(token, threadUnlockCode.trim());
-      setLockedThreadIds((prev) => prev.filter((id) => id !== activeChallenge.id));
+      setLockedThreadIds([]);
       setThreadUnlockCode('');
     } catch (err) {
       if (err instanceof SensitiveUnlockError && err.needsTotpSetup) {
@@ -2205,7 +2205,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                       Authenticator Code Required to Open Stored Thread
                     </h1>
                     <p className="text-xs text-slate-600 mt-1 leading-relaxed">
-                      Old threads are kept encrypted inside your profile vault so nobody else can view their topics, discussions, or agreed summaries. Enter your 6-digit Authenticator code to unlock this thread.
+                      Stored threads stay encrypted until verified. Enter your 6-digit Authenticator code once to unlock your encrypted threads for this session—opening a fresh session (or locking threads manually) will ask for the code again next time.
                     </p>
                   </div>
                 </div>
