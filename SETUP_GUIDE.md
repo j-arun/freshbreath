@@ -236,17 +236,23 @@ Your **Inferred Profile** (*"Copy 2"*) is an optional, learned behavioral and pa
 
 ## 9. How to Configure It Into the Application
 
-### A. Configure Your Local Private LLM (Required for Local Reasoning)
+### A. Configure Your Local Private LLM (Basic Requirement: Private Llama 14B Recommended)
+
+> **Essential Prerequisite — Private 14B Model:** Fresh Breath relies on a **private local 14B-class Llama model** (recommended baseline) as its core Local Private LLM. Smaller models often struggle with structured JSON reasoning bubbles, multi-section Standard Profile maintenance diffs, and strict zero-PII escalation drafting—running a **private 14B Llama** model (or equivalent 14B instruction model) is the foundational requirement for reliable local planning.
+
 1. **Option 1 — Ollama (Default):**
-   - Install Ollama and pull an instruction model (e.g., `ollama pull llama3.2` or `qwen2.5`).
+   - Install Ollama and pull a **private Llama 14B** model (or equivalent 14B instruction model, e.g., `ollama pull qwen2.5:14b` or your private 14B Llama build):
+     ```bash
+     ollama pull llama3.2   # or your recommended private 14B Llama model (e.g., qwen2.5:14b / llama 14b)
+     ```
    - Start Ollama with browser CORS enabled so the web app can call it directly from your browser:
      ```bash
      OLLAMA_ORIGINS="*" ollama serve
      ```
-   - In **Settings → Private Local LLM & Outbound Endpoint Settings**, choose **Ollama (`localhost:11434`)**, enter `http://localhost:11434` and your model name, then click **Test Local Connection**.
+   - In **Settings → Private Local LLM & Outbound Endpoint Settings**, choose **Ollama (`localhost:11434`)**, enter `http://localhost:11434` and your **14B model name**, then click **Test Local Connection**.
 2. **Option 2 — LM Studio / OpenAI-Compatible Local Server:**
-   - Enable local server + CORS in LM Studio.
-   - Choose **LM Studio / OpenAI-Compatible Local**, enter its base URL (e.g., `http://localhost:1234`), select your model, and click **Test Local Connection**.
+   - Load your **private Llama 14B** (or equivalent 14B) GGUF/quantized model and enable local server + CORS in LM Studio.
+   - Choose **LM Studio / OpenAI-Compatible Local**, enter its base URL (e.g., `http://localhost:1234`), select your 14B model, and click **Test Local Connection**.
 3. Click **Save Settings to Encrypted Vault**.
 
 ### B. Configure Secondary Outbound Providers (Optional Cloud Escalation)
@@ -278,8 +284,8 @@ Follow this step-by-step checklist when onboarding yourself or a new user:
    - Add any **Custom Profile Facts** with appropriate privacy policies (`Private only`, `Mask on escalate`, or `Abstract safe`).
    - Optionally pair your **Authenticator App** right on the setup screen.
    - Click **Save & Encrypt Profile**.
-3. **Verify Local AI & Outbound Adapters:**
-   - Open **Settings**, start your Local Private LLM (`OLLAMA_ORIGINS="*" ollama serve`), click **Test Local Connection**, optionally test **Google's Gemini** and **Anthropic's Claude** adapters, and click **Save Settings to Encrypted Vault**.
+3. **Verify Private Llama 14B Local AI & Outbound Adapters:**
+   - Open **Settings**, ensure your **private Llama 14B** model is running locally (`OLLAMA_ORIGINS="*" ollama serve`), click **Test Local Connection**, optionally test **Google's Gemini** and **Anthropic's Claude** adapters, and click **Save Settings to Encrypted Vault**.
 4. **Launch Your First Thread:**
    - Go to **Threads → New Thread**, enter an idea or challenge, and resolve the first Reasoning Bubble.
    - When ready, generate your **Focused Solution Path** and **Daily Focus Events**—and use **Hand over to Gemini / Claude** whenever you need live world data or heavy cloud computation behind the 6-digit OTP gate.

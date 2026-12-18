@@ -589,19 +589,24 @@ export const SetupGuideContent: React.FC<SetupGuideProps> = ({
           </div>
 
           <div className="flex flex-col gap-3.5">
-            <div className="rounded-xl glass-subpanel p-4 flex flex-col gap-2">
-              <div className="flex items-center gap-2 text-xs font-bold text-slate-900">
-                <Terminal className="w-4 h-4 text-teal-800 shrink-0" aria-hidden="true" />
-                <span>1. Local Private LLM (Ollama or LM Studio)</span>
+            <div className="rounded-xl border border-teal-200/80 bg-teal-50/60 p-4 flex flex-col gap-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs font-bold text-slate-900">
+                  <Terminal className="w-4 h-4 text-teal-800 shrink-0" aria-hidden="true" />
+                  <span>1. Local Private LLM (Basic Requirement: Private Llama 14B Recommended)</span>
+                </div>
+                <span className="text-[10px] font-mono font-semibold text-teal-900 bg-white/85 border border-teal-200/80 px-2 py-0.5 rounded">
+                  Recommended · 14B Private Model
+                </span>
               </div>
               <p className="text-xs text-slate-700 leading-relaxed">
-                Pull a local instruction model (e.g., <code className="font-mono text-[11px] bg-white/75 px-1 rounded">ollama pull llama3.2</code> or <code className="font-mono text-[11px] bg-white/75 px-1 rounded">qwen2.5</code>) and start Ollama with browser CORS enabled:
+                <span className="font-semibold text-slate-900">Basic Prerequisite:</span> Fresh Breath requires a <span className="font-semibold text-slate-900">private local 14B Llama model</span> (or equivalent 14B instruction model, such as <code className="font-mono text-[11px] bg-white/80 px-1 rounded">qwen2.5:14b</code> / your 14B Llama build) as the recommended baseline so JSON reasoning bubbles, multi-section Standard Profile diffs, and zero-PII escalation drafts run reliably. Start Ollama with browser CORS enabled:
               </p>
               <pre className="rounded-xl glass-code text-slate-100 px-3.5 py-2.5 text-xs font-mono overflow-x-auto">
                 OLLAMA_ORIGINS=&quot;*&quot; ollama serve
               </pre>
               <p className="text-xs text-slate-700 leading-relaxed">
-                In <span className="font-semibold">Settings</span>, select <span className="font-semibold">Ollama (localhost:11434)</span> or <span className="font-semibold">LM Studio / OpenAI-Compatible Local</span>, enter the endpoint URL and model name, click <span className="font-semibold">Test Local Connection</span>, and save.
+                In <span className="font-semibold">Settings</span>, select <span className="font-semibold">Ollama (localhost:11434)</span> or <span className="font-semibold">LM Studio / OpenAI-Compatible Local</span>, enter the endpoint URL and your <span className="font-semibold">14B model name</span>, click <span className="font-semibold">Test Local Connection</span>, and save.
               </p>
             </div>
 
@@ -665,9 +670,9 @@ export const SetupGuideContent: React.FC<SetupGuideProps> = ({
             <div className="rounded-xl glass-subpanel p-4 flex gap-3">
               <Settings className="w-4 h-4 text-teal-800 shrink-0 mt-0.5" aria-hidden="true" />
               <div>
-                <div className="text-xs font-bold text-slate-900">Step 3 · Verify Local LLM &amp; Cloud Adapters</div>
+                <div className="text-xs font-bold text-slate-900">Step 3 · Verify Private Llama 14B &amp; Cloud Adapters</div>
                 <p className="text-xs text-slate-700 mt-1 leading-relaxed">
-                  Open <span className="font-semibold">Settings</span>, test your local Ollama / LM Studio connection, test Gemini and/or Claude adapters if needed, and save settings to your encrypted vault.
+                  Open <span className="font-semibold">Settings</span>, confirm your <span className="font-semibold">private Llama 14B</span> local model is connected in Ollama / LM Studio, test Gemini and/or Claude adapters if needed, and save settings to your encrypted vault.
                 </p>
               </div>
             </div>
