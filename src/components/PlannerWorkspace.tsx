@@ -51,7 +51,6 @@ import {
   OutboundProviderId,
   OutboundProvidersConfig,
   PreparedEscalationDraft,
-  SolutionPathOption,
 } from '../types/planner';
 import {
   AppOperatingMode,
@@ -84,7 +83,6 @@ import {
   inferKnowledgeFromPendingPrompts,
   LocalLlmPausedError,
   ProfileRuntimeContext,
-  proposeSolutionPaths,
   testLocalLlmConnection,
 } from '../utils/localLlm';
 import {
@@ -201,10 +199,9 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
   const [newContext, setNewContext] = useState('');
   const [newKind, setNewKind] = useState<ChallengeKind>('project');
 
-  // Active bubble inputs & path drill-down
+  // Active bubble inputs & Reiterate & Dig Deeper
   const [bubbleAnswer, setBubbleAnswer] = useState('');
   const [chosenWorkaround, setChosenWorkaround] = useState('');
-  const [pathExtraInput, setPathExtraInput] = useState('');
   const [pausedNotice, setPausedNotice] = useState<string | null>(null);
   const localLlmAbortRef = useRef<AbortController | null>(null);
 
@@ -865,7 +862,6 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
     setThinking(false);
     setSummarizingThread(false);
     setGeneratingEvents(false);
-    setPathExtraInput('');
     setPausedNotice(null);
     setOperatingMode('normal');
     setEscalationsAuditUnlocked(false);
@@ -995,7 +991,6 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
       setNewContext('');
       setBubbleAnswer('');
       setChosenWorkaround('');
-      setPathExtraInput('');
       setBackgroundReadyTitle(saved.title);
     } catch (err) {
       if (err instanceof LocalLlmPausedError) {
@@ -1073,6 +1068,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
       const finalResolvedBubbles = makeResolvedBubbles(totalResolveSeconds);
       await replaceChallenge({
         ...interimChallenge,
+        stage: 'discovering',
         bubbles: [...finalResolvedBubbles, nextBubble],
         updatedAt: new Date().toISOString(),
       });
@@ -1116,102 +1112,13 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
       );
       await replaceChallenge({
         ...activeChallenge,
+        stage: 'discovering',
         bubbles: [...activeChallenge.bubbles, bubble],
         updatedAt: new Date().toISOString(),
       });
     } catch (err) {
       if (err instanceof LocalLlmPausedError) return;
       setError(err instanceof Error ? err.message : 'Local Private LLM is unreachable.');
-    } finally {
-      if (localLlmAbortRef.current === controller) {
-        localLlmAbortRef.current = null;
-      }
-      setThinking(false);
-    }
-  };
-
-  const handleProposePaths = async () => {
-    if (!activeChallenge) return;
-    setError(null);
-    const controller = startLocalLlmAbortable();
-    setThinking(true);
-    try {
-      // Auto-resolve an open bubble if user typed an answer before clicking Explore Focused Path
-      const resolvedBubbles = activeChallenge.bubbles.map((b) =>
-        !b.resolved && bubbleAnswer.trim()
-          ? { ...b, answer: bubbleAnswer.trim(), resolved: true }
-          : b,
-      );
-      const interim: ChallengeItem = {
-        ...activeChallenge,
-        bubbles: resolvedBubbles,
-      };
-      const paths = await proposeSolutionPaths(
-        payload.localLlmConfig,
-        payload.profile,
-        interim,
-        profileRuntimeContext,
-        {
-          previousPath: activeChallenge.proposedPaths[0],
-          signal: controller.signal,
-        },
-      );
-      setBubbleAnswer('');
-      setChosenWorkaround('');
-      await replaceChallenge({
-        ...interim,
-        stage: 'choosing_path',
-        proposedPaths: paths,
-        updatedAt: new Date().toISOString(),
-      });
-    } catch (err) {
-      if (err instanceof LocalLlmPausedError) return;
-      setError(err instanceof Error ? err.message : 'Could not generate focused path locally.');
-    } finally {
-      if (localLlmAbortRef.current === controller) {
-        localLlmAbortRef.current = null;
-      }
-      setThinking(false);
-    }
-  };
-
-  const handleExpandFocusedPath = async (overrideInput?: string) => {
-    if (!activeChallenge) return;
-    const extraText = (overrideInput ?? pathExtraInput).trim();
-    setError(null);
-    const controller = startLocalLlmAbortable();
-    setThinking(true);
-    try {
-      const currentPath = activeChallenge.proposedPaths[0];
-      const paths = await proposeSolutionPaths(
-        payload.localLlmConfig,
-        payload.profile,
-        activeChallenge,
-        profileRuntimeContext,
-        {
-          extraInput: extraText || undefined,
-          previousPath: currentPath,
-          signal: controller.signal,
-        },
-      );
-      setPathExtraInput('');
-      await replaceChallenge({
-        ...activeChallenge,
-        stage: 'choosing_path',
-        proposedPaths: paths,
-        updatedAt: new Date().toISOString(),
-      });
-      if (extraText) {
-        await enqueuePendingPrompt({
-          source: 'path_selection',
-          threadId: activeChallenge.id,
-          threadTitle: activeChallenge.title,
-          promptText: `Reiterate & Dig Deeper Input: ${extraText}`,
-        });
-      }
-    } catch (err) {
-      if (err instanceof LocalLlmPausedError) return;
-      setError(err instanceof Error ? err.message : 'Could not reiterate focused path locally.');
     } finally {
       if (localLlmAbortRef.current === controller) {
         localLlmAbortRef.current = null;
@@ -1233,48 +1140,26 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
       ...record,
       consolidatedSummary: result.consolidatedSummary,
     };
-    const existingPath = activeChallenge.proposedPaths[0];
-    const updatedPath: SolutionPathOption = existingPath
-      ? {
-          ...existingPath,
-          biggerPicture: result.updatedBiggerPicture || existingPath.biggerPicture,
-          appliedEscalationNarrative: result.consolidatedSummary,
-          summary: result.updatedSummary || existingPath.summary,
-          tradeOffs:
-            result.updatedConsiderations.length > 0
-              ? result.updatedConsiderations
-              : existingPath.tradeOffs,
-          workarounds:
-            result.updatedWorkarounds.length > 0
-              ? result.updatedWorkarounds
-              : existingPath.workarounds,
-          openQuestions: result.openQuestions,
-          needsExternalSynthesis: false,
-          suggestedProvider: undefined,
-          synthesisRecommendation: undefined,
-        }
-      : {
-          id: 'path-1',
-          label: `${activeChallenge.title} — Resolved Path`,
-          biggerPicture: result.updatedBiggerPicture,
-          appliedEscalationNarrative: result.consolidatedSummary,
-          summary: result.updatedSummary,
-          timeline: 'Flexible',
-          effortLevel: 'Balanced',
-          tradeOffs: result.updatedConsiderations,
-          workarounds: result.updatedWorkarounds,
-          openQuestions: result.openQuestions,
-          needsExternalSynthesis: false,
-        };
+    const nextBubbles = activeChallenge.bubbles.map((b) =>
+      !b.resolved
+        ? {
+            ...b,
+            answer: bubbleAnswer.trim() || 'Escalated externally for synthesis.',
+            chosenWorkaround: chosenWorkaround.trim() || undefined,
+            resolved: true,
+          }
+        : b,
+    );
 
     await replaceChallenge({
       ...activeChallenge,
-      stage: 'choosing_path',
-      proposedPaths: [updatedPath, ...activeChallenge.proposedPaths.slice(1)],
+      stage: 'discovering',
+      bubbles: [...nextBubbles, result.followUpBubble],
       escalationHistory: [...activeChallenge.escalationHistory, fullRecord],
       updatedAt: new Date().toISOString(),
     });
-    setPathExtraInput('');
+    setBubbleAnswer('');
+    setChosenWorkaround('');
     setPausedNotice(null);
     setResolvedLockerOpen(false);
   };
@@ -1931,7 +1816,6 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                       navigateToView('challenges');
                       setCreatingNew(true);
                       setConfirmDeleteThreadId(null);
-                      setPathExtraInput('');
                       setPausedNotice(null);
                       setError(null);
                     }}
@@ -1979,7 +1863,6 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                             setThreadUnlockCode('');
                             setThreadUnlockError(null);
                             setConfirmDeleteThreadId(null);
-                            setPathExtraInput('');
                             setPausedNotice(null);
                             setError(null);
                           }}
@@ -1997,12 +1880,10 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                             {isLocked
                               ? `Authenticator code required · ${new Date(ch.updatedAt).toLocaleDateString()}`
                               : `${ch.kind === 'daily' ? 'Daily' : 'Project'} · ${
-                                  ch.stage === 'discovering'
-                                    ? `${ch.bubbles.filter((b) => b.resolved).length} bubbles`
-                                    : ch.stage === 'choosing_path'
-                                      ? 'Focused path'
-                                      : `${ch.tasks.filter((t) => t.completed).length}/${ch.tasks.length} tasks`
-                                }`}
+                                  ch.tasks.length > 0
+                                    ? `${ch.tasks.filter((t) => t.completed).length}/${ch.tasks.length} events · `
+                                    : ''
+                                }${ch.bubbles.filter((b) => b.resolved).length} iterations`}
                           </div>
                         </button>
 
@@ -2119,127 +2000,135 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
             )}
 
             {view === 'challenges' && creatingNew && (
-              <div className="glass-panel rounded-2xl p-6 max-w-3xl">
-                <div className="flex flex-wrap items-center justify-between gap-3 mb-3 pb-2 border-b border-white/60">
-                  <div className="text-xs font-semibold text-slate-600 underline underline-offset-4">
-                    Thread
+              <div className="glass-panel rounded-2xl p-6 max-w-3xl relative overflow-hidden">
+                {thinking && <div aria-hidden="true" className="fan-card-sweep" />}
+                <div className="relative z-10">
+                  <div className="flex flex-wrap items-center justify-between gap-3 mb-3 pb-2 border-b border-white/60">
+                    <div className="text-xs font-semibold text-slate-600 underline underline-offset-4">
+                      Thread
+                    </div>
+                    {newTitle.trim() ? (
+                      <div
+                        className="text-xs font-semibold text-teal-800 truncate max-w-sm"
+                        title={newTitle.trim()}
+                      >
+                        {newTitle.trim()}
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={handleLoadVaranasiChallengeSample}
+                        className="inline-flex items-center gap-1.5 text-xs font-medium text-teal-800 hover:underline cursor-pointer"
+                      >
+                        <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>Try Varanasi → Kumudipundi Example</span>
+                      </button>
+                    )}
                   </div>
-                  {newTitle.trim() ? (
-                    <div
-                      className="text-xs font-semibold text-teal-800 truncate max-w-sm"
-                      title={newTitle.trim()}
-                    >
-                      {newTitle.trim()}
-                    </div>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={handleLoadVaranasiChallengeSample}
-                      className="inline-flex items-center gap-1.5 text-xs font-medium text-teal-800 hover:underline cursor-pointer"
-                    >
-                      <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>Try Varanasi → Kumudipundi Example</span>
-                    </button>
-                  )}
-                </div>
 
-                <h1 className="text-2xl font-bold text-slate-900 text-balance mb-1.5">
-                  What is your thinking today?
-                </h1>
-                <p className="text-sm text-slate-600 mb-5">
-                  Your Local Private LLM already knows your decrypted profile and will begin asking conversational bubble questions to map dependencies and workarounds.
-                </p>
+                  <h1 className="text-2xl font-bold text-slate-900 text-balance mb-1.5">
+                    What is your thinking today?
+                  </h1>
+                  <p className="text-sm text-slate-600 mb-5">
+                    Your Local Private LLM already knows your decrypted profile and will begin asking conversational bubble questions to map dependencies and workarounds.
+                  </p>
 
-                <form onSubmit={handleCreateChallenge} className="flex flex-col gap-4">
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    <div className="sm:col-span-2">
-                      <label htmlFor="ch-title" className="block text-xs font-semibold text-slate-700 mb-1.5">
-                        Goal or Thread Title
-                      </label>
-                      <input
-                        id="ch-title"
-                        type="text"
-                        required
-                        value={newTitle}
-                        onChange={(e) => setNewTitle(e.target.value)}
-                        placeholder="e.g., Relocating from Varanasi to Kumudipundi"
-                        className="w-full rounded-xl glass-input px-3.5 py-2.5 text-sm"
-                      />
+                  <form onSubmit={handleCreateChallenge} className="flex flex-col gap-4">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div className="sm:col-span-2">
+                        <label htmlFor="ch-title" className="block text-xs font-semibold text-slate-700 mb-1.5">
+                          Goal or Thread Title
+                        </label>
+                        <input
+                          id="ch-title"
+                          type="text"
+                          required
+                          readOnly={thinking}
+                          value={newTitle}
+                          onChange={(e) => setNewTitle(e.target.value)}
+                          placeholder="e.g., Relocating from Varanasi to Kumudipundi"
+                          className="w-full rounded-xl glass-input px-3.5 py-2.5 text-sm"
+                        />
+                      </div>
+                      <div>
+                        <label htmlFor="ch-kind" className="block text-xs font-semibold text-slate-700 mb-1.5">
+                          Category
+                        </label>
+                        <select
+                          id="ch-kind"
+                          value={newKind}
+                          onChange={(e) => setNewKind(e.target.value as ChallengeKind)}
+                          className="w-full rounded-xl glass-input px-3.5 py-2.5 text-sm"
+                        >
+                          <option value="project">Life / Project Thread</option>
+                          <option value="daily">Daily Thread</option>
+                        </select>
+                      </div>
                     </div>
+
                     <div>
-                      <label htmlFor="ch-kind" className="block text-xs font-semibold text-slate-700 mb-1.5">
-                        Category
+                      <label htmlFor="ch-context" className="block text-xs font-semibold text-slate-700 mb-1.5">
+                        Describe your situation in detail
                       </label>
-                      <select
-                        id="ch-kind"
-                        value={newKind}
-                        onChange={(e) => setNewKind(e.target.value as ChallengeKind)}
-                        className="w-full rounded-xl glass-input px-3.5 py-2.5 text-sm"
-                      >
-                        <option value="project">Life / Project Thread</option>
-                        <option value="daily">Daily Thread</option>
-                      </select>
+                      <div className="relative rounded-xl overflow-hidden">
+                        <textarea
+                          id="ch-context"
+                          rows={4}
+                          required
+                          readOnly={thinking}
+                          value={newContext}
+                          onChange={(e) => setNewContext(e.target.value)}
+                          placeholder="Explain what you want to accomplish, what feels complicated, or any deadline..."
+                          className="w-full rounded-xl glass-input px-3.5 py-2.5 text-sm block"
+                        />
+                        {thinking && <div aria-hidden="true" className="fan-box-sweep" />}
+                      </div>
                     </div>
-                  </div>
 
-                  <div>
-                    <label htmlFor="ch-context" className="block text-xs font-semibold text-slate-700 mb-1.5">
-                      Describe your situation in detail
-                    </label>
-                    <textarea
-                      id="ch-context"
-                      rows={4}
-                      required
-                      value={newContext}
-                      onChange={(e) => setNewContext(e.target.value)}
-                      placeholder="Explain what you want to accomplish, what feels complicated, or any deadline..."
-                      className="w-full rounded-xl glass-input px-3.5 py-2.5 text-sm"
-                    />
-                  </div>
-
-                  <div className="flex flex-wrap items-center justify-end gap-3">
-                    {payload.challenges.length > 0 && !thinking && (
+                    <div className="flex flex-wrap items-center justify-end gap-3">
+                      {payload.challenges.length > 0 && !thinking && (
+                        <button
+                          type="button"
+                          onClick={() => setCreatingNew(false)}
+                          className="px-4 py-2 text-xs font-medium text-slate-600 hover:text-slate-900 cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                      )}
+                      {thinking && (
+                        <button
+                          type="button"
+                          onClick={handlePauseLocalLlm}
+                          className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-amber-950 bg-amber-50/90 hover:bg-amber-100 border border-amber-300/80 rounded-lg cursor-pointer whitespace-nowrap"
+                        >
+                          <Pause className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>Pause</span>
+                        </button>
+                      )}
                       <button
-                        type="button"
-                        onClick={() => setCreatingNew(false)}
-                        className="px-4 py-2 text-xs font-medium text-slate-600 hover:text-slate-900 cursor-pointer"
+                        type="submit"
+                        disabled={thinking}
+                        className="inline-flex items-center gap-2 px-5 py-2.5 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-50 rounded-lg transition-colors cursor-pointer"
                       >
-                        Cancel
-                      </button>
-                    )}
-                    {thinking && (
-                      <button
-                        type="button"
-                        onClick={handlePauseLocalLlm}
-                        className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-amber-950 bg-amber-50/90 hover:bg-amber-100 border border-amber-300/80 rounded-lg cursor-pointer whitespace-nowrap"
-                      >
-                        <Pause className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>Pause</span>
-                      </button>
-                    )}
-                    <button
-                      type="submit"
-                      disabled={thinking}
-                      className="inline-flex items-center gap-2 px-5 py-2.5 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-50 rounded-lg transition-colors cursor-pointer"
-                    >
-                      <span className="tabular-nums">{thinking ? thinkingLabel : 'Reason it'}</span>
-                      <ArrowRight className="w-4 h-4" aria-hidden="true" />
-                    </button>
-                  </div>
-                  {pausedNotice && (
-                    <div className="rounded-xl bg-amber-50/80 border border-amber-200/80 px-3.5 py-2 text-xs font-medium text-amber-950 flex items-center justify-between gap-2">
-                      <span>{pausedNotice}</span>
-                      <button
-                        type="button"
-                        onClick={() => setPausedNotice(null)}
-                        aria-label="Dismiss paused notice"
-                        className="p-0.5 text-amber-800 hover:text-amber-950 cursor-pointer"
-                      >
-                        <X className="w-3.5 h-3.5" />
+                        <span className="tabular-nums">{thinking ? thinkingLabel : 'Reason it'}</span>
+                        <ArrowRight className="w-4 h-4" aria-hidden="true" />
                       </button>
                     </div>
-                  )}
-                </form>
+                    {pausedNotice && (
+                      <div className="rounded-xl bg-amber-50/80 border border-amber-200/80 px-3.5 py-2 text-xs font-medium text-amber-950 flex items-center justify-between gap-2">
+                        <span>{pausedNotice}</span>
+                        <button
+                          type="button"
+                          onClick={() => setPausedNotice(null)}
+                          aria-label="Dismiss paused notice"
+                          className="p-0.5 text-amber-800 hover:text-amber-950 cursor-pointer"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    )}
+                  </form>
+                </div>
               </div>
             )}
 
@@ -2364,15 +2253,6 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        disabled={thinking}
-                        onClick={handleProposePaths}
-                        className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-teal-900 bg-teal-50/80 backdrop-blur-sm hover:bg-teal-100/85 border border-teal-200/80 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
-                      >
-                        <GitBranch className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>Explore Focused Path</span>
-                      </button>
                       <button
                         type="button"
                         disabled={generatingEvents}
@@ -2530,110 +2410,186 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                   );
                 })()}
 
-                {/* Active Reasoning Bubble Card */}
-                {activeChallenge.stage === 'discovering' && activeBubble && (
-                  <div className="glass-panel border-teal-700/35 rounded-2xl p-6 flex flex-col gap-4">
-                    <div className="flex items-center justify-between gap-2 text-xs text-slate-500">
-                      <span className="font-semibold text-teal-800">
-                        {activeBubble.source === 'consolidated'
-                          ? 'Consolidated Reasoning Bubble · Private Local LLM'
-                          : 'Active Reasoning Bubble · Private Local LLM'}
-                        {activeBubble.thinkingDurationSeconds !== undefined
-                          ? ` (${formatElapsedDuration(activeBubble.thinkingDurationSeconds)})`
-                          : ''}
-                      </span>
-                      <span>Answer to resolve & think deeper</span>
-                    </div>
-
-                    <div>
-                      <h2 className="text-lg font-bold text-slate-900 leading-snug">
-                        {activeBubble.question}
-                      </h2>
-                      <p className="text-xs text-slate-500 mt-1 leading-relaxed">
-                        {activeBubble.rationale}
-                      </p>
-                    </div>
-
-                    {activeBubble.options.length > 0 && (
-                      <div>
-                        <div className="text-xs font-semibold text-slate-700 mb-2">
-                          Quick Options (click to select or customize below)
-                        </div>
-                        <div className="flex flex-wrap gap-2">
-                          {activeBubble.options.map((opt) => {
-                            const selected = bubbleAnswer === opt;
-                            return (
-                              <button
-                                key={opt}
-                                type="button"
-                                onClick={() => setBubbleAnswer(opt)}
-                                className={`px-3.5 py-2 rounded-xl border text-xs transition-colors cursor-pointer ${
-                                  selected
-                                    ? 'border-teal-700/75 bg-teal-50/80 text-teal-950 font-semibold'
-                                    : 'border-white/75 bg-white/55 text-slate-700 hover:bg-white/85'
-                                }`}
-                              >
-                                {opt}
-                              </button>
-                            );
-                          })}
-                        </div>
+                {/* Active Context Card: Reiterate & Dig Deeper */}
+                {activeBubble && (
+                  <div className="glass-panel border-teal-700/35 rounded-2xl p-6 relative overflow-hidden">
+                    {thinking && <div aria-hidden="true" className="fan-card-sweep" />}
+                    <div className="relative z-10 flex flex-col gap-4">
+                      <div className="flex items-center justify-between gap-2 text-xs text-slate-500">
+                        <span className="font-semibold text-teal-800">
+                          {activeBubble.source === 'consolidated'
+                            ? 'Applied Escalation · Reiterate & Dig Deeper'
+                            : 'Reiterate & Dig Deeper · Current Context'}
+                          {activeBubble.thinkingDurationSeconds !== undefined
+                            ? ` (${formatElapsedDuration(activeBubble.thinkingDurationSeconds)})`
+                            : ''}
+                        </span>
+                        <span>Current context · Private Local LLM</span>
                       </div>
-                    )}
 
-                    {activeBubble.workarounds.length > 0 && (
+                      {activeBubble.biggerPicture && (
+                        <div className="rounded-xl bg-teal-50/65 border border-teal-200/80 p-3.5 text-xs text-teal-950 leading-relaxed">
+                          <div className="font-bold text-teal-900 mb-1">
+                            Bigger Picture
+                          </div>
+                          <p>{activeBubble.biggerPicture}</p>
+                        </div>
+                      )}
+
+                      {activeBubble.appliedNarrative && (
+                        <div className="rounded-xl bg-amber-50/65 border border-amber-200/80 p-4 text-xs text-slate-800 leading-relaxed">
+                          <div className="font-bold text-amber-950 mb-1.5 flex items-center gap-1.5">
+                            <Sparkles className="w-3.5 h-3.5 text-amber-800 shrink-0" aria-hidden="true" />
+                            <span>Applied Solution from Escalation</span>
+                          </div>
+                          <div className="whitespace-pre-wrap">{activeBubble.appliedNarrative}</div>
+                        </div>
+                      )}
+
                       <div>
-                        <div className="text-xs font-semibold text-slate-700 mb-2">
-                          Suggested Workarounds
-                        </div>
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                          {activeBubble.workarounds.map((w) => {
-                            const selected = chosenWorkaround === w;
-                            return (
-                              <button
-                                key={w}
-                                type="button"
-                                onClick={() => setChosenWorkaround(selected ? '' : w)}
-                                className={`text-left px-3.5 py-2.5 rounded-xl border text-xs leading-relaxed transition-colors cursor-pointer ${
-                                  selected
-                                    ? 'border-teal-700/75 bg-teal-50/80 text-teal-950 font-medium'
-                                    : 'border-white/75 bg-white/45 text-slate-700 hover:bg-white/75'
-                                }`}
-                              >
-                                {w}
-                              </button>
-                            );
-                          })}
-                        </div>
+                        <h2 className="text-lg font-bold text-slate-900 leading-snug">
+                          {activeBubble.question}
+                        </h2>
+                        <p className="text-xs text-slate-500 mt-1 leading-relaxed">
+                          {activeBubble.rationale}
+                        </p>
                       </div>
-                    )}
 
-                    <div className="rounded-xl border border-teal-200/80 bg-teal-50/60 px-3.5 py-2.5 flex items-center gap-2 text-xs text-teal-900">
-                      <ShieldCheck className="w-4 h-4 text-teal-800 shrink-0" aria-hidden="true" />
-                      <span>
-                        Handled 100% locally with your Private LLM. External escalations happen only inside Explore Focused Path if needed.
-                      </span>
-                    </div>
+                      {activeBubble.options.length > 0 && (
+                        <div>
+                          <div className="text-xs font-semibold text-slate-700 mb-2">
+                            Quick Options (click to select or customize below)
+                          </div>
+                          <div className="flex flex-wrap gap-2">
+                            {activeBubble.options.map((opt) => {
+                              const selected = bubbleAnswer === opt;
+                              return (
+                                <button
+                                  key={opt}
+                                  type="button"
+                                  onClick={() => setBubbleAnswer(opt)}
+                                  className={`px-3.5 py-2 rounded-xl border text-xs transition-colors cursor-pointer ${
+                                    selected
+                                      ? 'border-teal-700/75 bg-teal-50/80 text-teal-950 font-semibold'
+                                      : 'border-white/75 bg-white/55 text-slate-700 hover:bg-white/85'
+                                  }`}
+                                >
+                                  {opt}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
 
-                    <div className="flex flex-col gap-2.5 pt-2 border-t border-white/60">
-                      <textarea
-                        id="bubble-answer-input"
-                        rows={3}
-                        value={bubbleAnswer}
-                        onChange={(e) => setBubbleAnswer(e.target.value)}
-                        placeholder="Type your detailed answer or feed missing information directly inside this bubble..."
-                        className="w-full rounded-xl glass-input px-3.5 py-2.5 text-sm"
-                      />
-                      <div className="flex flex-wrap items-center justify-between gap-3">
-                        <button
-                          type="button"
-                          disabled={thinking}
-                          onClick={handleProposePaths}
-                          className="text-xs font-medium text-teal-800 hover:underline disabled:opacity-50 cursor-pointer"
-                        >
-                          Path is clear — explore the focused path now
-                        </button>
-                        <div className="flex items-center gap-2">
+                      {activeBubble.workarounds.length > 0 && (
+                        <div>
+                          <div className="text-xs font-semibold text-slate-700 mb-2">
+                            Suggested Workarounds
+                          </div>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            {activeBubble.workarounds.map((w) => {
+                              const selected = chosenWorkaround === w;
+                              return (
+                                <button
+                                  key={w}
+                                  type="button"
+                                  onClick={() => setChosenWorkaround(selected ? '' : w)}
+                                  className={`text-left px-3.5 py-2.5 rounded-xl border text-xs leading-relaxed transition-colors cursor-pointer ${
+                                    selected
+                                      ? 'border-teal-700/75 bg-teal-50/80 text-teal-950 font-medium'
+                                      : 'border-white/75 bg-white/45 text-slate-700 hover:bg-white/75'
+                                  }`}
+                                >
+                                  {w}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+
+                      {activeBubble.suggestEscalation && (
+                        <div className="rounded-xl bg-amber-50/80 border border-amber-200/85 p-3.5 flex flex-wrap items-center justify-between gap-3">
+                          <div className="flex items-start gap-2 text-xs text-amber-950 max-w-xl">
+                            <Zap className="w-4 h-4 text-amber-800 shrink-0 mt-0.5" aria-hidden="true" />
+                            <div>
+                              <div className="font-semibold">
+                                Escalation Recommended ·{' '}
+                                {activeBubble.capabilityAssessment?.suggestedProvider === 'claude'
+                                  ? "Anthropic's Claude"
+                                  : "Google's Gemini"}
+                              </div>
+                              <p className="text-amber-900 mt-0.5 leading-relaxed">
+                                {activeBubble.escalationReason ||
+                                  activeBubble.capabilityAssessment?.suggestedProviderReason ||
+                                  'Live lookup or heavy cloud optimization can sharpen this step. Escalate with Zero-PII review and apply the result straight back here.'}
+                              </p>
+                            </div>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void replaceChallenge({
+                                  ...activeChallenge,
+                                  bubbles: activeChallenge.bubbles.map((b) =>
+                                    b.id === activeBubble.id
+                                      ? { ...b, suggestEscalation: false, escalationReason: undefined }
+                                      : b,
+                                  ),
+                                })
+                              }
+                              className="px-3 py-2 text-xs font-medium text-amber-950 hover:text-slate-900 cursor-pointer whitespace-nowrap"
+                            >
+                              Stay Local
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setEscalationModalState({
+                                  goalNote: `${activeBubble.question}${
+                                    activeBubble.escalationReason ? `\nReason: ${activeBubble.escalationReason}` : ''
+                                  }${bubbleAnswer.trim() ? `\nExtra input: ${bubbleAnswer.trim()}` : ''}`,
+                                  suggestedProvider: activeBubble.capabilityAssessment?.suggestedProvider,
+                                  suggestedReason: activeBubble.escalationReason,
+                                })
+                              }
+                              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-amber-700 hover:bg-amber-800 rounded-lg cursor-pointer whitespace-nowrap"
+                            >
+                              <Zap className="w-3.5 h-3.5" aria-hidden="true" />
+                              <span>
+                                Escalate to{' '}
+                                {activeBubble.capabilityAssessment?.suggestedProvider === 'claude'
+                                  ? 'Claude'
+                                  : 'Gemini'}
+                              </span>
+                            </button>
+                          </div>
+                        </div>
+                      )}
+
+                      <div className="rounded-xl border border-teal-200/80 bg-teal-50/60 px-3.5 py-2.5 flex items-center gap-2 text-xs text-teal-900">
+                        <ShieldCheck className="w-4 h-4 text-teal-800 shrink-0" aria-hidden="true" />
+                        <span>
+                          Handled locally with your Private LLM. External escalation is triggered only if recommended here and approved by you via OTP.
+                        </span>
+                      </div>
+
+                      <div className="flex flex-col gap-2.5 pt-2 border-t border-white/60">
+                        <div className="relative rounded-xl overflow-hidden">
+                          <textarea
+                            id="bubble-answer-input"
+                            rows={3}
+                            readOnly={thinking}
+                            value={bubbleAnswer}
+                            onChange={(e) => setBubbleAnswer(e.target.value)}
+                            placeholder="Answer this step or add extra requirements for the Private LLM to consider in the next iteration..."
+                            className="w-full rounded-xl glass-input px-3.5 py-2.5 text-sm block"
+                          />
+                          {thinking && <div aria-hidden="true" className="fan-box-sweep" />}
+                        </div>
+                        <div className="flex flex-wrap items-center justify-end gap-2">
                           {thinking && (
                             <button
                               type="button"
@@ -2648,9 +2604,12 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                             type="button"
                             disabled={thinking}
                             onClick={handleResolveBubbleAndThinkNext}
-                            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-50 rounded-lg transition-colors cursor-pointer"
+                            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-50 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
                           >
-                            <span className="tabular-nums">{thinking ? thinkingLabel : 'Resolve Bubble & Think Next'}</span>
+                            <GitBranch className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span className="tabular-nums">
+                              {thinking ? thinkingLabel : 'Reiterate & Dig Deeper'}
+                            </span>
                             <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
                           </button>
                         </div>
@@ -2659,265 +2618,40 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                   </div>
                 )}
 
-                {/* Recovery trigger if a challenge was created while local LLM was offline */}
-                {activeChallenge.stage === 'discovering' && !activeBubble && (
-                  <div className="glass-panel rounded-2xl p-6 text-center flex flex-col items-center gap-3">
-                    <div className="text-sm font-semibold text-slate-900">
-                      Ready to start or continue bubble reasoning
-                    </div>
-                    <p className="text-xs text-slate-600 max-w-md">
-                      Once your Local Private LLM is connected, click below to generate your next contextual bubble.
-                    </p>
-                    <div className="flex items-center gap-2">
-                      {thinking && (
+                {/* Recovery trigger if a challenge has no active context card yet */}
+                {!activeBubble && (
+                  <div className="glass-panel rounded-2xl p-6 text-center relative overflow-hidden">
+                    {thinking && <div aria-hidden="true" className="fan-card-sweep" />}
+                    <div className="relative z-10 flex flex-col items-center gap-3">
+                      <div className="text-sm font-semibold text-slate-900">
+                        Ready to continue Reiterate &amp; Dig Deeper
+                      </div>
+                      <p className="text-xs text-slate-600 max-w-md">
+                        All prior context is archived in your Resolved Context Locker above. Click below to open the next iteration locally.
+                      </p>
+                      <div className="flex items-center gap-2">
+                        {thinking && (
+                          <button
+                            type="button"
+                            onClick={handlePauseLocalLlm}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-amber-950 bg-amber-50/90 hover:bg-amber-100 border border-amber-300/80 rounded-lg cursor-pointer whitespace-nowrap"
+                          >
+                            <Pause className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>Pause</span>
+                          </button>
+                        )}
                         <button
                           type="button"
-                          onClick={handlePauseLocalLlm}
-                          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-amber-950 bg-amber-50/90 hover:bg-amber-100 border border-amber-300/80 rounded-lg cursor-pointer whitespace-nowrap"
+                          disabled={thinking}
+                          onClick={handleTriggerFirstBubble}
+                          className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-50 rounded-lg cursor-pointer whitespace-nowrap"
                         >
-                          <Pause className="w-3.5 h-3.5" aria-hidden="true" />
-                          <span>Pause</span>
+                          <GitBranch className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span className="tabular-nums">
+                            {thinking ? thinkingLabel : 'Continue Reiterate & Dig Deeper'}
+                          </span>
                         </button>
-                      )}
-                      <button
-                        type="button"
-                        disabled={thinking}
-                        onClick={handleTriggerFirstBubble}
-                        className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-50 rounded-lg cursor-pointer"
-                      >
-                        <span className="tabular-nums">{thinking ? thinkingLabel : 'Generate Reasoning Bubble'}</span>
-                      </button>
-                    </div>
-                  </div>
-                )}
-
-                {/* Interactive Focused Solution Path Exploration (Bigger Picture, Applied Escalation, Reiterate & Dig Deeper) */}
-                {(activeChallenge.stage === 'choosing_path' || activeChallenge.stage === 'blueprint') && (
-                  <div className="flex flex-col gap-4">
-                    <div className="glass-panel rounded-2xl px-5 py-4 flex items-center justify-between gap-4">
-                      <div>
-                        <h2 className="text-lg font-bold text-slate-900">
-                          Focused Solution Path · Bigger Picture &amp; Reiterate
-                        </h2>
-                        <p className="text-xs text-slate-600">
-                          Review the bigger picture and resolved strategy below. Answer questions or add requirements in Reiterate &amp; Dig Deeper, escalate to Gemini or Claude if recommended, or generate Daily Focus Events below when ready.
-                        </p>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          replaceChallenge({ ...activeChallenge, stage: 'discovering' })
-                        }
-                        className="text-xs font-medium text-slate-700 hover:text-slate-900 cursor-pointer shrink-0 whitespace-nowrap"
-                      >
-                        Back to Bubbles
-                      </button>
-                    </div>
-
-                    <div className="grid grid-cols-1 gap-4">
-                      {activeChallenge.proposedPaths.slice(0, 1).map((path) => {
-                        const latestEscalationNarrative =
-                          path.appliedEscalationNarrative ||
-                          activeChallenge.escalationHistory[activeChallenge.escalationHistory.length - 1]
-                            ?.consolidatedSummary;
-                        return (
-                          <div
-                            key={path.id}
-                            className="glass-panel rounded-2xl p-6 flex flex-col justify-between gap-4"
-                          >
-                            <div className="flex flex-col gap-3">
-                              <div className="text-xs font-mono text-slate-600">
-                                {path.timeline} · {path.effortLevel} effort
-                                {path.refinementNotes?.length
-                                  ? ` · ${path.refinementNotes.length} extra input(s) woven in`
-                                  : ''}
-                              </div>
-                              <h3 className="text-base font-bold text-slate-900">{path.label}</h3>
-
-                              {path.biggerPicture && (
-                                <div className="rounded-xl bg-teal-50/65 border border-teal-200/80 p-3.5 text-xs text-teal-950 leading-relaxed">
-                                  <div className="font-bold text-teal-900 mb-1">
-                                    Bigger Picture
-                                  </div>
-                                  <p>{path.biggerPicture}</p>
-                                </div>
-                              )}
-
-                              <p className="text-sm text-slate-700 leading-relaxed">{path.summary}</p>
-
-                              {latestEscalationNarrative && (
-                                <div className="rounded-xl bg-amber-50/65 border border-amber-200/80 p-4 text-xs text-slate-800 leading-relaxed">
-                                  <div className="font-bold text-amber-950 mb-1.5 flex items-center gap-1.5">
-                                    <Sparkles className="w-3.5 h-3.5 text-amber-800 shrink-0" aria-hidden="true" />
-                                    <span>Applied Solution from Escalation</span>
-                                  </div>
-                                  <div className="whitespace-pre-wrap">{latestEscalationNarrative}</div>
-                                </div>
-                              )}
-
-                              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2 border-t border-white/60">
-                                {path.tradeOffs.length > 0 && (
-                                  <div>
-                                    <div className="text-[11px] font-semibold text-slate-700 mb-1.5">
-                                      Key Considerations &amp; Dependencies
-                                    </div>
-                                    <ul className="text-xs text-slate-600 space-y-1.5 leading-relaxed">
-                                      {path.tradeOffs.map((t, i) => (
-                                        <li key={i}>· {t}</li>
-                                      ))}
-                                    </ul>
-                                  </div>
-                                )}
-
-                                {path.workarounds.length > 0 && (
-                                  <div>
-                                    <div className="text-[11px] font-semibold text-slate-700 mb-1.5">
-                                      Built-In Workarounds
-                                    </div>
-                                    <ul className="text-xs text-slate-600 space-y-1.5 leading-relaxed">
-                                      {path.workarounds.map((w, i) => (
-                                        <li key={i}>· {w}</li>
-                                      ))}
-                                    </ul>
-                                  </div>
-                                )}
-                              </div>
-
-                              {path.openQuestions && path.openQuestions.length > 0 && (
-                                <div className="rounded-xl glass-subpanel p-3.5 flex flex-col gap-2">
-                                  <div className="text-[11px] font-semibold text-slate-800">
-                                    Questions to Clarify in Reiterate &amp; Dig Deeper (click to answer below)
-                                  </div>
-                                  <div className="flex flex-col gap-1.5">
-                                    {path.openQuestions.map((q, idx) => (
-                                      <button
-                                        key={idx}
-                                        type="button"
-                                        onClick={() => {
-                                          setPathExtraInput((prev) =>
-                                            prev.trim() ? `${prev.trim()}\n${q}: ` : `${q}: `,
-                                          );
-                                          document.getElementById('path-extra-input')?.focus();
-                                        }}
-                                        className="text-left text-xs text-teal-900 hover:text-teal-950 bg-white/65 hover:bg-white border border-white/80 rounded-lg px-3 py-2 transition-colors cursor-pointer"
-                                      >
-                                        · {q}
-                                      </button>
-                                    ))}
-                                  </div>
-                                </div>
-                              )}
-
-                              {path.needsExternalSynthesis && (
-                                <div className="rounded-xl bg-amber-50/80 border border-amber-200/85 p-3.5 flex flex-wrap items-center justify-between gap-3">
-                                  <div className="flex items-start gap-2 text-xs text-amber-950 max-w-xl">
-                                    <Zap className="w-4 h-4 text-amber-800 shrink-0 mt-0.5" aria-hidden="true" />
-                                    <div>
-                                      <div className="font-semibold">
-                                        Escalation Recommended · {path.suggestedProvider === 'claude' ? "Anthropic's Claude" : "Google's Gemini"}
-                                      </div>
-                                      <p className="text-amber-900 mt-0.5 leading-relaxed">
-                                        {path.synthesisRecommendation ||
-                                          'Your added requirements need live lookup or deep cloud analytical computation. Escalate with Zero-PII review and apply the result straight back here.'}
-                                      </p>
-                                    </div>
-                                  </div>
-                                  <div className="flex flex-wrap items-center gap-2">
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        void replaceChallenge({
-                                          ...activeChallenge,
-                                          proposedPaths: activeChallenge.proposedPaths.map((p, idx) =>
-                                            idx === 0
-                                              ? {
-                                                  ...p,
-                                                  needsExternalSynthesis: false,
-                                                  suggestedProvider: undefined,
-                                                  synthesisRecommendation: undefined,
-                                                }
-                                              : p,
-                                          ),
-                                        })
-                                      }
-                                      className="px-3 py-2 text-xs font-medium text-amber-950 hover:text-slate-900 cursor-pointer whitespace-nowrap"
-                                    >
-                                      Stay Local
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        setEscalationModalState({
-                                          goalNote: `Focused Path (${path.label}): ${path.synthesisRecommendation || path.biggerPicture || path.summary}${
-                                            pathExtraInput.trim() ? `\nExtra input: ${pathExtraInput.trim()}` : ''
-                                          }`,
-                                          suggestedProvider: path.suggestedProvider,
-                                          suggestedReason: path.synthesisRecommendation,
-                                        })
-                                      }
-                                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-amber-700 hover:bg-amber-800 rounded-lg cursor-pointer whitespace-nowrap"
-                                    >
-                                      <Zap className="w-3.5 h-3.5" aria-hidden="true" />
-                                      <span>
-                                        Escalate to {path.suggestedProvider === 'claude' ? 'Claude' : 'Gemini'}
-                                      </span>
-                                    </button>
-                                  </div>
-                                </div>
-                              )}
-
-                              {path.refinementNotes && path.refinementNotes.length > 0 && (
-                                <div className="text-[11px] text-slate-500 flex flex-col gap-1 pt-1">
-                                  <span className="font-semibold text-slate-700">Considerations Woven Into This Path:</span>
-                                  {path.refinementNotes.map((note, idx) => (
-                                    <div key={idx} className="text-slate-600">
-                                      · {note.input}
-                                    </div>
-                                  ))}
-                                </div>
-                              )}
-
-                              {/* Reiterate & Dig Deeper Section */}
-                              <div className="pt-3 border-t border-white/60 flex flex-col gap-2.5">
-                                <label htmlFor="path-extra-input" className="text-xs font-semibold text-slate-900">
-                                  Reiterate &amp; Dig Deeper
-                                </label>
-                                <textarea
-                                  id="path-extra-input"
-                                  rows={3}
-                                  value={pathExtraInput}
-                                  onChange={(e) => setPathExtraInput(e.target.value)}
-                                  placeholder="Answer any questions above or add extra requirements for the Private LLM to consider in the next iteration..."
-                                  className="w-full rounded-xl glass-input px-3.5 py-2.5 text-sm"
-                                />
-                                <div className="flex flex-wrap items-center justify-end gap-2.5 pt-1">
-                                  {thinking && (
-                                    <button
-                                      type="button"
-                                      onClick={handlePauseLocalLlm}
-                                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-amber-950 bg-amber-50/90 hover:bg-amber-100 border border-amber-300/80 rounded-lg cursor-pointer whitespace-nowrap"
-                                    >
-                                      <Pause className="w-3.5 h-3.5" aria-hidden="true" />
-                                      <span>Pause</span>
-                                    </button>
-                                  )}
-                                  <button
-                                    type="button"
-                                    disabled={thinking}
-                                    onClick={() => void handleExpandFocusedPath()}
-                                    className="inline-flex items-center gap-1.5 px-4 py-2.5 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-50 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
-                                  >
-                                    <GitBranch className="w-3.5 h-3.5" aria-hidden="true" />
-                                    <span className="tabular-nums">
-                                      {thinking ? thinkingLabel : 'Reiterate & Dig Deeper'}
-                                    </span>
-                                  </button>
-                                </div>
-                              </div>
-                            </div>
-                          </div>
-                        );
-                      })}
                     </div>
                   </div>
                 )}
@@ -2925,8 +2659,10 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                 {/* Thread-to-Daily-Focus Events Card (What to Take Care Of, Do's, Don'ts, How-To) */}
                 <div
                   id="daily-focus-events-section"
-                  className="glass-panel rounded-2xl p-6 flex flex-col gap-4"
+                  className="glass-panel rounded-2xl p-6 relative overflow-hidden"
                 >
+                  {generatingEvents && <div aria-hidden="true" className="fan-card-sweep" />}
+                  <div className="relative z-10 flex flex-col gap-4">
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
                       <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
@@ -3219,13 +2955,16 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                       </button>
                     </div>
                   </form>
+                  </div>
                 </div>
 
                 {/* Bottom Thread Summary — What We Discussed & Agreed Upon */}
                 <div
                   id="thread-summary-section"
-                  className="glass-panel rounded-2xl p-6 flex flex-col gap-4"
+                  className="glass-panel rounded-2xl p-6 relative overflow-hidden"
                 >
+                  {summarizingThread && <div aria-hidden="true" className="fan-card-sweep" />}
+                  <div className="relative z-10 flex flex-col gap-4">
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
                       <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
@@ -3352,6 +3091,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                       Click <span className="font-semibold text-slate-800">Thread Summary</span> to generate a complete item-by-item summary of everything discussed and agreed upon in this thread.
                     </div>
                   )}
+                  </div>
                 </div>
               </div>
             )}

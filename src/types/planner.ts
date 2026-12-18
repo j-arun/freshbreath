@@ -20,6 +20,8 @@ export interface ReasoningBubble {
   id: string;
   question: string;
   rationale: string;
+  biggerPicture?: string;
+  appliedNarrative?: string;
   options: string[];
   workarounds: string[];
   answer: string;

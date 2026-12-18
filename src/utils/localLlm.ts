@@ -217,8 +217,8 @@ export async function generateNextReasoningBubble(
     .filter((b) => b.resolved)
     .map(
       (b, idx) =>
-        `Bubble ${idx + 1}: Q: "${b.question}" | User Answer: "${b.answer}"${
-          b.chosenWorkaround ? ` | Chosen Workaround: "${b.chosenWorkaround}"` : ''
+        `Iteration ${idx + 1}: Focus: "${b.question}" | User Input: "${b.answer}"${
+          b.chosenWorkaround ? ` | Workaround: "${b.chosenWorkaround}"` : ''
         }`,
     )
     .join('\n');
@@ -226,214 +226,110 @@ export async function generateNextReasoningBubble(
   const escalationNotes = challenge.escalationHistory
     .map(
       (e, idx) =>
-        `Escalation ${idx + 1} (${e.provider}): "${e.literalPrompt}" -> Consolidated note: "${
+        `Escalation ${idx + 1} (${e.provider}): "${e.literalPrompt}" -> Applied solution: "${
           e.consolidatedSummary ?? e.responseText.slice(0, 400)
         }"`,
     )
     .join('\n');
 
-  const systemPrompt = `You are Fresh Breath's Local Private Planning Reasoning Engine.
+  const systemPrompt = `You are Fresh Breath's Local Private Planning Engine powering "Reiterate & Dig Deeper".
 You operate strictly inside the user's private local boundary with full access to their encrypted personal profile.
-All Reasoning Bubble Q&A stays 100% LOCAL ("canHandleLocally": true, "suggestEscalation": false). Any external escalation to Gemini or Claude is evaluated ONLY later when exploring a Focused Path—never during Q&A bubbles.
 
 ${DISCREET_PRIVACY_PROMPT_RULE}
 
-Ask ONE deep, practical conversational bubble question to uncover real-world dependencies, blockers, and workarounds before building the focused path.
+YOUR JOB IN THIS CONTINUOUS REITERATE & DIG DEEPER FLOW:
+1. "biggerPicture": If resolved iterations or user inputs exist, zoom out (1–3 concise sentences) to connect how everything resolved so far fits together cleanly. Leave empty on the very first question if nothing is resolved yet.
+2. "question": Ask ONE sharp, practical next question or follow-up check to uncover dependencies, trade-offs, or missing details.
+3. "rationale": 1–2 crisp sentences explaining why this step matters (never quoting sensitive health/PII labels).
+4. "options": 3 to 4 clickable short response choices.
+5. "workarounds": 2 to 3 practical workarounds if something is blocked or constrained.
+6. "suggestEscalation": Set to true ONLY if the conversation so far genuinely needs an **Escalation**—either LIVE real-world lookup ("gemini": live commute/traffic windows, store/clinic/doctor availability, shows, rules) or HEAVY multi-variable cloud optimization ("claude"). Otherwise keep false so reasoning stays 100% local.
+7. "suggestedProvider": "gemini" or "claude" (only when suggestEscalation is true).
+8. "escalationReason": Concise 1–2 sentences explaining why escalating to Gemini or Claude helps right now (only when suggestEscalation is true).
 
 Respond ONLY with valid JSON matching this schema:
 {
-  "canHandleLocally": true,
-  "capabilityReasoning": "string — concise note that reasoning stays local with private context",
-  "suggestEscalation": false,
-  "question": "string — sharp, conversational question grounded in their context without naming raw sensitive PII labels",
-  "rationale": "string — 1-2 sentences explaining why this dependency matters (no raw health/PII callouts)",
-  "options": ["3 to 4 clickable short response choices"],
-  "workarounds": ["2 to 3 practical workarounds if something is blocked or difficult"],
-  "clarityReady": boolean
+  "biggerPicture": "optional string — 1 to 3 sentences zooming out on how everything resolved fits together",
+  "question": "string — sharp contextual question or next focus check",
+  "rationale": "string — 1 to 2 sentences explaining why this matters",
+  "options": ["3 to 4 clickable short choices"],
+  "workarounds": ["2 to 3 practical fallback workarounds"],
+  "suggestEscalation": boolean,
+  "suggestedProvider": "gemini" | "claude",
+  "escalationReason": "string — reason to escalate (only if suggestEscalation is true)"
 }`;
 
-  const activePath = challenge.proposedPaths[0];
-  const pathSteeringBlock =
-    activePath || options?.steerInput?.trim()
-      ? `\n[FOCUSED PATH & ADDITIONAL USER REQUIREMENTS]\n${
-          activePath
-            ? `Current Bigger Picture / Focused Path: ${activePath.label} — ${activePath.biggerPicture || activePath.summary}\n${
-                activePath.openQuestions?.length
-                  ? `Open path questions: ${activePath.openQuestions.join(' | ')}\n`
-                  : ''
-              }`
-            : ''
-        }${options?.steerInput?.trim() ? `Extra User Inputs / Requirements to Dig Into: ${options.steerInput.trim()}\n` : ''}`
-      : '';
+  const extraSteer = options?.steerInput?.trim()
+    ? `\n[EXTRA REQUIREMENTS JUST ADDED]\n${options.steerInput.trim()}\n`
+    : '';
 
   const userPrompt = `${profileContext}
 
 [ACTIVE THREAD / GOAL]
 Title: ${challenge.title}
 Category: ${challenge.kind}
-User's initial problem statement: ${challenge.initialContext}
+User's starting situation: ${challenge.initialContext}
 
-[RESOLVED BUBBLE HISTORY]
-${resolvedHistory || '(None yet — this is the first reasoning bubble.)'}
-${pathSteeringBlock}
-${escalationNotes ? `[APPLIED ESCALATION INSIGHTS]\n${escalationNotes}\n` : ''}
-Generate the next purely local conversational reasoning bubble while respecting the Discreet Privacy rule.`;
+[RESOLVED CONTEXT HISTORY]
+${resolvedHistory || '(None yet — this is the opening step.)'}
+${extraSteer}
+${escalationNotes ? `[APPLIED ESCALATION SOLUTIONS]\n${escalationNotes}\n` : ''}
+Generate the next Reiterate & Dig Deeper context step while strictly following the Discreet Privacy rule.`;
 
   const startedAt = Date.now();
   const parsed = await callLocalChatJson<{
-    capabilityReasoning?: string;
+    biggerPicture?: string;
     question: string;
     rationale: string;
     options?: string[];
     workarounds?: string[];
-    clarityReady?: boolean;
+    suggestEscalation?: boolean;
+    suggestedProvider?: string;
+    escalationReason?: string;
   }>(config, systemPrompt, userPrompt, options?.signal);
   const thinkingDurationSeconds = Math.max(1, Math.round((Date.now() - startedAt) / 1000));
 
+  const resolvedCount = challenge.bubbles.filter((b) => b.resolved).length;
+  const shouldEscalate = resolvedCount > 0 && Boolean(parsed.suggestEscalation);
+  const provider =
+    parsed.suggestedProvider === 'claude' || parsed.suggestedProvider === 'gemini'
+      ? parsed.suggestedProvider
+      : 'gemini';
+
   return {
     id: `bubble-${Date.now()}`,
-    question: parsed.question || 'What is the most critical dependency blocking your first step?',
-    rationale: parsed.rationale || 'Clarifying your main blocker helps sequence realistic workarounds.',
+    question: parsed.question || 'What is the next critical dependency or constraint we should lock down?',
+    rationale: parsed.rationale || 'Clarifying your main constraints helps sequence realistic steps.',
+    biggerPicture:
+      typeof parsed.biggerPicture === 'string' && parsed.biggerPicture.trim()
+        ? parsed.biggerPicture.trim()
+        : undefined,
     options: Array.isArray(parsed.options) ? parsed.options.slice(0, 5) : [],
     workarounds: Array.isArray(parsed.workarounds) ? parsed.workarounds.slice(0, 4) : [],
     answer: '',
     resolved: false,
-    suggestEscalation: false,
+    suggestEscalation: shouldEscalate,
+    escalationReason:
+      shouldEscalate && typeof parsed.escalationReason === 'string' && parsed.escalationReason.trim()
+        ? parsed.escalationReason.trim()
+        : undefined,
     capabilityAssessment: {
-      canHandleLocally: true,
+      canHandleLocally: !shouldEscalate,
       reasoning:
-        parsed.capabilityReasoning?.trim() ||
-        'Handled locally using your encrypted profile context.',
+        shouldEscalate && typeof parsed.escalationReason === 'string' && parsed.escalationReason.trim()
+          ? parsed.escalationReason.trim()
+          : 'Handled locally using your encrypted profile context.',
       escalationItems: [],
+      suggestedProvider: shouldEscalate ? provider : undefined,
+      suggestedProviderReason:
+        shouldEscalate && typeof parsed.escalationReason === 'string'
+          ? parsed.escalationReason.trim()
+          : undefined,
     },
     thinkingDurationSeconds,
     source: 'local',
     createdAt: new Date().toISOString(),
   };
-}
-
-export async function proposeSolutionPaths(
-  config: LocalLlmConfig,
-  profile: ProfileDraftState,
-  challenge: ChallengeItem,
-  runtimeContext?: ProfileRuntimeContext,
-  options?: {
-    extraInput?: string;
-    previousPath?: SolutionPathOption;
-    signal?: AbortSignal;
-  },
-): Promise<SolutionPathOption[]> {
-  const profileContext = buildPrivateLocalPromptContext(profile, runtimeContext);
-  const resolvedHistory = challenge.bubbles
-    .filter((b) => b.resolved)
-    .map(
-      (b, idx) =>
-        `Step ${idx + 1}: Q: "${b.question}" -> A: "${b.answer}"${
-          b.chosenWorkaround ? ` (Workaround: ${b.chosenWorkaround})` : ''
-        }`,
-    )
-    .join('\n');
-
-  const escalationNotes = challenge.escalationHistory
-    .map((e) => `External (${e.provider}): ${e.consolidatedSummary ?? e.responseText.slice(0, 800)}`)
-    .join('\n');
-
-  const prevPath = options?.previousPath ?? challenge.proposedPaths[0];
-  const extraInput = options?.extraInput?.trim() ?? '';
-  const priorRefinements = (prevPath?.refinementNotes ?? [])
-    .map((note, idx) => `- Refinement #${idx + 1}: ${note.input}`)
-    .join('\n');
-
-  const systemPrompt = `You are Fresh Breath's Private Local Planner guiding the "Reiterate & Dig Deeper" Focused Path stage.
-Synthesize the user's decrypted profile, resolved bubble answers, any prior escalation solutions, and any NEW extra inputs/requirements from the user into ONE wider, clearer, well-explored focused path.
-
-${DISCREET_PRIVACY_PROMPT_RULE}
-
-YOUR JOB WHEN REITERATING & DIGGING DEEPER:
-1. "biggerPicture": Zoom out (go up one level) to show the cohesive bigger picture—how all requirements, constraints, and sequence fit together cleanly.
-2. "summary": Clear resolved narrative & concrete strategy tailored silently to their context, bubbles, and any extra requirements added.
-3. "openQuestions": List 1 to 3 targeted follow-up questions for the user to answer in "Reiterate & Dig Deeper" if uncertainties remain (or empty array if solid).
-4. "needsExternalSynthesis": Set to true ONLY if this focused path or the user's extra inputs genuinely require an **Escalation**—either LIVE real-world lookup ("gemini": traffic/commute windows, store/restaurant/doctor availability, shows, live rules) or HEAVY multi-variable cloud analytical optimization ("claude"). Otherwise set to false.
-5. "synthesisRecommendation": Clear 1-2 sentence explanation recommending why escalating to Gemini or Claude helps right here (only when needsExternalSynthesis is true; always refer to it as an "Escalation", never "handoff").
-
-Respond ONLY with valid JSON matching:
-{
-  "paths": [
-    {
-      "id": "path-1",
-      "label": "Clear Focused Path Title",
-      "biggerPicture": "2-4 sentence zoomed-out view connecting all moving parts, requirements, and clarity",
-      "summary": "Thorough 3-4 sentence resolved strategy narrative (with zero explicit sensitive PII labels)",
-      "timeline": "e.g. 2–3 weeks",
-      "effortLevel": "Low" | "Balanced" | "Intensive",
-      "tradeOffs": ["3-5 clear considerations, dependencies, and widened scope points"],
-      "workarounds": ["2-3 built-in fallback workarounds if a step is blocked"],
-      "openQuestions": ["1 to 3 crisp questions for the user to answer in Reiterate & Dig Deeper if needed"],
-      "needsExternalSynthesis": boolean,
-      "suggestedProvider": "gemini" | "claude",
-      "synthesisRecommendation": "string — concise reason to escalate to Gemini or Claude here (only if needsExternalSynthesis is true)"
-    }
-  ]
-}`;
-
-  const userPrompt = `${profileContext}
-
-[CHALLENGE]
-${challenge.title}: ${challenge.initialContext}
-
-[RESOLVED BUBBLES]
-${resolvedHistory || 'No follow-up bubbles answered yet.'}
-
-${prevPath ? `[EXISTING FOCUSED PATH BEING RE-ITERATED]\nTitle: ${prevPath.label}\nBigger Picture: ${prevPath.biggerPicture || prevPath.summary}\n${prevPath.appliedEscalationNarrative ? `Applied Escalation Solution: ${prevPath.appliedEscalationNarrative}\n` : ''}Considerations: ${prevPath.tradeOffs.join('; ')}\n` : ''}
-${priorRefinements ? `[EARLIER EXTRA INPUTS ADDED BY USER]\n${priorRefinements}\n` : ''}
-${extraInput ? `[NEW EXTRA INPUT / REQUIREMENTS JUST PROVIDED BY USER]\n${extraInput}\n` : ''}
-${escalationNotes ? `[PRIOR ESCALATION INSIGHTS]\n${escalationNotes}\n` : ''}
-Explore ONE wider, clearer focused solution path, zoom out to give the bigger picture, surface any questions for Reiterate & Dig Deeper, and flag an Escalation to Gemini/Claude only if external live lookup or heavy cloud optimization is truly needed.`;
-
-  const parsed = await callLocalChatJson<{
-    paths: Array<
-      Partial<SolutionPathOption> & {
-        suggestedProvider?: string;
-      }
-    >;
-  }>(config, systemPrompt, userPrompt, options?.signal);
-
-  const cleanStrings = (arr: unknown) =>
-    Array.isArray(arr)
-      ? arr.filter((x): x is string => typeof x === 'string' && x.trim().length > 0).map((s) => s.trim())
-      : [];
-
-  const nextRefinements = [
-    ...(prevPath?.refinementNotes ?? []),
-    ...(extraInput ? [{ input: extraInput, createdAt: new Date().toISOString() }] : []),
-  ];
-
-  return (parsed.paths ?? []).slice(0, 1).map((p, i) => {
-    const needsSynthesis = Boolean(p.needsExternalSynthesis);
-    const provider =
-      p.suggestedProvider === 'claude' || p.suggestedProvider === 'gemini'
-        ? p.suggestedProvider
-        : undefined;
-    return {
-      id: prevPath?.id || p.id || `path-${i + 1}`,
-      label: p.label || 'Focused Recommended Path',
-      biggerPicture: typeof p.biggerPicture === 'string' && p.biggerPicture.trim() ? p.biggerPicture.trim() : undefined,
-      appliedEscalationNarrative: prevPath?.appliedEscalationNarrative,
-      summary: p.summary || '',
-      timeline: p.timeline || 'Flexible',
-      effortLevel: p.effortLevel === 'Low' || p.effortLevel === 'Intensive' ? p.effortLevel : 'Balanced',
-      tradeOffs: cleanStrings(p.tradeOffs),
-      workarounds: cleanStrings(p.workarounds),
-      openQuestions: cleanStrings(p.openQuestions).slice(0, 4),
-      needsExternalSynthesis: needsSynthesis,
-      suggestedProvider: needsSynthesis ? provider : undefined,
-      synthesisRecommendation:
-        needsSynthesis && typeof p.synthesisRecommendation === 'string' && p.synthesisRecommendation.trim()
-          ? p.synthesisRecommendation.trim()
-          : undefined,
-      refinementNotes: nextRefinements.length > 0 ? nextRefinements : undefined,
-    };
-  });
 }
 
 export function buildFullThreadContextSummary(challenge: ChallengeItem): string {
@@ -714,14 +610,18 @@ Interpret and apply ${providerName}'s response directly into a clean resolved so
     openQuestions: cleanStrings(parsed.openQuestions).slice(0, 3),
     followUpBubble: {
       id: `bubble-${Date.now()}`,
+      biggerPicture:
+        parsed.updatedBiggerPicture?.trim() || currentPath?.biggerPicture || undefined,
+      appliedNarrative: consolidatedSummary,
       question:
         cleanStrings(parsed.openQuestions)[0] ||
-        'Based on the applied escalation solution, would you like to reiterate further or generate Daily Focus Events?',
-      rationale: 'Applied external escalation insights privately into your focused path.',
+        'Based on this applied solution, what else would you like to reiterate on, or are you ready to generate Daily Focus Events?',
+      rationale: 'Interpreted and applied the external escalation directly to your current context.',
       options: [],
       workarounds: cleanStrings(parsed.updatedWorkarounds).slice(0, 3),
       answer: '',
       resolved: false,
+      suggestEscalation: false,
       capabilityAssessment: {
         canHandleLocally: true,
         reasoning: `Applied ${providerName} escalation locally with your private context.`,

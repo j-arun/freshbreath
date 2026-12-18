@@ -135,6 +135,97 @@
     outline: 2px solid #0f766e;
     outline-offset: 2px;
   }
+
+  .fan-card-sweep {
+    position: absolute;
+    inset: -35%;
+    z-index: 0;
+    pointer-events: none;
+    background:
+      conic-gradient(
+        from 215deg at 14% 92%,
+        rgba(146, 197, 220, 0.28) 0deg 26deg,
+        rgba(123, 196, 174, 0.26) 26deg 52deg,
+        rgba(230, 185, 72, 0.22) 52deg 76deg,
+        rgba(223, 122, 59, 0.18) 76deg 100deg,
+        rgba(141, 110, 193, 0.22) 100deg 126deg,
+        rgba(242, 207, 212, 0.24) 126deg 154deg,
+        transparent 154deg 360deg
+      );
+    filter: blur(22px);
+    will-change: transform, opacity;
+    animation: fanCardGlide 4.8s cubic-bezier(0.37, 0, 0.63, 1) infinite alternate;
+  }
+
+  .fan-box-sweep {
+    position: absolute;
+    inset: 0;
+    z-index: 10;
+    pointer-events: none;
+    overflow: hidden;
+    border-radius: inherit;
+    border: 1px solid rgba(15, 118, 110, 0.34);
+  }
+
+  .fan-box-sweep::before {
+    content: "";
+    position: absolute;
+    top: -40%;
+    bottom: -40%;
+    left: -65%;
+    width: 110%;
+    background: linear-gradient(
+      112deg,
+      transparent 8%,
+      rgba(146, 197, 220, 0.26) 24%,
+      rgba(123, 196, 174, 0.28) 38%,
+      rgba(230, 185, 72, 0.20) 50%,
+      rgba(141, 110, 193, 0.22) 62%,
+      rgba(242, 207, 212, 0.24) 76%,
+      transparent 92%
+    );
+    filter: blur(10px);
+    will-change: transform, opacity;
+    animation: fanBoxSweepGlide 3.2s cubic-bezier(0.37, 0, 0.63, 1) infinite;
+  }
 }
 
+@keyframes fanCardGlide {
+  0% {
+    transform: translate3d(-10%, 6%, 0) scale(0.98);
+    opacity: 0.55;
+  }
+  50% {
+    transform: translate3d(4%, -4%, 0) scale(1.04);
+    opacity: 0.9;
+  }
+  100% {
+    transform: translate3d(12%, -8%, 0) scale(1.01);
+    opacity: 0.65;
+  }
+}
+
+@keyframes fanBoxSweepGlide {
+  0% {
+    transform: translate3d(-35%, 0, 0);
+    opacity: 0.55;
+  }
+  50% {
+    transform: translate3d(55%, 0, 0);
+    opacity: 0.95;
+  }
+  100% {
+    transform: translate3d(135%, 0, 0);
+    opacity: 0.55;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fan-card-sweep,
+  .fan-box-sweep::before {
+    animation: none;
+    transform: none;
+    opacity: 0.45;
+  }
+}
 
