@@ -1,4 +1,5 @@
 import {
+  AvatarPresetId,
   InferredFact,
   InferredProfileState,
   InferredWeeklyVersion,
@@ -251,6 +252,7 @@ export function buildPortableProfileBackup(params: {
     exportedAt: new Date().toISOString(),
     sourceUsername: params.username,
     originalProfile: {
+      ...(params.originalProfile.avatarId ? { avatarId: params.originalProfile.avatarId } : {}),
       answers: { ...params.originalProfile.answers },
       skippedIds: [...params.originalProfile.skippedIds],
       customFacts: params.originalProfile.customFacts.map((f) => ({ ...f })),
@@ -342,7 +344,16 @@ export function parsePortableProfileBackup(rawJson: string): {
         }))
     : [];
 
+  const importedAvatarId: AvatarPresetId | undefined =
+    rawProfile.avatarId === 'breeze' ||
+    rawProfile.avatarId === 'crest' ||
+    rawProfile.avatarId === 'grove' ||
+    rawProfile.avatarId === 'compass'
+      ? rawProfile.avatarId
+      : undefined;
+
   const originalProfile: ProfileDraftState = {
+    ...(importedAvatarId ? { avatarId: importedAvatarId } : {}),
     answers: sanitizedAnswers,
     skippedIds,
     customFacts,

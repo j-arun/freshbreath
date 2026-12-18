@@ -58,7 +58,10 @@ export interface CustomProfileFact {
   privacyPolicy: PrivacyPolicy;
 }
 
+export type AvatarPresetId = 'breeze' | 'crest' | 'grove' | 'compass';
+
 export interface ProfileDraftState {
+  avatarId?: AvatarPresetId;
   answers: Record<string, AnswerValue>;
   skippedIds: string[];
   customFacts: CustomProfileFact[];

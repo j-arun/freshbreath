@@ -29,6 +29,11 @@ import { parsePortableProfileBackup } from '../utils/inferredProfile';
 import { computeProfileStats, isQuestionAnswered } from '../utils/profileContext';
 import { QuestionCard } from './QuestionCard';
 import { LiveFeedInspector } from './LiveFeedInspector';
+import {
+  AVATAR_PRESETS,
+  DEFAULT_AVATAR_ID,
+  ProfileAvatar,
+} from './ProfileAvatar';
 import { AuthenticatorEnrollmentPanel } from './SensitiveModeUnlockModal';
 
 interface OneTimeProfileSetupProps {
@@ -60,7 +65,10 @@ export const OneTimeProfileSetup: React.FC<OneTimeProfileSetupProps> = ({
   onCompleteAndEncrypt,
   onLogout,
 }) => {
-  const [draft, setDraft] = useState<ProfileDraftState>(initialProfile);
+  const [draft, setDraft] = useState<ProfileDraftState>(() => ({
+    ...initialProfile,
+    avatarId: initialProfile.avatarId ?? DEFAULT_AVATAR_ID,
+  }));
   const [importedExtras, setImportedExtras] = useState<{
     inferredProfile?: InferredProfileState;
     inferredWeeklyVersions?: InferredWeeklyVersion[];
@@ -156,6 +164,7 @@ export const OneTimeProfileSetup: React.FC<OneTimeProfileSetupProps> = ({
 
   const handleReset = () => {
     setDraft({
+      avatarId: DEFAULT_AVATAR_ID,
       answers: {},
       skippedIds: [],
       customFacts: [],
@@ -175,7 +184,10 @@ export const OneTimeProfileSetup: React.FC<OneTimeProfileSetupProps> = ({
     try {
       const text = await file.text();
       const parsed = parsePortableProfileBackup(text);
-      setDraft(parsed.originalProfile);
+      setDraft({
+        ...parsed.originalProfile,
+        avatarId: parsed.originalProfile.avatarId ?? DEFAULT_AVATAR_ID,
+      });
       setImportedExtras(
         parsed.inferredProfile || parsed.inferredWeeklyVersions
           ? {
@@ -214,9 +226,12 @@ export const OneTimeProfileSetup: React.FC<OneTimeProfileSetupProps> = ({
     <div className="min-h-screen flex flex-col text-[#0F172A]">
       <header className="sticky top-0 z-30 glass-header px-6 py-3.5">
         <div className="max-w-[1440px] mx-auto flex items-center justify-between gap-8">
-          <span className="text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0">
-            Fresh Breath
-          </span>
+          <div className="flex items-center gap-2.5 whitespace-nowrap shrink-0">
+            <ProfileAvatar avatarId={draft.avatarId} size="sm" />
+            <span className="text-lg font-bold tracking-tight text-slate-900">
+              Fresh Breath
+            </span>
+          </div>
 
           <nav
             aria-label="Profile sections"
@@ -412,6 +427,48 @@ export const OneTimeProfileSetup: React.FC<OneTimeProfileSetupProps> = ({
                   {error}
                 </div>
               )}
+            </div>
+
+            {/* In-App Avatar Selector (Default pre-selected, strictly local inside Fresh Breath) */}
+            <div className="glass-panel rounded-2xl p-5 flex flex-col gap-3">
+              <div>
+                <h2 className="text-sm font-bold text-slate-900">
+                  Choose Your In-App Avatar
+                </h2>
+                <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">
+                  Optional display emblem shown beside Fresh Breath once you log in. No personal photo is uploaded, and this avatar stays strictly inside the app.
+                </p>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                {AVATAR_PRESETS.map((preset) => {
+                  const selected = (draft.avatarId ?? DEFAULT_AVATAR_ID) === preset.id;
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() =>
+                        setDraft((prev) => ({
+                          ...prev,
+                          avatarId: preset.id,
+                          updatedAt: new Date().toISOString(),
+                        }))
+                      }
+                      aria-pressed={selected}
+                      className={`flex items-center gap-2.5 p-2.5 rounded-xl border text-left transition-colors cursor-pointer ${
+                        selected
+                          ? 'border-teal-700 bg-teal-50/85 text-teal-950'
+                          : 'border-white/75 bg-white/55 hover:bg-white/85 text-slate-800'
+                      }`}
+                    >
+                      <ProfileAvatar avatarId={preset.id} size="md" />
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold truncate">{preset.label}</div>
+                        <div className="text-[11px] text-slate-500 truncate">{preset.subtitle}</div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
             {/* Authenticator (2FA for Sensitive Mode) Onboarding Card */}

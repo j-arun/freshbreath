@@ -49,6 +49,7 @@ import {
 } from '../types/planner';
 import {
   AppOperatingMode,
+  AvatarPresetId,
   PendingInferencePrompt,
   ProfileDraftState,
 } from '../types/profile';
@@ -98,6 +99,12 @@ import {
 import { EscalationGateModal } from './EscalationGateModal';
 import { ProfileUpdateModal } from './ProfileUpdateModal';
 import {
+  AVATAR_PRESETS,
+  DEFAULT_AVATAR_ID,
+  formatVaultOwnerName,
+  ProfileAvatar,
+} from './ProfileAvatar';
+import {
   AuthenticatorEnrollmentPanel,
   SensitiveModeUnlockModal,
 } from './SensitiveModeUnlockModal';
@@ -132,6 +139,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
   onDeleteVault,
 }) => {
   const [view, setView] = useState<WorkspaceView>('challenges');
+  const ownerName = formatVaultOwnerName(username);
   // Session operating mode always starts cleanly in Normal Mode (Copy 1 only)
   const [operatingMode, setOperatingMode] = useState<AppOperatingMode>('normal');
   const [showSensitiveUnlockModal, setShowSensitiveUnlockModal] = useState(false);
@@ -1141,9 +1149,12 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
       {/* Top Bar Contract: Zone 1 Wordmark — Zone 2 Views — Zone 3 Corner Log Out icon */}
       <header className="sticky top-0 z-30 glass-header px-6 py-3.5">
         <div className="max-w-[1440px] mx-auto flex items-center justify-between gap-8">
-          <span className="text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0">
-            Fresh Breath
-          </span>
+          <div className="flex items-center gap-2.5 whitespace-nowrap shrink-0">
+            <ProfileAvatar avatarId={payload.profile.avatarId} size="sm" />
+            <span className="text-lg font-bold tracking-tight text-slate-900">
+              Fresh Breath
+            </span>
+          </div>
 
           <nav aria-label="Workspace views" className="flex items-center gap-6 text-sm font-medium text-slate-700">
             <button
@@ -1266,13 +1277,13 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
 
       <main className="flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 py-6">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          {/* Left Navigation Rail — Working Threads Only */}
+          {/* Left Navigation Rail */}
           <aside className="lg:col-span-3 flex flex-col gap-4 lg:sticky lg:top-20">
-            {/* Encrypted Working Threads Stored as Part of Profile */}
+            {/* Encrypted Threads Stored as Part of Profile */}
             <div className="glass-panel rounded-2xl p-3 flex flex-col gap-1">
               <div className="px-2 py-1 flex items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-slate-600">
-                  Working Threads ({payload.challenges.length})
+                <span className="text-xs font-semibold text-slate-600 truncate">
+                  Fresh Breath of {ownerName} ({payload.challenges.length})
                 </span>
                 {payload.challenges.some((c) => !lockedThreadIds.includes(c.id)) && (
                   <button
@@ -1566,7 +1577,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
               <div className="glass-panel rounded-2xl p-8 max-w-3xl text-center flex flex-col items-center gap-3">
                 <Lock className="w-6 h-6 text-teal-800" aria-hidden="true" />
                 <h1 className="text-lg font-bold text-slate-900">
-                  Encrypted Working Threads
+                  Fresh Breath of {ownerName}
                 </h1>
                 <p className="text-xs text-slate-600 max-w-md leading-relaxed">
                   Your saved threads are stored encrypted inside your profile vault on the left. Click any encrypted thread and enter your passphrase to view what was discussed, or start a new thread.
@@ -2894,6 +2905,54 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                         <UserCog className="w-3.5 h-3.5" aria-hidden="true" />
                         <span>Update Profile via Private LLM</span>
                       </button>
+                    </div>
+                  </div>
+
+                  {/* In-App Avatar Selection (Private to Fresh Breath Only) */}
+                  <div className="pt-4 border-t border-white/60 flex flex-col gap-3">
+                    <div>
+                      <h2 className="text-sm font-bold text-slate-900">
+                        In-App Avatar
+                      </h2>
+                      <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">
+                        Displayed beside Fresh Breath while logged in. Stays strictly inside this app and is never uploaded or sent outside.
+                      </p>
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                      {AVATAR_PRESETS.map((preset) => {
+                        const selected =
+                          (payload.profile.avatarId ?? DEFAULT_AVATAR_ID) === preset.id;
+                        return (
+                          <button
+                            key={preset.id}
+                            type="button"
+                            onClick={() => {
+                              const nextAvatarId: AvatarPresetId = preset.id;
+                              void onUpdatePayload((prev) => ({
+                                ...prev,
+                                profile: {
+                                  ...prev.profile,
+                                  avatarId: nextAvatarId,
+                                  updatedAt: new Date().toISOString(),
+                                },
+                                updatedAt: new Date().toISOString(),
+                              }));
+                            }}
+                            aria-pressed={selected}
+                            className={`flex items-center gap-2.5 p-2.5 rounded-xl border text-left transition-colors cursor-pointer ${
+                              selected
+                                ? 'border-teal-700 bg-teal-50/85 text-teal-950'
+                                : 'border-white/75 bg-white/55 hover:bg-white/85 text-slate-800'
+                            }`}
+                          >
+                            <ProfileAvatar avatarId={preset.id} size="md" />
+                            <div className="min-w-0">
+                              <div className="text-xs font-semibold truncate">{preset.label}</div>
+                              <div className="text-[11px] text-slate-500 truncate">{preset.subtitle}</div>
+                            </div>
+                          </button>
+                        );
+                      })}
                     </div>
                   </div>
 
