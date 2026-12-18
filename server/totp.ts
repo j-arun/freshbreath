@@ -49,15 +49,9 @@ export function generateTotpSecret(): string {
 
 export function buildOtpAuthUri(username: string, secretBase32: string): string {
   const issuer = 'Fresh Breath';
+  const encIssuer = encodeURIComponent(issuer);
   const account = encodeURIComponent(`${issuer}:${username}`);
-  const params = new URLSearchParams({
-    secret: secretBase32,
-    issuer,
-    algorithm: 'SHA1',
-    digits: '6',
-    period: '30',
-  });
-  return `otpauth://totp/${account}?${params.toString()}`;
+  return `otpauth://totp/${account}?secret=${encodeURIComponent(secretBase32)}&issuer=${encIssuer}&algorithm=SHA1&digits=6&period=30`;
 }
 
 function computeTotpAtCounter(secretBytes: Buffer, counter: number): string {
@@ -79,7 +73,7 @@ function computeTotpAtCounter(secretBytes: Buffer, counter: number): string {
 }
 
 /**
- * Verifies a 6-digit RFC 6238 TOTP code against a Base32 secret with +/- 1 step (30s) window.
+ * Verifies a 6-digit RFC 6238 TOTP code against a Base32 secret with +/- 2 steps (+/- 60s) window.
  */
 export function verifyTotpCode(secretBase32: string, rawCode: string, nowMs = Date.now()): boolean {
   const sanitized = rawCode.replace(/\s+/g, '').trim();
@@ -92,8 +86,10 @@ export function verifyTotpCode(secretBase32: string, rawCode: string, nowMs = Da
   const providedBuf = Buffer.from(sanitized, 'utf8');
 
   let matched = false;
-  for (let delta = -1; delta <= 1; delta += 1) {
-    const candidate = computeTotpAtCounter(secretBytes, currentCounter + delta);
+  for (let delta = -2; delta <= 2; delta += 1) {
+    const candidateCounter = currentCounter + delta;
+    if (candidateCounter < 0) continue;
+    const candidate = computeTotpAtCounter(secretBytes, candidateCounter);
     const candidateBuf = Buffer.from(candidate, 'utf8');
     if (
       candidateBuf.length === providedBuf.length &&
@@ -103,4 +99,19 @@ export function verifyTotpCode(secretBase32: string, rawCode: string, nowMs = Da
     }
   }
   return matched;
+}
+
+export function buildTotpMismatchMessage(
+  clientNowMs: unknown,
+  serverNowMs = Date.now(),
+): string {
+  const serverIso = new Date(serverNowMs).toISOString().replace(/\.\d{3}Z$/, 'Z');
+  if (typeof clientNowMs === 'number' && Number.isFinite(clientNowMs)) {
+    const diffSec = Math.round((clientNowMs - serverNowMs) / 1000);
+    if (Math.abs(diffSec) >= 45) {
+      const clientIso = new Date(clientNowMs).toISOString().replace(/\.\d{3}Z$/, 'Z');
+      return `Invalid 6-digit Authenticator code: server UTC (${serverIso}) and browser UTC (${clientIso}) differ by ${Math.abs(diffSec)}s. Sync system UTC time on your PC/server and Authenticator device.`;
+    }
+  }
+  return `Invalid 6-digit Authenticator code for UTC ${serverIso}. Check automatic date/time sync on both your PC and phone, and ensure you are reading the newest QR entry.`;
 }

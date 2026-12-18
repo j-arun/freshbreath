@@ -166,7 +166,7 @@ export async function fetchTotpStatus(
 export async function beginTotpSetupOnServer(
   token: string,
   passphrase: string,
-): Promise<{ otpauthUri: string; manualSecret: string; qrDataUrl: string }> {
+): Promise<{ otpauthUri: string; manualSecret: string; qrDataUrl: string; serverUtc: string }> {
   const res = await fetch('/api/vault/totp/begin-setup', {
     method: 'POST',
     headers: {
@@ -180,6 +180,7 @@ export async function beginTotpSetupOnServer(
     otpauthUri?: string;
     manualSecret?: string;
     qrDataUrl?: string;
+    serverUtc?: string;
   };
   if (!res.ok || !data.otpauthUri || !data.manualSecret || !data.qrDataUrl) {
     throw new Error(data.error || 'Failed to generate Authenticator QR code.');
@@ -188,6 +189,7 @@ export async function beginTotpSetupOnServer(
     otpauthUri: data.otpauthUri,
     manualSecret: data.manualSecret,
     qrDataUrl: data.qrDataUrl,
+    serverUtc: data.serverUtc ?? new Date().toISOString(),
   };
 }
 
@@ -202,7 +204,7 @@ export async function confirmTotpSetupOnServer(
       'Content-Type': 'application/json',
       Authorization: `Bearer ${token}`,
     },
-    body: JSON.stringify({ passphrase, code }),
+    body: JSON.stringify({ passphrase, code, clientNowMs: Date.now() }),
   });
   const data = (await res.json()) as {
     error?: string;
@@ -237,7 +239,7 @@ export async function unlockSensitiveModeOnServer(
       'Content-Type': 'application/json',
       Authorization: `Bearer ${token}`,
     },
-    body: JSON.stringify({ passphrase, code }),
+    body: JSON.stringify({ passphrase, code, clientNowMs: Date.now() }),
   });
   const data = (await res.json()) as {
     error?: string;

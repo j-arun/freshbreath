@@ -33,6 +33,7 @@ export const AuthenticatorEnrollmentPanel: React.FC<AuthenticatorEnrollmentPanel
   const [setupData, setSetupData] = useState<{
     qrDataUrl: string;
     manualSecret: string;
+    serverUtc: string;
   } | null>(null);
   const [code, setCode] = useState('');
   const [copiedSecret, setCopiedSecret] = useState(false);
@@ -51,7 +52,11 @@ export const AuthenticatorEnrollmentPanel: React.FC<AuthenticatorEnrollmentPanel
     setBusy(true);
     try {
       const res = await beginTotpSetupOnServer(token, passphrase.trim());
-      setSetupData({ qrDataUrl: res.qrDataUrl, manualSecret: res.manualSecret });
+      setSetupData({
+        qrDataUrl: res.qrDataUrl,
+        manualSecret: res.manualSecret,
+        serverUtc: res.serverUtc,
+      });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not start Authenticator setup.');
     } finally {
@@ -158,7 +163,7 @@ export const AuthenticatorEnrollmentPanel: React.FC<AuthenticatorEnrollmentPanel
             />
             <div className="flex-1 flex flex-col gap-2 text-xs text-slate-700 w-full">
               <p className="leading-relaxed">
-                1. Open your Authenticator app and scan this QR code (generated offline inside your local Fresh Breath server).
+                1. Scan this QR code with Google Authenticator, Aegis, 2FAS, or Authy (generated offline locally). Verification expects current UTC time (<span className="font-mono text-[11px]">{setupData.serverUtc.replace(/\.\d{3}Z$/, 'Z')}</span>).
               </p>
               <div>
                 <div className="text-[11px] font-semibold text-slate-600 mb-1">

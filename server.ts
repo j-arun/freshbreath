@@ -7,7 +7,12 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import QRCode from 'qrcode';
 import { resolveOutboundAdapter } from './server/outboundAdapters';
-import { buildOtpAuthUri, generateTotpSecret, verifyTotpCode } from './server/totp';
+import {
+  buildOtpAuthUri,
+  buildTotpMismatchMessage,
+  generateTotpSecret,
+  verifyTotpCode,
+} from './server/totp';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -429,6 +434,7 @@ async function startServer() {
         otpauthUri,
         manualSecret: pendingSecret,
         qrDataUrl,
+        serverUtc: new Date().toISOString(),
       });
     } catch {
       res.status(500).json({ error: 'Failed to initialize Authenticator setup.' });
@@ -439,7 +445,7 @@ async function startServer() {
   app.post('/api/vault/totp/confirm-setup', requireAuth, (req: AuthenticatedRequest, res: Response) => {
     try {
       const username = req.authUsername;
-      const { passphrase, code } = req.body ?? {};
+      const { passphrase, code, clientNowMs } = req.body ?? {};
       if (!username) {
         res.status(401).json({ error: 'Authentication required.' });
         return;
@@ -469,7 +475,7 @@ async function startServer() {
         return;
       }
       if (!verifyTotpCode(pendingSecret, code)) {
-        res.status(401).json({ error: 'Invalid 6-digit Authenticator code. Check device time and try again.' });
+        res.status(401).json({ error: buildTotpMismatchMessage(clientNowMs) });
         return;
       }
 
@@ -492,7 +498,7 @@ async function startServer() {
   app.post('/api/vault/sensitive-unlock', requireAuth, (req: AuthenticatedRequest, res: Response) => {
     try {
       const username = req.authUsername;
-      const { passphrase, code } = req.body ?? {};
+      const { passphrase, code, clientNowMs } = req.body ?? {};
       if (!username) {
         res.status(401).json({ error: 'Authentication required.' });
         return;
@@ -525,7 +531,7 @@ async function startServer() {
         return;
       }
       if (!verifyTotpCode(record.totp.secret, code)) {
-        res.status(401).json({ error: 'Invalid 6-digit Authenticator code.' });
+        res.status(401).json({ error: buildTotpMismatchMessage(clientNowMs) });
         return;
       }
 
