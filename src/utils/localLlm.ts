@@ -436,99 +436,6 @@ Explore ONE wider, clearer focused solution path, zoom out to give the bigger pi
   });
 }
 
-export async function buildTaskBlueprintForPath(
-  config: LocalLlmConfig,
-  profile: ProfileDraftState,
-  challenge: ChallengeItem,
-  chosenPath: SolutionPathOption,
-  runtimeContext?: ProfileRuntimeContext,
-  signal?: AbortSignal,
-): Promise<ActionTask[]> {
-  const profileContext = buildPrivateLocalPromptContext(profile, runtimeContext);
-  const resolvedHistory = challenge.bubbles
-    .filter((b) => b.resolved)
-    .map((b) => `Q: ${b.question} -> A: ${b.answer}`)
-    .join('\n');
-
-  const systemPrompt = `You are Fresh Breath's Private Execution Architect.
-${DISCREET_PRIVACY_PROMPT_RULE}
-
-Break the chosen solution path into concrete, sequential Daily Focus events/tasks. Crucially, for EACH AND EVERY task, provide:
-- "takeCareOf": what needs to be taken care of (documents, dependencies, checks)
-- "dos": clear Do's
-- "donts": clear Don'ts / pitfalls to avoid
-- "howToSteps": explicit step-by-step instructions grounded silently in their real-world context (rent, vehicles, Aadhaar/Bank/PAN anchors, family support, schedule) without awkwardly printing sensitive medical or private labels.
-- "whySuggestedTip": a concise, discreet 1-2 sentence tip explaining *why* this task or precaution matters (again, never quoting sensitive medical/PII labels awkwardly).
-
-Respond ONLY with valid JSON:
-{
-  "tasks": [
-    {
-      "title": "Actionable event/task title",
-      "phase": "e.g. Phase 1 · Preparation",
-      "eventWhen": "e.g. Today · Morning or This Week",
-      "priority": "high" | "medium" | "low",
-      "estimatedTime": "e.g. 45 mins",
-      "takeCareOf": ["Thing to check or prepare 1", "Thing 2"],
-      "dos": ["Do 1", "Do 2"],
-      "donts": ["Don't 1", "Don't 2"],
-      "howToSteps": ["Step 1...", "Step 2...", "Step 3..."],
-      "workaroundNote": "Practical fallback if blocked",
-      "whySuggestedTip": "Discreet 1-2 sentence explanation of why this action or precaution is suggested",
-      "dailyFocus": boolean
-    }
-  ]
-}`;
-
-  const extraInputsText =
-    chosenPath.refinementNotes && chosenPath.refinementNotes.length > 0
-      ? `\nExtra Requirements Added:\n${chosenPath.refinementNotes.map((n) => `- ${n.input}`).join('\n')}`
-      : '';
-  const escalationNarrativeText = chosenPath.appliedEscalationNarrative
-    ? `\nApplied Escalation Solution:\n${chosenPath.appliedEscalationNarrative}`
-    : '';
-
-  const userPrompt = `${profileContext}
-
-[CHALLENGE]
-${challenge.title}: ${challenge.initialContext}
-
-[RESOLVED ANSWERS]
-${resolvedHistory || 'None'}
-
-[CHOSEN PATH]
-${chosenPath.label} (${chosenPath.timeline}): ${chosenPath.biggerPicture ? `${chosenPath.biggerPicture}\n` : ''}${chosenPath.summary}${escalationNarrativeText}${extraInputsText}
-
-Generate 5 to 9 actionable events/tasks with "takeCareOf", "dos", "donts", "howToSteps", and a discreet "whySuggestedTip" for every single task.`;
-
-  const parsed = await callLocalChatJson<{ tasks: Array<Partial<ActionTask>> }>(
-    config,
-    systemPrompt,
-    userPrompt,
-    signal,
-  );
-
-  const cleanList = (arr: unknown) =>
-    Array.isArray(arr) ? arr.filter((x): x is string => typeof x === 'string' && x.trim().length > 0).map((s) => s.trim()) : [];
-
-  return (parsed.tasks ?? []).map((t, idx) => ({
-    id: `task-${Date.now()}-${idx}`,
-    title: t.title || `Task ${idx + 1}`,
-    phase: t.phase || 'Execution',
-    eventWhen: typeof t.eventWhen === 'string' && t.eventWhen.trim() ? t.eventWhen.trim() : 'Upcoming Focus',
-    priority: t.priority === 'high' || t.priority === 'low' ? t.priority : 'medium',
-    estimatedTime: t.estimatedTime || '30 mins',
-    takeCareOf: cleanList(t.takeCareOf),
-    dos: cleanList(t.dos),
-    donts: cleanList(t.donts),
-    howToSteps: Array.isArray(t.howToSteps) && t.howToSteps.length > 0 ? t.howToSteps : ['Review task details and execute step-by-step.'],
-    workaroundNote: t.workaroundNote || '',
-    whySuggestedTip: typeof t.whySuggestedTip === 'string' && t.whySuggestedTip.trim() ? t.whySuggestedTip.trim() : undefined,
-    completed: false,
-    dailyFocus: idx < 3 ? true : Boolean(t.dailyFocus),
-  }));
-}
-
 export function buildFullThreadContextSummary(challenge: ChallengeItem): string {
   const parts: string[] = [
     `Goal / Challenge: ${challenge.title} (${challenge.kind})`,
@@ -809,7 +716,7 @@ Interpret and apply ${providerName}'s response directly into a clean resolved so
       id: `bubble-${Date.now()}`,
       question:
         cleanStrings(parsed.openQuestions)[0] ||
-        'Based on the applied escalation solution, would you like to refine anything else or move to building tasks?',
+        'Based on the applied escalation solution, would you like to reiterate further or generate Daily Focus Events?',
       rationale: 'Applied external escalation insights privately into your focused path.',
       options: [],
       workarounds: cleanStrings(parsed.updatedWorkarounds).slice(0, 3),

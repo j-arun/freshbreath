@@ -77,7 +77,6 @@ import {
 import {
   buildFallbackDailyFocusEventsFromThread,
   buildStructuredThreadSummary,
-  buildTaskBlueprintForPath,
   consolidateSuperiorResponseLocally,
   generateDailyFocusEventsFromThread,
   generateNextReasoningBubble,
@@ -1213,47 +1212,6 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
     } catch (err) {
       if (err instanceof LocalLlmPausedError) return;
       setError(err instanceof Error ? err.message : 'Could not reiterate focused path locally.');
-    } finally {
-      if (localLlmAbortRef.current === controller) {
-        localLlmAbortRef.current = null;
-      }
-      setThinking(false);
-    }
-  };
-
-  const handleSelectPathAndBuildTasks = async (path: SolutionPathOption) => {
-    if (!activeChallenge) return;
-    setError(null);
-    const controller = startLocalLlmAbortable();
-    setThinking(true);
-    try {
-      const tasks = await buildTaskBlueprintForPath(
-        payload.localLlmConfig,
-        payload.profile,
-        activeChallenge,
-        path,
-        profileRuntimeContext,
-        controller.signal,
-      );
-      await replaceChallenge({
-        ...activeChallenge,
-        stage: 'blueprint',
-        selectedPathId: path.id,
-        tasks,
-        updatedAt: new Date().toISOString(),
-      });
-      await enqueuePendingPrompt({
-        source: 'path_selection',
-        threadId: activeChallenge.id,
-        threadTitle: activeChallenge.title,
-        promptText: `Chosen Focused Path: ${path.label} (${path.timeline}, ${path.effortLevel} effort)\nSummary: ${path.summary}`,
-      });
-      if (tasks.length > 0) {
-        setExpandedTaskIds([tasks[0].id]);
-      }
-    } catch (err) {
-      if (err instanceof LocalLlmPausedError) return;
-      setError(err instanceof Error ? err.message : 'Could not build task blueprint locally.');
     } finally {
       if (localLlmAbortRef.current === controller) {
         localLlmAbortRef.current = null;
@@ -2733,8 +2691,8 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                   </div>
                 )}
 
-                {/* Interactive Focused Solution Path Exploration (Bigger Picture, Applied Escalation, Reiterate & Dig Deeper -> Build How-To Tasks) */}
-                {activeChallenge.stage === 'choosing_path' && (
+                {/* Interactive Focused Solution Path Exploration (Bigger Picture, Applied Escalation, Reiterate & Dig Deeper) */}
+                {(activeChallenge.stage === 'choosing_path' || activeChallenge.stage === 'blueprint') && (
                   <div className="flex flex-col gap-4">
                     <div className="glass-panel rounded-2xl px-5 py-4 flex items-center justify-between gap-4">
                       <div>
@@ -2742,7 +2700,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                           Focused Solution Path · Bigger Picture &amp; Reiterate
                         </h2>
                         <p className="text-xs text-slate-600">
-                          Review the bigger picture and resolved strategy below. Answer questions or add considerations in Reiterate &amp; Dig Deeper, escalate to Gemini or Claude if needed, or click Build How-To Tasks when solid.
+                          Review the bigger picture and resolved strategy below. Answer questions or add requirements in Reiterate &amp; Dig Deeper, escalate to Gemini or Claude if recommended, or generate Daily Focus Events below when ready.
                         </p>
                       </div>
                       <button
@@ -2919,7 +2877,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                                 </div>
                               )}
 
-                              {/* Reiterate & Dig Deeper Section -> Finalize into Build How-To Tasks */}
+                              {/* Reiterate & Dig Deeper Section */}
                               <div className="pt-3 border-t border-white/60 flex flex-col gap-2.5">
                                 <label htmlFor="path-extra-input" className="text-xs font-semibold text-slate-900">
                                   Reiterate &amp; Dig Deeper
@@ -2932,36 +2890,26 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                                   placeholder="Answer any questions above or add extra requirements for the Private LLM to consider in the next iteration..."
                                   className="w-full rounded-xl glass-input px-3.5 py-2.5 text-sm"
                                 />
-                                <div className="flex flex-wrap items-center justify-between gap-2.5 pt-1">
-                                  <div className="flex flex-wrap items-center gap-2">
+                                <div className="flex flex-wrap items-center justify-end gap-2.5 pt-1">
+                                  {thinking && (
                                     <button
                                       type="button"
-                                      disabled={thinking}
-                                      onClick={() => void handleExpandFocusedPath()}
-                                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-teal-900 bg-teal-50/90 hover:bg-teal-100 disabled:opacity-50 border border-teal-200/80 rounded-lg cursor-pointer whitespace-nowrap"
+                                      onClick={handlePauseLocalLlm}
+                                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-amber-950 bg-amber-50/90 hover:bg-amber-100 border border-amber-300/80 rounded-lg cursor-pointer whitespace-nowrap"
                                     >
-                                      <GitBranch className="w-3.5 h-3.5" aria-hidden="true" />
-                                      <span>Reiterate &amp; Dig Deeper</span>
+                                      <Pause className="w-3.5 h-3.5" aria-hidden="true" />
+                                      <span>Pause</span>
                                     </button>
-                                    {thinking && (
-                                      <button
-                                        type="button"
-                                        onClick={handlePauseLocalLlm}
-                                        className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-amber-950 bg-amber-50/90 hover:bg-amber-100 border border-amber-300/80 rounded-lg cursor-pointer whitespace-nowrap"
-                                      >
-                                        <Pause className="w-3.5 h-3.5" aria-hidden="true" />
-                                        <span>Pause</span>
-                                      </button>
-                                    )}
-                                  </div>
+                                  )}
                                   <button
                                     type="button"
                                     disabled={thinking}
-                                    onClick={() => void handleSelectPathAndBuildTasks(path)}
-                                    className="px-4 py-2.5 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-50 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+                                    onClick={() => void handleExpandFocusedPath()}
+                                    className="inline-flex items-center gap-1.5 px-4 py-2.5 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-50 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
                                   >
+                                    <GitBranch className="w-3.5 h-3.5" aria-hidden="true" />
                                     <span className="tabular-nums">
-                                      {thinking ? thinkingLabel : 'Build How-To Tasks'}
+                                      {thinking ? thinkingLabel : 'Reiterate & Dig Deeper'}
                                     </span>
                                   </button>
                                 </div>
@@ -2971,220 +2919,6 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                         );
                       })}
                     </div>
-                  </div>
-                )}
-
-                {/* Actionable Task & "How Each Task Can Be Done" Blueprint */}
-                {activeChallenge.stage === 'blueprint' && (
-                  <div className="glass-panel rounded-2xl p-6 flex flex-col gap-4">
-                    <div className="flex flex-wrap items-center justify-between gap-3">
-                      <div>
-                        <h2 className="text-lg font-bold text-slate-900">
-                          Execution Blueprint · How Each Task Can Be Done
-                        </h2>
-                        <p className="text-xs text-slate-600">
-                          Modify any step, toggle Daily Focus stars, or export as Markdown.
-                        </p>
-                      </div>
-                      <div className="flex items-center gap-3">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            replaceChallenge({ ...activeChallenge, stage: 'choosing_path' })
-                          }
-                          className="text-xs font-medium text-slate-700 hover:text-slate-900 cursor-pointer"
-                        >
-                          Review Path
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleExportChallengeMarkdown(activeChallenge)}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 glass-subpanel hover:bg-white/75 rounded-lg cursor-pointer"
-                        >
-                          <Download className="w-3.5 h-3.5" aria-hidden="true" />
-                          <span>Export Markdown</span>
-                        </button>
-                      </div>
-                    </div>
-
-                    <div className="divide-y divide-white/60 glass-subpanel rounded-2xl">
-                      {activeChallenge.tasks.map((task, idx) => {
-                        const expanded = expandedTaskIds.includes(task.id);
-                        const isEditing = editingTaskId === task.id;
-                        return (
-                          <div key={task.id} className="p-4 flex flex-col gap-2.5">
-                            <div className="flex items-start justify-between gap-3">
-                              <div className="flex items-start gap-2.5">
-                                <button
-                                  type="button"
-                                  onClick={() => handleToggleTaskComplete(activeChallenge, task.id)}
-                                  aria-label={`Mark ${task.title} complete`}
-                                  className="mt-0.5 text-teal-700 cursor-pointer"
-                                >
-                                  {task.completed ? (
-                                    <CheckSquare className="w-4 h-4" />
-                                  ) : (
-                                    <Square className="w-4 h-4 text-slate-400" />
-                                  )}
-                                </button>
-                                <div>
-                                  <div
-                                    className={`text-sm font-semibold ${
-                                      task.completed ? 'line-through text-slate-400' : 'text-slate-900'
-                                    }`}
-                                  >
-                                    {String(idx + 1).padStart(2, '0')}. {task.title}
-                                  </div>
-                                  <div className="text-xs text-slate-500 mt-0.5 font-mono tabular-nums">
-                                    {task.phase} · {task.estimatedTime} · {task.priority} priority
-                                  </div>
-                                </div>
-                              </div>
-
-                              <div className="flex items-center gap-1.5 shrink-0">
-                                <button
-                                  type="button"
-                                  onClick={() => handleToggleTaskDailyFocus(activeChallenge, task.id)}
-                                  title="Pin to Daily Focus"
-                                  className={`p-1.5 rounded-md cursor-pointer ${
-                                    task.dailyFocus ? 'text-amber-600' : 'text-slate-400 hover:text-slate-700'
-                                  }`}
-                                >
-                                  <Star className="w-4 h-4" fill={task.dailyFocus ? 'currentColor' : 'none'} />
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => handleStartEditTask(task)}
-                                  title="Edit task & steps"
-                                  className="p-1.5 text-slate-400 hover:text-slate-800 rounded-md cursor-pointer"
-                                >
-                                  <Edit3 className="w-4 h-4" />
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => handleDeleteTask(activeChallenge, task.id)}
-                                  title="Remove task"
-                                  className="p-1.5 text-slate-400 hover:text-red-600 rounded-md cursor-pointer"
-                                >
-                                  <Trash2 className="w-4 h-4" />
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => toggleExpandTask(task.id)}
-                                  className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-teal-800 hover:bg-teal-50 rounded-md cursor-pointer"
-                                >
-                                  <span>How to do it</span>
-                                  {expanded ? (
-                                    <ChevronDown className="w-3.5 h-3.5" />
-                                  ) : (
-                                    <ChevronRight className="w-3.5 h-3.5" />
-                                  )}
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => toggleTaskTip(task.id)}
-                                  title="Why this is suggested"
-                                  aria-label="Why this is suggested"
-                                  className={`p-1.5 rounded-md cursor-pointer ${
-                                    openTipTaskIds.includes(task.id)
-                                      ? 'text-teal-900 bg-teal-50/90'
-                                      : 'text-slate-400 hover:text-teal-800'
-                                  }`}
-                                >
-                                  <Info className="w-4 h-4" aria-hidden="true" />
-                                </button>
-                              </div>
-                            </div>
-
-                            {openTipTaskIds.includes(task.id) && (
-                              <div className="ml-6 rounded-lg bg-teal-50/65 border border-teal-200/80 px-3 py-2 text-xs text-teal-950 leading-relaxed">
-                                <span className="font-semibold">Tip · Why this is suggested: </span>
-                                {task.whySuggestedTip ||
-                                  task.workaroundNote ||
-                                  'Sequenced to handle this step smoothly while keeping practical precautions in mind.'}
-                              </div>
-                            )}
-
-                            {isEditing && (
-                              <div className="glass-subpanel rounded-xl p-3.5 flex flex-col gap-2.5">
-                                <input
-                                  type="text"
-                                  value={editTaskTitle}
-                                  onChange={(e) => setEditTaskTitle(e.target.value)}
-                                  className="w-full rounded-lg glass-input px-3 py-1.5 text-xs font-semibold"
-                                />
-                                <textarea
-                                  rows={4}
-                                  value={editTaskStepsText}
-                                  onChange={(e) => setEditTaskStepsText(e.target.value)}
-                                  placeholder="One how-to step per line..."
-                                  className="w-full rounded-lg glass-input px-3 py-2 text-xs"
-                                />
-                                <div className="flex justify-end gap-2">
-                                  <button
-                                    type="button"
-                                    onClick={() => setEditingTaskId(null)}
-                                    className="px-3 py-1 text-xs text-slate-600 cursor-pointer"
-                                  >
-                                    Cancel
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleSaveTaskEdit(activeChallenge, task.id)}
-                                    className="px-3 py-1 text-xs font-semibold text-white bg-teal-700 rounded-md cursor-pointer"
-                                  >
-                                    Save Changes
-                                  </button>
-                                </div>
-                              </div>
-                            )}
-
-                            {expanded && !isEditing && (
-                              <div className="ml-6 pl-3 border-l border-white/70 flex flex-col gap-2">
-                                <ol className="list-decimal list-inside text-xs text-slate-700 space-y-1.5 leading-relaxed">
-                                  {task.howToSteps.map((stepText, sIdx) => (
-                                    <li key={sIdx}>{stepText}</li>
-                                  ))}
-                                </ol>
-                                {task.workaroundNote && (
-                                  <div className="text-xs text-amber-900 bg-amber-50/75 backdrop-blur-sm rounded-lg px-3 py-2">
-                                    <span className="font-semibold">Workaround: </span>
-                                    {task.workaroundNote}
-                                  </div>
-                                )}
-                              </div>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
-
-                    {/* Add Custom Task Form */}
-                    <form onSubmit={handleAddCustomTask} className="pt-2 flex flex-col gap-2">
-                      <div className="text-xs font-semibold text-slate-700">Add Custom Task</div>
-                      <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
-                        <input
-                          type="text"
-                          value={customTaskTitle}
-                          onChange={(e) => setCustomTaskTitle(e.target.value)}
-                          placeholder="Task title"
-                          className="sm:col-span-5 rounded-xl glass-input px-3 py-2 text-xs"
-                        />
-                        <input
-                          type="text"
-                          value={customTaskHowTo}
-                          onChange={(e) => setCustomTaskHowTo(e.target.value)}
-                          placeholder="How to do it (step summary)"
-                          className="sm:col-span-5 rounded-xl glass-input px-3 py-2 text-xs"
-                        />
-                        <button
-                          type="submit"
-                          className="sm:col-span-2 px-3 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg cursor-pointer"
-                        >
-                          Add Task
-                        </button>
-                      </div>
-                    </form>
                   </div>
                 )}
 
@@ -3200,26 +2934,36 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                         <span>Daily Focus Events · Take Care, Do&apos;s, Don&apos;ts &amp; How-To</span>
                       </h2>
                       <p className="text-xs text-slate-600 mt-0.5">
-                        Generate structured action events from this thread and click Go to Daily Focus to move them straight into your Daily Focus checklist.
+                        Generate structured action events from this thread, edit or check off steps, and click Go to Daily Focus to track them in your Daily Focus checklist.
                       </p>
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">
                       {activeChallenge.tasks.length > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => void handleSendAllToDailyFocus(activeChallenge)}
-                          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-teal-900 bg-teal-50/80 backdrop-blur-sm hover:bg-teal-100/85 border border-teal-200/80 rounded-lg cursor-pointer"
-                        >
-                          <span>Send All &amp; Go to Daily Focus</span>
-                          <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
-                        </button>
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => handleExportChallengeMarkdown(activeChallenge)}
+                            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 glass-subpanel hover:bg-white/75 rounded-lg cursor-pointer whitespace-nowrap"
+                          >
+                            <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>Export Markdown</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleSendAllToDailyFocus(activeChallenge)}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-teal-900 bg-teal-50/80 backdrop-blur-sm hover:bg-teal-100/85 border border-teal-200/80 rounded-lg cursor-pointer whitespace-nowrap"
+                          >
+                            <span>Send All &amp; Go to Daily Focus</span>
+                            <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+                          </button>
+                        </>
                       )}
                       <button
                         type="button"
                         disabled={generatingEvents}
                         onClick={handleGenerateDailyFocusEvents}
-                        className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 disabled:opacity-50 rounded-lg transition-colors cursor-pointer"
+                        className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 disabled:opacity-50 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
                       >
                         <RefreshCw
                           className={`w-3.5 h-3.5 ${generatingEvents ? 'animate-spin' : ''}`}
@@ -3244,128 +2988,237 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
 
                   {activeChallenge.tasks.length > 0 ? (
                     <div className="flex flex-col gap-3">
-                      {activeChallenge.tasks.map((ev, idx) => (
-                        <div
-                          key={ev.id}
-                          className="rounded-2xl glass-subpanel p-4 flex flex-col gap-3 text-xs"
-                        >
-                          <div className="flex flex-wrap items-start justify-between gap-3">
-                            <div>
-                              <div className="font-bold text-sm text-slate-900">
-                                <span className="font-mono text-slate-500 mr-1.5">
-                                  {String(idx + 1).padStart(2, '0')}.
-                                </span>
-                                {ev.title}
+                      {activeChallenge.tasks.map((ev, idx) => {
+                        const isEditing = editingTaskId === ev.id;
+                        return (
+                          <div
+                            key={ev.id}
+                            className="rounded-2xl glass-subpanel p-4 flex flex-col gap-3 text-xs"
+                          >
+                            <div className="flex flex-wrap items-start justify-between gap-3">
+                              <div className="flex items-start gap-2.5">
+                                <button
+                                  type="button"
+                                  onClick={() => handleToggleTaskComplete(activeChallenge, ev.id)}
+                                  aria-label={`Mark ${ev.title} complete`}
+                                  className="mt-0.5 text-teal-700 cursor-pointer shrink-0"
+                                >
+                                  {ev.completed ? (
+                                    <CheckSquare className="w-4 h-4" />
+                                  ) : (
+                                    <Square className="w-4 h-4 text-slate-400" />
+                                  )}
+                                </button>
+                                <div>
+                                  <div
+                                    className={`font-bold text-sm ${
+                                      ev.completed ? 'line-through text-slate-400' : 'text-slate-900'
+                                    }`}
+                                  >
+                                    <span className="font-mono text-slate-500 mr-1.5">
+                                      {String(idx + 1).padStart(2, '0')}.
+                                    </span>
+                                    {ev.title}
+                                  </div>
+                                  <div className="text-[11px] text-slate-600 mt-0.5 font-mono tabular-nums">
+                                    {ev.eventWhen ? `${ev.eventWhen} · ` : ''}
+                                    {ev.phase} · {ev.estimatedTime} · {ev.priority} priority
+                                  </div>
+                                </div>
                               </div>
-                              <div className="text-[11px] text-slate-600 mt-0.5 font-mono tabular-nums">
-                                {ev.eventWhen ? `${ev.eventWhen} · ` : ''}
-                                {ev.phase} · {ev.estimatedTime} · {ev.priority} priority
+
+                              <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => handleToggleTaskDailyFocus(activeChallenge, ev.id)}
+                                  className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-medium cursor-pointer whitespace-nowrap ${
+                                    ev.dailyFocus
+                                      ? 'border-amber-300/80 bg-amber-50/80 text-amber-900'
+                                      : 'border-white/75 bg-white/55 text-slate-700 hover:bg-white/85'
+                                  }`}
+                                >
+                                  {ev.dailyFocus ? 'Pinned in Daily Focus' : 'Pin'}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleStartEditTask(ev)}
+                                  title="Edit event & steps"
+                                  aria-label={`Edit ${ev.title}`}
+                                  className="p-1.5 text-slate-400 hover:text-slate-800 rounded-md cursor-pointer"
+                                >
+                                  <Edit3 className="w-4 h-4" aria-hidden="true" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteTask(activeChallenge, ev.id)}
+                                  title="Remove event"
+                                  aria-label={`Remove ${ev.title}`}
+                                  className="p-1.5 text-slate-400 hover:text-red-600 rounded-md cursor-pointer"
+                                >
+                                  <Trash2 className="w-4 h-4" aria-hidden="true" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => void handleGoToDailyFocusForTask(activeChallenge, ev.id)}
+                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-lg cursor-pointer whitespace-nowrap"
+                                >
+                                  <span>Go to Daily Focus</span>
+                                  <ArrowRight className="w-3 h-3" aria-hidden="true" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => toggleTaskTip(ev.id)}
+                                  title="Why this is suggested"
+                                  aria-label="Why this is suggested"
+                                  className={`p-1.5 rounded-md cursor-pointer ${
+                                    openTipTaskIds.includes(ev.id)
+                                      ? 'text-teal-900 bg-teal-50/90'
+                                      : 'text-slate-400 hover:text-teal-800'
+                                  }`}
+                                >
+                                  <Info className="w-4 h-4" aria-hidden="true" />
+                                </button>
                               </div>
                             </div>
 
-                            <div className="flex items-center gap-2 shrink-0">
-                              <button
-                                type="button"
-                                onClick={() => handleToggleTaskDailyFocus(activeChallenge, ev.id)}
-                                className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-medium cursor-pointer ${
-                                  ev.dailyFocus
-                                    ? 'border-amber-300/80 bg-amber-50/80 text-amber-900'
-                                    : 'border-white/75 bg-white/55 text-slate-700 hover:bg-white/85'
-                                }`}
-                              >
-                                {ev.dailyFocus ? 'Pinned in Daily Focus' : 'Pin'}
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => void handleGoToDailyFocusForTask(activeChallenge, ev.id)}
-                                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-lg cursor-pointer"
-                              >
-                                <span>Go to Daily Focus</span>
-                                <ArrowRight className="w-3 h-3" aria-hidden="true" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => toggleTaskTip(ev.id)}
-                                title="Why this is suggested"
-                                aria-label="Why this is suggested"
-                                className={`p-1.5 rounded-md cursor-pointer ${
-                                  openTipTaskIds.includes(ev.id)
-                                    ? 'text-teal-900 bg-teal-50/90'
-                                    : 'text-slate-400 hover:text-teal-800'
-                                }`}
-                              >
-                                <Info className="w-4 h-4" aria-hidden="true" />
-                              </button>
-                            </div>
+                            {openTipTaskIds.includes(ev.id) && (
+                              <div className="rounded-lg bg-teal-50/65 border border-teal-200/80 px-3 py-2 text-xs text-teal-950 leading-relaxed">
+                                <span className="font-semibold">Tip · Why this is suggested: </span>
+                                {ev.whySuggestedTip ||
+                                  ev.workaroundNote ||
+                                  'Recommended to keep key dependencies covered smoothly and on time.'}
+                              </div>
+                            )}
+
+                            {isEditing ? (
+                              <div className="rounded-xl bg-white/65 border border-white/80 p-3.5 flex flex-col gap-2.5">
+                                <input
+                                  type="text"
+                                  value={editTaskTitle}
+                                  onChange={(e) => setEditTaskTitle(e.target.value)}
+                                  className="w-full rounded-lg glass-input px-3 py-1.5 text-xs font-semibold"
+                                />
+                                <textarea
+                                  rows={4}
+                                  value={editTaskStepsText}
+                                  onChange={(e) => setEditTaskStepsText(e.target.value)}
+                                  placeholder="One how-to step per line..."
+                                  className="w-full rounded-lg glass-input px-3 py-2 text-xs"
+                                />
+                                <div className="flex justify-end gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => setEditingTaskId(null)}
+                                    className="px-3 py-1 text-xs text-slate-600 cursor-pointer"
+                                  >
+                                    Cancel
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleSaveTaskEdit(activeChallenge, ev.id)}
+                                    className="px-3 py-1 text-xs font-semibold text-white bg-teal-700 rounded-md cursor-pointer"
+                                  >
+                                    Save Changes
+                                  </button>
+                                </div>
+                              </div>
+                            ) : (
+                              <>
+                                {ev.takeCareOf && ev.takeCareOf.length > 0 && (
+                                  <div className="rounded-xl bg-white/55 border border-white/75 p-3">
+                                    <div className="font-semibold text-slate-800 mb-1">
+                                      What You Need to Take Care Of
+                                    </div>
+                                    <ul className="list-disc list-inside text-slate-700 space-y-1 leading-relaxed">
+                                      {ev.takeCareOf.map((item, i) => (
+                                        <li key={i}>{item}</li>
+                                      ))}
+                                    </ul>
+                                  </div>
+                                )}
+
+                                {((ev.dos && ev.dos.length > 0) || (ev.donts && ev.donts.length > 0)) && (
+                                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                    {ev.dos && ev.dos.length > 0 && (
+                                      <div className="rounded-xl bg-teal-50/65 border border-teal-200/75 p-3">
+                                        <div className="font-semibold text-teal-950 mb-1">Do&apos;s</div>
+                                        <ul className="list-disc list-inside text-teal-900 space-y-1 leading-relaxed">
+                                          {ev.dos.map((d, i) => (
+                                            <li key={i}>{d}</li>
+                                          ))}
+                                        </ul>
+                                      </div>
+                                    )}
+                                    {ev.donts && ev.donts.length > 0 && (
+                                      <div className="rounded-xl bg-red-50/65 border border-red-200/75 p-3">
+                                        <div className="font-semibold text-red-950 mb-1">Don&apos;ts</div>
+                                        <ul className="list-disc list-inside text-red-900 space-y-1 leading-relaxed">
+                                          {ev.donts.map((d, i) => (
+                                            <li key={i}>{d}</li>
+                                          ))}
+                                        </ul>
+                                      </div>
+                                    )}
+                                  </div>
+                                )}
+
+                                {ev.howToSteps.length > 0 && (
+                                  <div className="rounded-xl bg-white/55 border border-white/75 p-3">
+                                    <div className="font-semibold text-slate-800 mb-1">
+                                      How This Can Be Done
+                                    </div>
+                                    <ol className="list-decimal list-inside text-slate-700 space-y-1 leading-relaxed">
+                                      {ev.howToSteps.map((stepText, sIdx) => (
+                                        <li key={sIdx}>{stepText}</li>
+                                      ))}
+                                    </ol>
+                                  </div>
+                                )}
+
+                                {ev.workaroundNote && (
+                                  <div className="text-xs text-amber-900 bg-amber-50/75 backdrop-blur-sm rounded-lg px-3 py-2">
+                                    <span className="font-semibold">Workaround: </span>
+                                    {ev.workaroundNote}
+                                  </div>
+                                )}
+                              </>
+                            )}
                           </div>
-
-                          {openTipTaskIds.includes(ev.id) && (
-                            <div className="rounded-lg bg-teal-50/65 border border-teal-200/80 px-3 py-2 text-xs text-teal-950 leading-relaxed">
-                              <span className="font-semibold">Tip · Why this is suggested: </span>
-                              {ev.whySuggestedTip ||
-                                ev.workaroundNote ||
-                                'Recommended to keep key dependencies covered smoothly and on time.'}
-                            </div>
-                          )}
-
-                          {ev.takeCareOf && ev.takeCareOf.length > 0 && (
-                            <div className="rounded-xl bg-white/55 border border-white/75 p-3">
-                              <div className="font-semibold text-slate-800 mb-1">
-                                What You Need to Take Care Of
-                              </div>
-                              <ul className="list-disc list-inside text-slate-700 space-y-1 leading-relaxed">
-                                {ev.takeCareOf.map((item, i) => (
-                                  <li key={i}>{item}</li>
-                                ))}
-                              </ul>
-                            </div>
-                          )}
-
-                          {((ev.dos && ev.dos.length > 0) || (ev.donts && ev.donts.length > 0)) && (
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                              {ev.dos && ev.dos.length > 0 && (
-                                <div className="rounded-xl bg-teal-50/65 border border-teal-200/75 p-3">
-                                  <div className="font-semibold text-teal-950 mb-1">Do&apos;s</div>
-                                  <ul className="list-disc list-inside text-teal-900 space-y-1 leading-relaxed">
-                                    {ev.dos.map((d, i) => (
-                                      <li key={i}>{d}</li>
-                                    ))}
-                                  </ul>
-                                </div>
-                              )}
-                              {ev.donts && ev.donts.length > 0 && (
-                                <div className="rounded-xl bg-red-50/65 border border-red-200/75 p-3">
-                                  <div className="font-semibold text-red-950 mb-1">Don&apos;ts</div>
-                                  <ul className="list-disc list-inside text-red-900 space-y-1 leading-relaxed">
-                                    {ev.donts.map((d, i) => (
-                                      <li key={i}>{d}</li>
-                                    ))}
-                                  </ul>
-                                </div>
-                              )}
-                            </div>
-                          )}
-
-                          {ev.howToSteps.length > 0 && (
-                            <div className="rounded-xl bg-white/55 border border-white/75 p-3">
-                              <div className="font-semibold text-slate-800 mb-1">
-                                How This Can Be Done
-                              </div>
-                              <ol className="list-decimal list-inside text-slate-700 space-y-1 leading-relaxed">
-                                {ev.howToSteps.map((stepText, sIdx) => (
-                                  <li key={sIdx}>{stepText}</li>
-                                ))}
-                              </ol>
-                            </div>
-                          )}
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   ) : (
                     <div className="rounded-xl border border-dashed border-white/75 bg-white/35 px-4 py-5 text-center text-xs text-slate-600">
                       Click <span className="font-semibold text-slate-800">Generate Daily Focus Events</span> to turn this thread into actionable events with what to take care of, Do&apos;s, Don&apos;ts, and how-to steps.
                     </div>
                   )}
+
+                  {/* Add Custom Event / Task */}
+                  <form onSubmit={handleAddCustomTask} className="pt-2 border-t border-white/60 flex flex-col gap-2">
+                    <div className="text-xs font-semibold text-slate-700">Add Custom Event / Task</div>
+                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                      <input
+                        type="text"
+                        value={customTaskTitle}
+                        onChange={(e) => setCustomTaskTitle(e.target.value)}
+                        placeholder="Event or task title"
+                        className="sm:col-span-5 rounded-xl glass-input px-3 py-2 text-xs"
+                      />
+                      <input
+                        type="text"
+                        value={customTaskHowTo}
+                        onChange={(e) => setCustomTaskHowTo(e.target.value)}
+                        placeholder="How to do it (step summary)"
+                        className="sm:col-span-5 rounded-xl glass-input px-3 py-2 text-xs"
+                      />
+                      <button
+                        type="submit"
+                        className="sm:col-span-2 px-3 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg cursor-pointer whitespace-nowrap"
+                      >
+                        Add Event
+                      </button>
+                    </div>
+                  </form>
                 </div>
 
                 {/* Bottom Thread Summary — What We Discussed & Agreed Upon */}
