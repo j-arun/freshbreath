@@ -55,14 +55,25 @@ function extractJsonObject<T>(rawText: string): T {
   }
 }
 
+export class LocalLlmPausedError extends Error {
+  constructor(message = 'Local Private LLM thinking paused.') {
+    super(message);
+    this.name = 'LocalLlmPausedError';
+  }
+}
+
 async function callLocalChatJson<T>(
   config: LocalLlmConfig,
   systemPrompt: string,
   userPrompt: string,
+  signal?: AbortSignal,
 ): Promise<T> {
   const baseUrl = normalizeBaseUrl(config.baseUrl);
   if (!baseUrl) {
     throw new Error('Local Private LLM endpoint URL is empty.');
+  }
+  if (signal?.aborted) {
+    throw new LocalLlmPausedError();
   }
 
   let rawContent = '';
@@ -72,6 +83,7 @@ async function callLocalChatJson<T>(
       const res = await fetch(`${baseUrl}/api/chat`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        signal,
         body: JSON.stringify({
           model: config.model.trim() || 'llama3.2',
           stream: false,
@@ -100,6 +112,7 @@ async function callLocalChatJson<T>(
       const res = await fetch(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        signal,
         body: JSON.stringify({
           model: config.model.trim() || 'local-model',
           temperature: 0.3,
@@ -121,6 +134,13 @@ async function callLocalChatJson<T>(
       rawContent = data.choices?.[0]?.message?.content ?? '';
     }
   } catch (err) {
+    if (
+      signal?.aborted ||
+      (err instanceof DOMException && err.name === 'AbortError') ||
+      (err instanceof Error && err.name === 'AbortError')
+    ) {
+      throw new LocalLlmPausedError();
+    }
     if (err instanceof TypeError) {
       throw new Error(
         `Could not reach Local Private LLM at ${baseUrl}. Make sure Ollama/LM Studio is running locally with browser CORS enabled (e.g., OLLAMA_ORIGINS="*" ollama serve). Fresh Breath never routes private profile queries to a public LLM automatically.`,
@@ -184,6 +204,7 @@ export async function generateNextReasoningBubble(
   profile: ProfileDraftState,
   challenge: ChallengeItem,
   runtimeContext?: ProfileRuntimeContext,
+  options?: { steerInput?: string; signal?: AbortSignal },
 ): Promise<ReasoningBubble> {
   const profileContext = buildPrivateLocalPromptContext(profile, runtimeContext);
   const resolvedHistory = challenge.bubbles
@@ -244,6 +265,20 @@ Respond ONLY with valid JSON matching this schema:
   "clarityReady": boolean
 }`;
 
+  const activePath = challenge.proposedPaths[0];
+  const pathSteeringBlock =
+    activePath || options?.steerInput?.trim()
+      ? `\n[FOCUSED PATH & ADDITIONAL USER REQUIREMENTS]\n${
+          activePath
+            ? `Current Bigger Picture / Focused Path: ${activePath.label} — ${activePath.biggerPicture || activePath.summary}\n${
+                activePath.openQuestions?.length
+                  ? `Open path questions: ${activePath.openQuestions.join(' | ')}\n`
+                  : ''
+              }`
+            : ''
+        }${options?.steerInput?.trim() ? `Extra User Inputs / Requirements to Dig Into: ${options.steerInput.trim()}\n` : ''}`
+      : '';
+
   const userPrompt = `${profileContext}
 
 [ACTIVE THREAD / GOAL]
@@ -253,7 +288,7 @@ User's initial problem statement: ${challenge.initialContext}
 
 [RESOLVED BUBBLE HISTORY]
 ${resolvedHistory || '(None yet — this is the first reasoning bubble.)'}
-
+${pathSteeringBlock}
 ${escalationNotes ? `[SYNTHESIZED EXTERNAL INSIGHTS]\n${escalationNotes}\n` : ''}
 [LOCAL VS. LIVE/CLOUD HANDOFF CHECK]
 - Can you handle everything needed locally right now from my profile and general knowledge? If yes, set "canHandleLocally": true and "suggestEscalation": false.
@@ -277,7 +312,7 @@ Return your capability assessment and next conversational reasoning bubble.`;
     handoffPromptHint?: string;
     escalationReason?: string;
     escalationItems?: string[];
-  }>(config, systemPrompt, userPrompt);
+  }>(config, systemPrompt, userPrompt, options?.signal);
   const thinkingDurationSeconds = Math.max(1, Math.round((Date.now() - startedAt) / 1000));
 
   const escalationItems = Array.isArray(parsed.escalationItems)
@@ -328,6 +363,11 @@ export async function proposeSolutionPaths(
   profile: ProfileDraftState,
   challenge: ChallengeItem,
   runtimeContext?: ProfileRuntimeContext,
+  options?: {
+    extraInput?: string;
+    previousPath?: SolutionPathOption;
+    signal?: AbortSignal;
+  },
 ): Promise<SolutionPathOption[]> {
   const profileContext = buildPrivateLocalPromptContext(profile, runtimeContext);
   const resolvedHistory = challenge.bubbles
@@ -341,23 +381,41 @@ export async function proposeSolutionPaths(
     .join('\n');
 
   const escalationNotes = challenge.escalationHistory
-    .map((e) => `External (${e.provider}): ${e.responseText.slice(0, 800)}`)
+    .map((e) => `External (${e.provider}): ${e.consolidatedSummary ?? e.responseText.slice(0, 800)}`)
+    .join('\n');
+
+  const prevPath = options?.previousPath ?? challenge.proposedPaths[0];
+  const extraInput = options?.extraInput?.trim() ?? '';
+  const priorRefinements = (prevPath?.refinementNotes ?? [])
+    .map((note, idx) => `- Refinement #${idx + 1}: ${note.input}`)
     .join('\n');
 
   const systemPrompt = `You are Fresh Breath's Private Local Planner.
-Instead of splitting attention across 2 or 3 competing paths, synthesize the user's decrypted profile, resolved bubble answers, and any consolidated insights into ONE single, clear, well-explored focused path.
-Explore that single path thoroughly—its sequence, key trade-offs/considerations, and practical built-in workarounds.
+Synthesize the user's decrypted profile, resolved bubble answers, any external insights, and any NEW extra inputs/requirements from the user into ONE wider, clearer, well-explored focused path.
+
+YOUR JOB WHEN WIDENING / EXPLORING THIS PATH:
+1. "biggerPicture": Zoom out (go up one level) to show the cohesive bigger picture—how all requirements, constraints, and sequence fit together cleanly.
+2. "summary": Concrete strategy tailored to their profile, bubbles, and any extra requirements added.
+3. "openQuestions": List 1 to 3 targeted follow-up questions that could further clarify uncertainties or resolve edge cases if the user wants to dig back into bubbles.
+4. "needsExternalSynthesis": Set to true ONLY if the user's extra inputs or path gaps genuinely require external synthesis—either LIVE real-world lookup (suggest "gemini") or HEAVY multi-variable cloud analytical optimization (suggest "claude"). Otherwise set to false.
+5. "synthesisRecommendation": Clear 1-2 sentence explanation of what external synthesis is recommended and why (only when needsExternalSynthesis is true).
+
 Respond ONLY with valid JSON matching:
 {
   "paths": [
     {
       "id": "path-1",
       "label": "Clear Focused Path Title",
-      "summary": "Thorough 3-4 sentence exploration tailored to their actual profile and resolved answers",
+      "biggerPicture": "2-4 sentence zoomed-out view connecting all moving parts, requirements, and clarity",
+      "summary": "Thorough 3-4 sentence execution strategy tailored to their profile, resolved answers, and extra inputs",
       "timeline": "e.g. 2–3 weeks",
       "effortLevel": "Low" | "Balanced" | "Intensive",
-      "tradeOffs": ["3-4 clear considerations, dependencies, and why this path fits"],
-      "workarounds": ["2-3 built-in fallback workarounds if a step is blocked"]
+      "tradeOffs": ["3-5 clear considerations, dependencies, and widened scope points"],
+      "workarounds": ["2-3 built-in fallback workarounds if a step is blocked"],
+      "openQuestions": ["1 to 3 crisp follow-up questions to resolve remaining gaps if digging deeper"],
+      "needsExternalSynthesis": boolean,
+      "suggestedProvider": "gemini" | "claude",
+      "synthesisRecommendation": "string — why external Gemini or Claude synthesis helps here (only if needsExternalSynthesis is true)"
     }
   ]
 }`;
@@ -370,24 +428,55 @@ ${challenge.title}: ${challenge.initialContext}
 [RESOLVED BUBBLES]
 ${resolvedHistory || 'No follow-up bubbles answered yet.'}
 
+${prevPath ? `[EXISTING FOCUSED PATH BEING WIDENED]\nTitle: ${prevPath.label}\nBigger Picture: ${prevPath.biggerPicture || prevPath.summary}\nConsiderations: ${prevPath.tradeOffs.join('; ')}\n` : ''}
+${priorRefinements ? `[EARLIER EXTRA INPUTS ADDED BY USER]\n${priorRefinements}\n` : ''}
+${extraInput ? `[NEW EXTRA INPUT / REQUIREMENTS JUST PROVIDED BY USER]\n${extraInput}\n` : ''}
 ${escalationNotes ? `[EXTERNAL INSIGHTS]\n${escalationNotes}\n` : ''}
-Explore ONE clear, focused solution path in depth.`;
+Explore ONE wider, clearer focused solution path, zoom out to give the bigger picture, surface any follow-up questions, and honestly flag if external Gemini/Claude synthesis is needed.`;
 
-  const parsed = await callLocalChatJson<{ paths: SolutionPathOption[] }>(
-    config,
-    systemPrompt,
-    userPrompt,
-  );
+  const parsed = await callLocalChatJson<{
+    paths: Array<
+      Partial<SolutionPathOption> & {
+        suggestedProvider?: string;
+      }
+    >;
+  }>(config, systemPrompt, userPrompt, options?.signal);
 
-  return (parsed.paths ?? []).slice(0, 1).map((p, i) => ({
-    id: p.id || `path-${i + 1}`,
-    label: p.label || 'Focused Recommended Path',
-    summary: p.summary || '',
-    timeline: p.timeline || 'Flexible',
-    effortLevel: p.effortLevel === 'Low' || p.effortLevel === 'Intensive' ? p.effortLevel : 'Balanced',
-    tradeOffs: Array.isArray(p.tradeOffs) ? p.tradeOffs : [],
-    workarounds: Array.isArray(p.workarounds) ? p.workarounds : [],
-  }));
+  const cleanStrings = (arr: unknown) =>
+    Array.isArray(arr)
+      ? arr.filter((x): x is string => typeof x === 'string' && x.trim().length > 0).map((s) => s.trim())
+      : [];
+
+  const nextRefinements = [
+    ...(prevPath?.refinementNotes ?? []),
+    ...(extraInput ? [{ input: extraInput, createdAt: new Date().toISOString() }] : []),
+  ];
+
+  return (parsed.paths ?? []).slice(0, 1).map((p, i) => {
+    const needsSynthesis = Boolean(p.needsExternalSynthesis);
+    const provider =
+      p.suggestedProvider === 'claude' || p.suggestedProvider === 'gemini'
+        ? p.suggestedProvider
+        : undefined;
+    return {
+      id: prevPath?.id || p.id || `path-${i + 1}`,
+      label: p.label || 'Focused Recommended Path',
+      biggerPicture: typeof p.biggerPicture === 'string' && p.biggerPicture.trim() ? p.biggerPicture.trim() : undefined,
+      summary: p.summary || '',
+      timeline: p.timeline || 'Flexible',
+      effortLevel: p.effortLevel === 'Low' || p.effortLevel === 'Intensive' ? p.effortLevel : 'Balanced',
+      tradeOffs: cleanStrings(p.tradeOffs),
+      workarounds: cleanStrings(p.workarounds),
+      openQuestions: cleanStrings(p.openQuestions).slice(0, 4),
+      needsExternalSynthesis: needsSynthesis,
+      suggestedProvider: needsSynthesis ? provider : undefined,
+      synthesisRecommendation:
+        needsSynthesis && typeof p.synthesisRecommendation === 'string' && p.synthesisRecommendation.trim()
+          ? p.synthesisRecommendation.trim()
+          : undefined,
+      refinementNotes: nextRefinements.length > 0 ? nextRefinements : undefined,
+    };
+  });
 }
 
 export async function buildTaskBlueprintForPath(
@@ -396,6 +485,7 @@ export async function buildTaskBlueprintForPath(
   challenge: ChallengeItem,
   chosenPath: SolutionPathOption,
   runtimeContext?: ProfileRuntimeContext,
+  signal?: AbortSignal,
 ): Promise<ActionTask[]> {
   const profileContext = buildPrivateLocalPromptContext(profile, runtimeContext);
   const resolvedHistory = challenge.bubbles
@@ -428,6 +518,11 @@ Respond ONLY with valid JSON:
   ]
 }`;
 
+  const extraInputsText =
+    chosenPath.refinementNotes && chosenPath.refinementNotes.length > 0
+      ? `\nExtra Requirements Added:\n${chosenPath.refinementNotes.map((n) => `- ${n.input}`).join('\n')}`
+      : '';
+
   const userPrompt = `${profileContext}
 
 [CHALLENGE]
@@ -437,7 +532,7 @@ ${challenge.title}: ${challenge.initialContext}
 ${resolvedHistory || 'None'}
 
 [CHOSEN PATH]
-${chosenPath.label} (${chosenPath.timeline}): ${chosenPath.summary}
+${chosenPath.label} (${chosenPath.timeline}): ${chosenPath.biggerPicture ? `${chosenPath.biggerPicture}\n` : ''}${chosenPath.summary}${extraInputsText}
 
 Generate 5 to 9 actionable events/tasks with "takeCareOf", "dos", "donts", and clear "howToSteps" for every single task.`;
 
@@ -445,6 +540,7 @@ Generate 5 to 9 actionable events/tasks with "takeCareOf", "dos", "donts", and c
     config,
     systemPrompt,
     userPrompt,
+    signal,
   );
 
   const cleanList = (arr: unknown) =>
@@ -507,7 +603,11 @@ export function buildFullThreadContextSummary(challenge: ChallengeItem): string 
             (p) =>
               `- ${p.label} (${p.timeline}, ${p.effortLevel})${
                 selected?.id === p.id ? ' [SELECTED]' : ''
-              }: ${p.summary}`,
+              }: ${p.biggerPicture ? `${p.biggerPicture} ` : ''}${p.summary}${
+                p.refinementNotes?.length
+                  ? ` | Extra inputs: ${p.refinementNotes.map((n) => n.input).join('; ')}`
+                  : ''
+              }`,
           )
           .join('\n'),
     );
@@ -1436,6 +1536,7 @@ export async function generateThreadSummaryLocally(
   profile: ProfileDraftState,
   challenge: ChallengeItem,
   runtimeContext?: ProfileRuntimeContext,
+  signal?: AbortSignal,
 ): Promise<ThreadSummaryRecord> {
   const profileContext = buildPrivateLocalPromptContext(profile, runtimeContext);
   const fullThreadContext = buildFullThreadContextSummary(challenge);
@@ -1468,7 +1569,7 @@ Summarize what was discussed and agreed upon for each and every item.`;
   const parsed = await callLocalChatJson<{
     overallAgreement?: string;
     items?: Array<Partial<ThreadSummaryItem>>;
-  }>(config, systemPrompt, userPrompt);
+  }>(config, systemPrompt, userPrompt, signal);
 
   const fallback = buildStructuredThreadSummary(challenge);
   const cleanItems: ThreadSummaryItem[] = Array.isArray(parsed.items)
@@ -1558,6 +1659,7 @@ export async function generateDailyFocusEventsFromThread(
   profile: ProfileDraftState,
   challenge: ChallengeItem,
   runtimeContext?: ProfileRuntimeContext,
+  signal?: AbortSignal,
 ): Promise<ActionTask[]> {
   const profileContext = buildPrivateLocalPromptContext(profile, runtimeContext);
   const fullThreadContext = buildFullThreadContextSummary(challenge);
@@ -1602,6 +1704,7 @@ Generate 3 to 6 complete Daily Focus events covering what to take care of, Do's,
     config,
     systemPrompt,
     userPrompt,
+    signal,
   );
 
   const cleanList = (arr: unknown) =>

@@ -38,10 +38,16 @@ export interface SolutionPathOption {
   id: string;
   label: string;
   summary: string;
+  biggerPicture?: string;
   timeline: string;
   effortLevel: 'Low' | 'Balanced' | 'Intensive';
   tradeOffs: string[];
   workarounds: string[];
+  openQuestions?: string[];
+  needsExternalSynthesis?: boolean;
+  synthesisRecommendation?: string;
+  suggestedProvider?: OutboundProviderId;
+  refinementNotes?: Array<{ input: string; createdAt: string }>;
 }
 
 export interface ActionTask {
