@@ -3351,8 +3351,45 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                       </div>
                     )}
                     {(googleSyncError || googleAuthError) && !googleDomainIssue && (
-                      <div className="text-xs font-medium text-red-800 bg-red-50/80 border border-red-200/80 rounded-lg px-3 py-2">
-                        {googleSyncError || googleAuthError}
+                      <div className="text-xs font-medium text-red-800 bg-red-50/80 border border-red-200/80 rounded-lg px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+                        <span>{googleSyncError || googleAuthError}</span>
+                        {googleAuthError &&
+                          (googleAuthError.includes('origin_mismatch') ||
+                            googleAuthError.includes('Authorized JavaScript origins')) && (
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  try {
+                                    await navigator.clipboard.writeText(currentBrowserOrigin);
+                                    setCopiedDomainName(true);
+                                    setTimeout(() => setCopiedDomainName(false), 1800);
+                                  } catch {
+                                    // Ignore clipboard failure
+                                  }
+                                }}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-slate-800 bg-white/90 hover:bg-white border border-red-200 rounded-lg cursor-pointer whitespace-nowrap"
+                              >
+                                {copiedDomainName ? (
+                                  <Check className="w-3 h-3 text-teal-700" />
+                                ) : (
+                                  <Copy className="w-3 h-3" />
+                                )}
+                                <span>
+                                  {copiedDomainName
+                                    ? 'Copied Origin'
+                                    : `Copy ${currentBrowserOrigin}`}
+                                </span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => navigateToView('settings')}
+                                className="text-[11px] font-semibold text-teal-900 hover:underline whitespace-nowrap cursor-pointer"
+                              >
+                                Google Sync Settings →
+                              </button>
+                            </div>
+                          )}
                       </div>
                     )}
                     {googleDomainIssue && (

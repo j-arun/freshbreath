@@ -248,7 +248,6 @@ export async function signInWithGoogleDirectGis(
   }
 
   const oauth2 = window.google.accounts.oauth2;
-  const clientIdShort = `${clientId.slice(0, 18)}…`;
   isSigningIn = true;
   try {
     const tokenResponse = await new Promise<GisTokenResponse>((resolve, reject) => {
@@ -273,7 +272,7 @@ export async function signInWithGoogleDirectGis(
           if (reason === 'popup_closed') {
             reject(
               new Error(
-                `Google sign-in popup closed (Client ID: ${clientIdShort}). If Google showed "origin_mismatch", add "${window.location.origin}" (no trailing slash) to Authorized JavaScript origins for this Client ID in Google Cloud Console.`,
+                `Google sign-in popup closed. If Google showed "Error 400: origin_mismatch", open Client ID "${clientId}" in Google Cloud Console → Authorized JavaScript origins and add "${window.location.origin}" (no trailing slash).`,
               ),
             );
             return;
@@ -361,18 +360,20 @@ export async function signInWithGoogleWorkspace(
       errCode === 'auth/unauthorized-domain' ||
       errMessage.includes('auth/unauthorized-domain')
     ) {
+      let gisFallbackErrorMessage = '';
       // If GIS script is already warm in window, try direct GIS token client immediately
       if (window.google?.accounts?.oauth2?.initTokenClient && firebaseConfig.oAuthClientId) {
         try {
           isSigningIn = false;
           return await signInWithGoogleDirectGis();
-        } catch {
-          // Fall through to structured domain diagnostic error
+        } catch (gisErr) {
+          gisFallbackErrorMessage =
+            gisErr instanceof Error ? ` ${gisErr.message}` : '';
         }
       }
 
       throw new GoogleUnauthorizedDomainError({
-        message: `Firebase Auth blocked "${window.location.hostname}" (auth/unauthorized-domain). Add this domain in Firebase Console → Authentication → Settings → Authorized domains, or try Direct Google Sign-In.`,
+        message: `Firebase Auth blocked "${window.location.hostname}" (auth/unauthorized-domain). Add this domain in Firebase Console → Authentication → Settings → Authorized domains, or add "${window.location.origin}" under Authorized JavaScript origins for Client ID "${firebaseConfig.oAuthClientId ?? ''}".${gisFallbackErrorMessage}`,
         hostname: window.location.hostname,
         origin: window.location.origin,
         projectId: firebaseConfig.projectId,
