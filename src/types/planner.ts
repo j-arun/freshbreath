@@ -6,6 +6,17 @@ import {
 
 export type ChallengeKind = 'daily' | 'project';
 export type ChallengeStage = 'discovering' | 'choosing_path' | 'blueprint';
+export type LifeProjectTemplateId =
+  | 'commute'
+  | 'shopping'
+  | 'trips'
+  | 'party'
+  | 'outing'
+  | 'gifts'
+  | 'medicines'
+  | 'grocery'
+  | 'diet'
+  | 'custom';
 
 export interface CapabilityAssessment {
   canHandleLocally: boolean;
@@ -32,6 +43,7 @@ export interface ReasoningBubble {
   capabilityAssessment?: CapabilityAssessment;
   thinkingDurationSeconds?: number;
   resolvedDurationSeconds?: number;
+  groundingLinks?: GroundingLink[];
   source: 'local' | 'consolidated';
   createdAt: string;
 }
@@ -128,6 +140,9 @@ export interface ChallengeItem {
   kind: ChallengeKind;
   stage: ChallengeStage;
   isLive?: boolean;
+  isTestThread?: boolean;
+  templateId?: LifeProjectTemplateId;
+  templateLabel?: string;
   bubbles: ReasoningBubble[];
   escalationHistory: EscalationRecord[];
   proposedPaths: SolutionPathOption[];

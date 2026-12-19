@@ -10,6 +10,7 @@ import {
   ChevronDown,
   ChevronRight,
   Clock,
+  Compass,
   Copy,
   Download,
   Edit3,
@@ -17,28 +18,41 @@ import {
   Eye,
   EyeOff,
   FileText,
+  Gift,
   GitBranch,
   History,
   Info,
+  Layers,
   Lock,
   LogOut,
+  Navigation,
+  PartyPopper,
   Pause,
+  Pill,
   Plus,
   RefreshCw,
   RotateCcw,
   Shield,
   ShieldCheck,
+  ShoppingBag,
+  ShoppingCart,
   Smartphone,
   Sparkles,
   Square,
   Star,
+  Ticket,
   Trash2,
   UserCog,
+  Utensils,
   X,
   Zap,
 } from 'lucide-react';
 import type { PayloadUpdater } from '../App';
 import { PROFILE_QUESTIONS, PROFILE_SECTIONS } from '../data/profileQuestions';
+import {
+  getLifeProjectTemplate,
+  LIFE_PROJECT_TEMPLATES,
+} from '../data/threadTemplates';
 import {
   ActionTask,
   AdapterTestResult,
@@ -46,6 +60,7 @@ import {
   ChallengeKind,
   EncryptedVaultPayload,
   EscalationRecord,
+  LifeProjectTemplateId,
   LocalLlmConfig,
   OutboundProviderEndpointConfig,
   OutboundProviderId,
@@ -198,6 +213,8 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
   const [newTitle, setNewTitle] = useState('');
   const [newContext, setNewContext] = useState('');
   const [newKind, setNewKind] = useState<ChallengeKind>('project');
+  const [newTemplateId, setNewTemplateId] = useState<LifeProjectTemplateId>('custom');
+  const [newIsTestThread, setNewIsTestThread] = useState(false);
 
   // Active bubble inputs & Reiterate & Dig Deeper
   const [bubbleAnswer, setBubbleAnswer] = useState('');
@@ -958,6 +975,8 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
     setThinking(true);
 
     const now = new Date().toISOString();
+    const selectedTemplate =
+      newKind === 'project' ? getLifeProjectTemplate(newTemplateId) : undefined;
     const draftChallenge: ChallengeItem = {
       id: `ch-${Date.now()}`,
       title: newTitle.trim(),
@@ -965,6 +984,9 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
       kind: newKind,
       stage: 'discovering',
       isLive: true,
+      isTestThread: newIsTestThread,
+      templateId: newKind === 'project' ? newTemplateId : undefined,
+      templateLabel: selectedTemplate && selectedTemplate.id !== 'custom' ? selectedTemplate.label : undefined,
       bubbles: [],
       escalationHistory: [],
       proposedPaths: [],
@@ -997,6 +1019,8 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
       setResolvedLockerOpen(false);
       setNewTitle('');
       setNewContext('');
+      setNewTemplateId('custom');
+      setNewIsTestThread(false);
       setBubbleAnswer('');
       setChosenWorkaround('');
       setBackgroundReadyTitle(saved.title);
@@ -1018,9 +1042,29 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
     }
   };
 
+  const handleSelectLifeTemplate = (templateId: LifeProjectTemplateId, forceFill = false) => {
+    setNewKind('project');
+    setNewTemplateId(templateId);
+    const tmpl = getLifeProjectTemplate(templateId);
+    if (!tmpl) return;
+
+    const isDefaultOrEmptyTitle =
+      !newTitle.trim() || LIFE_PROJECT_TEMPLATES.some((t) => t.suggestedTitle === newTitle.trim());
+    const isDefaultOrEmptyContext =
+      !newContext.trim() || LIFE_PROJECT_TEMPLATES.some((t) => t.starterPrompt === newContext);
+
+    if (forceFill || isDefaultOrEmptyTitle) {
+      setNewTitle(tmpl.suggestedTitle);
+    }
+    if (forceFill || isDefaultOrEmptyContext) {
+      setNewContext(tmpl.starterPrompt);
+    }
+  };
+
   const handleLoadVaranasiChallengeSample = () => {
     setNewTitle('Relocating from Varanasi to Kumudipundi');
     setNewKind('project');
+    setNewTemplateId('trips');
     setNewContext(
       'I am currently staying in Varanasi and planning to shift back to my native place Kumudipundi. Help me identify all dependencies, notice/closure steps, household shifting, two-wheeler handling, and what I need to take care of.',
     );
@@ -1038,6 +1082,9 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
       setError('Enter your answer or pick one of the options inside the bubble.');
       return;
     }
+
+    const resolvedBeforeCount = activeChallenge.bubbles.filter((b) => b.resolved).length;
+    const isCompletingFinalRound = resolvedBeforeCount >= 1;
 
     setError(null);
     const controller = startLocalLlmAbortable();
@@ -1066,6 +1113,27 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
     };
 
     try {
+      if (isCompletingFinalRound) {
+        await replaceChallenge({
+          ...interimChallenge,
+          stage: 'blueprint',
+          bubbles: makeResolvedBubbles(activeBubble.thinkingDurationSeconds),
+          updatedAt: new Date().toISOString(),
+        });
+        setBubbleAnswer('');
+        setChosenWorkaround('');
+        await enqueuePendingPrompt({
+          source: 'bubble_answer',
+          threadId: interimChallenge.id,
+          threadTitle: interimChallenge.title,
+          promptText: `Question: ${activeBubble.question}\nUser Answer: ${answerTextSnapshot}${
+            workaroundSnapshot ? `\nChosen Workaround: ${workaroundSnapshot}` : ''
+          }`,
+        });
+        setBackgroundReadyTitle(interimChallenge.title);
+        return;
+      }
+
       const nextBubble = await generateNextReasoningBubble(
         payload.localLlmConfig,
         payload.profile,
@@ -1534,6 +1602,15 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
     });
   };
 
+  const handleToggleThreadTestMode = async () => {
+    if (!activeChallenge) return;
+    await replaceChallenge({
+      ...activeChallenge,
+      isTestThread: !activeChallenge.isTestThread,
+      updatedAt: new Date().toISOString(),
+    });
+  };
+
   const handleUnlockEscalationsAudit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (escalationsTotpCode.trim().length !== 6) {
@@ -1949,7 +2026,13 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                           <div className="text-[11px] text-slate-500 mt-0.5">
                             {isLocked
                               ? `Authenticator code required · ${new Date(ch.updatedAt).toLocaleDateString()}`
-                              : `${ch.kind === 'daily' ? 'Daily' : 'Project'} · ${
+                              : `${
+                                  ch.kind === 'daily'
+                                    ? 'To-Do'
+                                    : ch.templateLabel
+                                      ? `Life / Project · ${ch.templateLabel}`
+                                      : 'Life / Project'
+                                } · ${
                                   ch.tasks.length > 0
                                     ? `${ch.tasks.filter((t) => t.completed).length}/${ch.tasks.length} events · `
                                     : ''
@@ -2099,43 +2182,167 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                   </div>
 
                   <h1 className="text-2xl font-bold text-slate-900 text-balance mb-1.5">
-                    What is your thinking today?
+                    What are we thinking through today?
                   </h1>
                   <p className="text-sm text-slate-600 mb-5">
-                    Your Local Private LLM already knows your decrypted profile and will begin asking conversational bubble questions to map dependencies and workarounds.
+                    Choose <span className="font-semibold text-slate-800">Life / Project</span> to explore suggestions and real-time Gemini feeds from templates, or <span className="font-semibold text-slate-800">To-Do</span> for focused local task planning.
                   </p>
 
                   <form onSubmit={handleCreateChallenge} className="flex flex-col gap-4">
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                      <div className="sm:col-span-2">
-                        <label htmlFor="ch-title" className="block text-xs font-semibold text-slate-700 mb-1.5">
-                          Goal or Thread Title
-                        </label>
-                        <input
-                          id="ch-title"
-                          type="text"
-                          required
-                          readOnly={thinking}
-                          value={newTitle}
-                          onChange={(e) => setNewTitle(e.target.value)}
-                          placeholder="e.g., Relocating from Varanasi to Kumudipundi"
-                          className="w-full rounded-xl glass-input px-3.5 py-2.5 text-sm"
-                        />
+                    {/* Thread Mode Selector: Life / Project vs To-Do */}
+                    <div>
+                      <div className="text-xs font-semibold text-slate-700 mb-2">
+                        Thread Mode
                       </div>
-                      <div>
-                        <label htmlFor="ch-kind" className="block text-xs font-semibold text-slate-700 mb-1.5">
-                          Category
-                        </label>
-                        <select
-                          id="ch-kind"
-                          value={newKind}
-                          onChange={(e) => setNewKind(e.target.value as ChallengeKind)}
-                          className="w-full rounded-xl glass-input px-3.5 py-2.5 text-sm"
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        <button
+                          type="button"
+                          disabled={thinking}
+                          onClick={() => setNewKind('project')}
+                          aria-pressed={newKind === 'project'}
+                          className={`text-left rounded-xl border p-3.5 transition-colors cursor-pointer ${
+                            newKind === 'project'
+                              ? 'border-teal-700/75 bg-teal-50/80 text-teal-950'
+                              : 'border-white/75 bg-white/50 text-slate-700 hover:bg-white/80'
+                          }`}
                         >
-                          <option value="project">Life / Project Thread</option>
-                          <option value="daily">Daily Thread</option>
-                        </select>
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-bold">Life / Project</span>
+                            <span className="text-[11px] font-medium text-teal-800 whitespace-nowrap">
+                              Explore &amp; Live Feeds
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-slate-600 mt-1 leading-relaxed">
+                            Interactive ideas, product &amp; store suggestions, trip probabilities, and light to-do wrap-up (~10–20%).
+                          </p>
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={thinking}
+                          onClick={() => setNewKind('daily')}
+                          aria-pressed={newKind === 'daily'}
+                          className={`text-left rounded-xl border p-3.5 transition-colors cursor-pointer ${
+                            newKind === 'daily'
+                              ? 'border-teal-700/75 bg-teal-50/80 text-teal-950'
+                              : 'border-white/75 bg-white/50 text-slate-700 hover:bg-white/80'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-bold">To-Do</span>
+                            <span className="text-[11px] font-medium text-slate-600 whitespace-nowrap">
+                              Task Execution
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-slate-600 mt-1 leading-relaxed">
+                            Focused daily execution handled primarily by your Private LLM, converting cleanly into Daily Focus events.
+                          </p>
+                        </button>
                       </div>
+                    </div>
+
+                    {/* Life / Project Templates Grid */}
+                    {newKind === 'project' && (
+                      <div className="rounded-2xl glass-subpanel p-3.5 flex flex-col gap-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-xs font-semibold text-slate-800">
+                            Life / Project Templates
+                          </span>
+                          {newTemplateId !== 'custom' && (
+                            <button
+                              type="button"
+                              disabled={thinking}
+                              onClick={() => handleSelectLifeTemplate(newTemplateId, true)}
+                              className="text-[11px] font-semibold text-teal-800 hover:underline cursor-pointer whitespace-nowrap"
+                            >
+                              Reset template starter fields
+                            </button>
+                          )}
+                        </div>
+                        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2">
+                          {LIFE_PROJECT_TEMPLATES.map((tmpl) => {
+                            const selected = newTemplateId === tmpl.id;
+                            const TemplateIcon =
+                              tmpl.id === 'commute'
+                                ? Navigation
+                                : tmpl.id === 'shopping'
+                                  ? ShoppingBag
+                                  : tmpl.id === 'trips'
+                                    ? Compass
+                                    : tmpl.id === 'party'
+                                      ? PartyPopper
+                                      : tmpl.id === 'outing'
+                                        ? Ticket
+                                        : tmpl.id === 'gifts'
+                                          ? Gift
+                                          : tmpl.id === 'medicines'
+                                            ? Pill
+                                            : tmpl.id === 'grocery'
+                                              ? ShoppingCart
+                                              : tmpl.id === 'diet'
+                                                ? Utensils
+                                                : Layers;
+                            return (
+                              <button
+                                key={tmpl.id}
+                                type="button"
+                                disabled={thinking}
+                                onClick={() => handleSelectLifeTemplate(tmpl.id)}
+                                aria-pressed={selected}
+                                className={`text-left rounded-xl border px-3 py-2.5 transition-colors cursor-pointer ${
+                                  selected
+                                    ? 'border-teal-700/75 bg-teal-50/90 text-teal-950'
+                                    : 'border-white/75 bg-white/55 text-slate-700 hover:bg-white/85'
+                                }`}
+                              >
+                                <div className="flex items-center gap-1.5">
+                                  <TemplateIcon
+                                    className={`w-3.5 h-3.5 shrink-0 ${
+                                      selected ? 'text-teal-800' : 'text-slate-600'
+                                    }`}
+                                    aria-hidden="true"
+                                  />
+                                  <span className="text-xs font-semibold truncate">{tmpl.label}</span>
+                                </div>
+                                <div className="text-[11px] text-slate-500 mt-0.5 truncate">
+                                  {tmpl.shortTag}
+                                </div>
+                              </button>
+                            );
+                          })}
+                        </div>
+                        {(() => {
+                          const activeTemplate = getLifeProjectTemplate(newTemplateId);
+                          return activeTemplate ? (
+                            <div className="text-[11px] text-slate-600 leading-relaxed pt-0.5">
+                              <span className="font-semibold text-slate-800">
+                                {activeTemplate.label}:
+                              </span>{' '}
+                              {activeTemplate.description}
+                            </div>
+                          ) : null;
+                        })()}
+                      </div>
+                    )}
+
+                    <div>
+                      <label htmlFor="ch-title" className="block text-xs font-semibold text-slate-700 mb-1.5">
+                        Goal or Thread Title
+                      </label>
+                      <input
+                        id="ch-title"
+                        type="text"
+                        required
+                        readOnly={thinking}
+                        value={newTitle}
+                        onChange={(e) => setNewTitle(e.target.value)}
+                        placeholder={
+                          newKind === 'project'
+                            ? 'e.g., Birthday Gift & Shopping Options Under Budget'
+                            : 'e.g., Today’s Errands, Bank Follow-Up & Refill Schedule'
+                        }
+                        className="w-full rounded-xl glass-input px-3.5 py-2.5 text-sm"
+                      />
                     </div>
 
                     <div>
@@ -2150,11 +2357,57 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                           readOnly={thinking}
                           value={newContext}
                           onChange={(e) => setNewContext(e.target.value)}
-                          placeholder="Explain what you want to accomplish, what feels complicated, or any deadline..."
+                          placeholder={
+                            newKind === 'project'
+                              ? 'Share budget, city/area, options you want compared, or real-world details to explore...'
+                              : 'Explain the tasks you want sequenced, deadlines, or personal constraints to work around...'
+                          }
                           className="w-full rounded-xl glass-input px-3.5 py-2.5 text-sm block"
                         />
                         {thinking && <div aria-hidden="true" className="fan-box-sweep" />}
                       </div>
+                    </div>
+
+                    {/* Testing Mode Switch */}
+                    <div className="rounded-xl glass-subpanel px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-3">
+                      <div className="max-w-xl">
+                        <div className="text-xs font-semibold text-slate-800">
+                          Testing Mode (Manual Consumer Gemini / Claude Response Paste)
+                        </div>
+                        <p className="text-[11px] text-slate-600 mt-0.5 leading-relaxed">
+                          Copy the sanitized prompt to run in your consumer Gemini app and paste the reply straight back into Fresh Breath to test embedding &amp; UI without waiting on live API timeouts.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={newIsTestThread}
+                        aria-label="Create thread in testing mode"
+                        disabled={thinking}
+                        onClick={() => setNewIsTestThread((prev) => !prev)}
+                        className={`inline-flex items-center gap-2 px-3 py-1.5 text-xs font-semibold rounded-lg border transition-colors whitespace-nowrap cursor-pointer ${
+                          newIsTestThread
+                            ? 'bg-amber-50/90 border-amber-300/85 text-amber-950'
+                            : 'bg-white/60 border-slate-300/80 text-slate-700 hover:bg-white/85'
+                        }`}
+                      >
+                        <span>Test Mode</span>
+                        <span
+                          aria-hidden="true"
+                          className={`relative inline-flex h-4 w-7 items-center rounded-full transition-colors ${
+                            newIsTestThread ? 'bg-amber-700' : 'bg-slate-400'
+                          }`}
+                        >
+                          <span
+                            className={`inline-block h-3 w-3 transform rounded-full bg-white transition-transform ${
+                              newIsTestThread ? 'translate-x-3.5' : 'translate-x-0.5'
+                            }`}
+                          />
+                        </span>
+                        <span className="font-mono text-[11px] uppercase tracking-wide">
+                          {newIsTestThread ? 'ON' : 'OFF'}
+                        </span>
+                      </button>
                     </div>
 
                     <div className="flex flex-wrap items-center justify-end gap-3">
@@ -2312,9 +2565,14 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                   <div className="flex flex-wrap items-start justify-between gap-4">
                     <div>
                       <div className="text-xs font-medium text-slate-600 mb-1">
-                        {activeChallenge.kind === 'daily' ? 'Daily Thread' : 'Life / Project Thread'} ·{' '}
-                        {resolvedBubbles.length} resolved bubble(s) ·{' '}
+                        {activeChallenge.kind === 'daily'
+                          ? 'To-Do Thread'
+                          : activeChallenge.templateLabel
+                            ? `Life / Project · ${activeChallenge.templateLabel}`
+                            : 'Life / Project Thread'}{' '}
+                        · {resolvedBubbles.length} resolved iteration(s) ·{' '}
                         {activeChallenge.escalationHistory.length} escalation(s)
+                        {activeChallenge.isTestThread ? ' · Testing Mode' : ''}
                       </div>
                       <h1 className="text-xl font-bold text-slate-900 text-balance">
                         {activeChallenge.title}
@@ -2359,6 +2617,36 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                           {summarizingThread
                             ? `Summarizing... (${formattedThinkingTime})`
                             : 'Thread Summary'}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={Boolean(activeChallenge.isTestThread)}
+                        aria-label="Testing mode toggle"
+                        onClick={() => void handleToggleThreadTestMode()}
+                        title="Toggle Testing Mode to copy prompts and paste consumer Gemini/Claude replies directly"
+                        className={`inline-flex items-center gap-2 px-3 py-1.5 text-xs font-semibold rounded-lg border transition-colors whitespace-nowrap cursor-pointer ${
+                          activeChallenge.isTestThread
+                            ? 'bg-amber-50/90 border-amber-300/85 text-amber-950 hover:bg-amber-100/90'
+                            : 'bg-white/60 border-slate-300/80 text-slate-700 hover:bg-white/85'
+                        }`}
+                      >
+                        <span>Test</span>
+                        <span
+                          aria-hidden="true"
+                          className={`relative inline-flex h-4 w-7 items-center rounded-full transition-colors ${
+                            activeChallenge.isTestThread ? 'bg-amber-700' : 'bg-slate-400'
+                          }`}
+                        >
+                          <span
+                            className={`inline-block h-3 w-3 transform rounded-full bg-white transition-transform ${
+                              activeChallenge.isTestThread ? 'translate-x-3.5' : 'translate-x-0.5'
+                            }`}
+                          />
+                        </span>
+                        <span className="font-mono text-[11px] uppercase tracking-wide">
+                          {activeChallenge.isTestThread ? 'ON' : 'OFF'}
                         </span>
                       </button>
                       <button
@@ -2492,6 +2780,24 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                               <div className="text-slate-700 leading-relaxed whitespace-pre-wrap">
                                 {esc.consolidatedSummary || esc.responseText.slice(0, 260)}
                               </div>
+                              {esc.groundingLinks && esc.groundingLinks.length > 0 && (
+                                <div className="flex flex-wrap gap-1.5 pt-1">
+                                  {esc.groundingLinks.slice(0, 6).map((link, lIdx) => (
+                                    <a
+                                      key={`${link.uri}-${lIdx}`}
+                                      href={link.uri}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/80 hover:bg-white border border-amber-200/80 text-[11px] font-medium text-teal-900 hover:underline"
+                                    >
+                                      <ExternalLink className="w-3 h-3 shrink-0" aria-hidden="true" />
+                                      <span className="truncate max-w-[220px]">
+                                        {link.title || link.uri}
+                                      </span>
+                                    </a>
+                                  ))}
+                                </div>
+                              )}
                             </div>
                           ))}
 
@@ -2530,7 +2836,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                   <div className="glass-panel border-teal-700/35 rounded-2xl p-6 relative overflow-hidden">
                     {thinking && <div aria-hidden="true" className="fan-card-sweep" />}
                     <div className="relative z-10 flex flex-col gap-4">
-                      <div className="flex items-center justify-between gap-2 text-xs text-slate-500">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
                         <span className="font-semibold text-teal-800">
                           {activeBubble.source === 'consolidated'
                             ? 'Applied Escalation · Reiterate & Dig Deeper'
@@ -2539,7 +2845,13 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                             ? ` (${formatElapsedDuration(activeBubble.thinkingDurationSeconds)})`
                             : ''}
                         </span>
-                        <span>Current context · Private Local LLM</span>
+                        <span className="tabular-nums font-medium text-slate-600">
+                          {resolvedBubbles.length === 0
+                            ? 'Round 1 of 2 · Explore'
+                            : resolvedBubbles.length === 1
+                              ? 'Round 2 of 2 · Final Dig'
+                              : 'Settled · Ready to Wrap Up'}
+                        </span>
                       </div>
 
                       {activeBubble.biggerPicture && (
@@ -2552,12 +2864,38 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                       )}
 
                       {activeBubble.appliedNarrative && (
-                        <div className="rounded-xl bg-amber-50/65 border border-amber-200/80 p-4 text-xs text-slate-800 leading-relaxed">
-                          <div className="font-bold text-amber-950 mb-1.5 flex items-center gap-1.5">
-                            <Sparkles className="w-3.5 h-3.5 text-amber-800 shrink-0" aria-hidden="true" />
-                            <span>Applied Solution from Escalation</span>
+                        <div className="rounded-xl bg-amber-50/65 border border-amber-200/80 p-4 text-xs text-slate-800 leading-relaxed flex flex-col gap-3">
+                          <div>
+                            <div className="font-bold text-amber-950 mb-1.5 flex items-center gap-1.5">
+                              <Sparkles className="w-3.5 h-3.5 text-amber-800 shrink-0" aria-hidden="true" />
+                              <span>Applied Solution from Escalation</span>
+                            </div>
+                            <div className="whitespace-pre-wrap">{activeBubble.appliedNarrative}</div>
                           </div>
-                          <div className="whitespace-pre-wrap">{activeBubble.appliedNarrative}</div>
+
+                          {activeBubble.groundingLinks && activeBubble.groundingLinks.length > 0 && (
+                            <div className="pt-2.5 border-t border-amber-200/70">
+                              <div className="text-[11px] font-semibold text-amber-950 mb-1.5">
+                                Verified Locations &amp; Real-Time Sources
+                              </div>
+                              <div className="flex flex-wrap gap-1.5">
+                                {activeBubble.groundingLinks.map((link, lIdx) => (
+                                  <a
+                                    key={`${link.uri}-${lIdx}`}
+                                    href={link.uri}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white/85 hover:bg-white border border-amber-200/85 text-[11px] font-medium text-teal-900 hover:underline"
+                                  >
+                                    <ExternalLink className="w-3 h-3 shrink-0" aria-hidden="true" />
+                                    <span className="truncate max-w-[260px]">
+                                      {link.title || link.uri}
+                                    </span>
+                                  </a>
+                                ))}
+                              </div>
+                            </div>
+                          )}
                         </div>
                       )}
 
@@ -2580,6 +2918,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                               const selected = bubbleAnswer === opt;
                               return (
                               <button
+                                key={opt}
                                 type="button"
                                 disabled={!isThreadLive}
                                 onClick={() => setBubbleAnswer(opt)}
@@ -2705,9 +3044,11 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                             value={bubbleAnswer}
                             onChange={(e) => setBubbleAnswer(e.target.value)}
                             placeholder={
-                              isThreadLive
-                                ? 'Answer this step or add extra requirements for the Private LLM to consider in the next iteration...'
-                                : 'Live is OFF — toggle Live back ON above if you want to reiterate or dig deeper.'
+                              !isThreadLive
+                                ? 'Live is OFF — toggle Live back ON above if you want to reiterate or dig deeper.'
+                                : resolvedBubbles.length >= 1
+                                  ? 'Confirm your final preference or steering note—or skip straight to Daily Focus Events / Live OFF above.'
+                                  : 'Answer this step or add extra requirements for Round 2 (threads converge in 1–2 rounds)...'
                             }
                             className={`w-full rounded-xl glass-input px-3.5 py-2.5 text-sm block ${
                               !isThreadLive ? 'opacity-70 cursor-not-allowed' : ''
@@ -2726,6 +3067,24 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                               <span>Pause</span>
                             </button>
                           )}
+                          {activeChallenge.isTestThread && isThreadLive && !activeBubble.suggestEscalation && (
+                            <button
+                              type="button"
+                              disabled={thinking}
+                              onClick={() =>
+                                setEscalationModalState({
+                                  goalNote: `${activeBubble.question}${
+                                    bubbleAnswer.trim() ? `\nExtra input: ${bubbleAnswer.trim()}` : ''
+                                  }`,
+                                  suggestedProvider: 'gemini',
+                                })
+                              }
+                              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-amber-950 bg-amber-100/85 hover:bg-amber-200/85 border border-amber-300/80 disabled:opacity-45 rounded-lg cursor-pointer whitespace-nowrap"
+                            >
+                              <Zap className="w-3.5 h-3.5 text-amber-800" aria-hidden="true" />
+                              <span>Test Escalate (Copy &amp; Paste)</span>
+                            </button>
+                          )}
                           <button
                             type="button"
                             disabled={thinking || !isThreadLive}
@@ -2733,13 +3092,21 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                             title={
                               !isThreadLive
                                 ? 'Turn Live ON to reiterate and dig deeper'
-                                : 'Reiterate & Dig Deeper'
+                                : resolvedBubbles.length >= 1
+                                  ? 'Wrap Up Final Round'
+                                  : 'Reiterate & Dig Deeper'
                             }
                             className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-45 disabled:cursor-not-allowed rounded-lg transition-colors cursor-pointer whitespace-nowrap"
                           >
                             <GitBranch className="w-3.5 h-3.5" aria-hidden="true" />
                             <span className="tabular-nums">
-                              {thinking ? thinkingLabel : 'Reiterate & Dig Deeper'}
+                              {thinking
+                                ? thinkingLabel
+                                : resolvedBubbles.length === 0
+                                  ? 'Reiterate & Dig Deeper'
+                                  : resolvedBubbles.length === 1
+                                    ? 'Finalize Round 2'
+                                    : 'Update Final Answer'}
                             </span>
                             <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
                           </button>
@@ -2749,47 +3116,124 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                   </div>
                 )}
 
-                {/* Recovery trigger if a challenge has no active context card yet */}
-                {!activeBubble && (
-                  <div className="glass-panel rounded-2xl p-6 text-center relative overflow-hidden">
-                    {thinking && <div aria-hidden="true" className="fan-card-sweep" />}
-                    <div className="relative z-10 flex flex-col items-center gap-3">
-                      <div className="text-sm font-semibold text-slate-900">
-                        {isThreadLive
-                          ? 'Ready to continue Reiterate & Dig Deeper'
-                          : 'Thread concluded (Live is OFF)'}
-                      </div>
-                      <p className="text-xs text-slate-600 max-w-md">
-                        {isThreadLive
-                          ? 'All prior context is archived in your Resolved Context Locker above. Click below to open the next iteration locally.'
-                          : 'All prior context is archived in your Resolved Context Locker above. Toggle Live ON in the header if you ever want to reopen iteration.'}
-                      </p>
-                      <div className="flex items-center gap-2">
-                        {thinking && (
-                          <button
-                            type="button"
-                            onClick={handlePauseLocalLlm}
-                            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-amber-950 bg-amber-50/90 hover:bg-amber-100 border border-amber-300/80 rounded-lg cursor-pointer whitespace-nowrap"
-                          >
-                            <Pause className="w-3.5 h-3.5" aria-hidden="true" />
-                            <span>Pause</span>
-                          </button>
+                {/* Settled / Recovery card when no open context bubble remains */}
+                {!activeBubble && (() => {
+                  const hasCompletedRounds = resolvedBubbles.length >= 2;
+                  const latestAppliedBubble = [...resolvedBubbles]
+                    .reverse()
+                    .find((b) => Boolean(b.appliedNarrative));
+                  const latestEscalation =
+                    activeChallenge.escalationHistory[activeChallenge.escalationHistory.length - 1];
+                  const settledNarrative =
+                    latestAppliedBubble?.appliedNarrative || latestEscalation?.consolidatedSummary;
+                  const settledLinks =
+                    latestAppliedBubble?.groundingLinks || latestEscalation?.groundingLinks;
+
+                  return (
+                    <div className="glass-panel rounded-2xl p-6 relative overflow-hidden">
+                      {thinking && <div aria-hidden="true" className="fan-card-sweep" />}
+                      <div className="relative z-10 flex flex-col gap-4">
+                        {settledNarrative && (
+                          <div className="rounded-xl bg-amber-50/65 border border-amber-200/80 p-4 text-xs text-slate-800 leading-relaxed flex flex-col gap-3">
+                            <div>
+                              <div className="font-bold text-amber-950 mb-1.5 flex items-center gap-1.5">
+                                <Sparkles className="w-3.5 h-3.5 text-amber-800 shrink-0" aria-hidden="true" />
+                                <span>Applied Guidance Summary</span>
+                              </div>
+                              <div className="whitespace-pre-wrap">{settledNarrative}</div>
+                            </div>
+                            {settledLinks && settledLinks.length > 0 && (
+                              <div className="pt-2.5 border-t border-amber-200/70">
+                                <div className="text-[11px] font-semibold text-amber-950 mb-1.5">
+                                  Verified Locations &amp; Real-Time Sources
+                                </div>
+                                <div className="flex flex-wrap gap-1.5">
+                                  {settledLinks.map((link, lIdx) => (
+                                    <a
+                                      key={`${link.uri}-${lIdx}`}
+                                      href={link.uri}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white/85 hover:bg-white border border-amber-200/85 text-[11px] font-medium text-teal-900 hover:underline"
+                                    >
+                                      <ExternalLink className="w-3 h-3 shrink-0" aria-hidden="true" />
+                                      <span className="truncate max-w-[260px]">
+                                        {link.title || link.uri}
+                                      </span>
+                                    </a>
+                                  ))}
+                                </div>
+                              </div>
+                            )}
+                          </div>
                         )}
-                        <button
-                          type="button"
-                          disabled={thinking || !isThreadLive}
-                          onClick={handleTriggerFirstBubble}
-                          className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-45 disabled:cursor-not-allowed rounded-lg cursor-pointer whitespace-nowrap"
-                        >
-                          <GitBranch className="w-3.5 h-3.5" aria-hidden="true" />
-                          <span className="tabular-nums">
-                            {thinking ? thinkingLabel : 'Continue Reiterate & Dig Deeper'}
-                          </span>
-                        </button>
+
+                        <div className="text-center flex flex-col items-center gap-2.5">
+                          <div className="text-sm font-semibold text-slate-900">
+                            {!isThreadLive
+                              ? 'Thread concluded (Live is OFF)'
+                              : hasCompletedRounds
+                                ? 'Exploration Complete (2 of 2 Rounds Resolved)'
+                                : 'Ready to continue Reiterate & Dig Deeper'}
+                          </div>
+                          <p className="text-xs text-slate-600 max-w-lg">
+                            {!isThreadLive
+                              ? 'All resolved rounds are archived in your Resolved Context Locker above. Toggle Live ON in the header if you ever want to reopen iteration.'
+                              : hasCompletedRounds
+                                ? 'All 2 rounds are complete and saved in your Resolved Context Locker above. Generate Daily Focus Events, review Thread Summary, or toggle Live OFF above once satisfied.'
+                                : 'All prior context is archived in your Resolved Context Locker above. Click below to open the next iteration locally.'}
+                          </p>
+                          <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                            {thinking && (
+                              <button
+                                type="button"
+                                onClick={handlePauseLocalLlm}
+                                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-amber-950 bg-amber-50/90 hover:bg-amber-100 border border-amber-300/80 rounded-lg cursor-pointer whitespace-nowrap"
+                              >
+                                <Pause className="w-3.5 h-3.5" aria-hidden="true" />
+                                <span>Pause</span>
+                              </button>
+                            )}
+                            {hasCompletedRounds && isThreadLive && (
+                              <button
+                                type="button"
+                                disabled={generatingEvents}
+                                onClick={handleGenerateDailyFocusEvents}
+                                className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-45 rounded-lg cursor-pointer whitespace-nowrap"
+                              >
+                                <CalendarCheck className="w-3.5 h-3.5" aria-hidden="true" />
+                                <span>
+                                  {generatingEvents
+                                    ? `Building Events... (${formattedThinkingTime})`
+                                    : 'Generate Daily Focus Events'}
+                                </span>
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              disabled={thinking || !isThreadLive}
+                              onClick={handleTriggerFirstBubble}
+                              className={
+                                hasCompletedRounds
+                                  ? 'inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-700 glass-subpanel hover:bg-white/80 disabled:opacity-45 disabled:cursor-not-allowed rounded-lg cursor-pointer whitespace-nowrap'
+                                  : 'inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-45 disabled:cursor-not-allowed rounded-lg cursor-pointer whitespace-nowrap'
+                              }
+                            >
+                              <GitBranch className="w-3.5 h-3.5" aria-hidden="true" />
+                              <span className="tabular-nums">
+                                {thinking
+                                  ? thinkingLabel
+                                  : hasCompletedRounds
+                                    ? 'Optional Extra Dig'
+                                    : 'Continue Reiterate & Dig Deeper'}
+                              </span>
+                            </button>
+                          </div>
+                        </div>
                       </div>
                     </div>
-                  </div>
-                )}
+                  );
+                })()}
 
                 {/* Thread-to-Daily-Focus Events Card (What to Take Care Of, Do's, Don'ts, How-To) */}
                 <div

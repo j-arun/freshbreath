@@ -1,4 +1,5 @@
 import { PROFILE_QUESTIONS, PROFILE_SECTIONS } from '../data/profileQuestions';
+import { getLifeProjectTemplate } from '../data/threadTemplates';
 import {
   ActionTask,
   ChallengeItem,
@@ -37,11 +38,17 @@ function normalizeBaseUrl(raw: string): string {
   return raw.trim().replace(/\/+$/, '');
 }
 
+function stripThinkingBlocks(rawText: string): string {
+  return rawText
+    .replace(/<think>[\s\S]*?<\/think>/gi, '')
+    .trim();
+}
+
 function extractJsonObject<T>(rawText: string): T {
-  const trimmed = rawText.trim();
+  const cleaned = stripThinkingBlocks(rawText);
   // Strip markdown code blocks if the local model included them
-  const fenceMatch = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
-  const candidate = fenceMatch ? fenceMatch[1].trim() : trimmed;
+  const fenceMatch = cleaned.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  const candidate = fenceMatch ? fenceMatch[1].trim() : cleaned;
 
   try {
     return JSON.parse(candidate) as T;
@@ -51,7 +58,7 @@ function extractJsonObject<T>(rawText: string): T {
     if (firstBrace !== -1 && lastBrace > firstBrace) {
       return JSON.parse(candidate.slice(firstBrace, lastBrace + 1)) as T;
     }
-    throw new Error('Local LLM did not return valid JSON. Try a stronger local instruction model (e.g., llama3.2, qwen2.5, or gemma2).');
+    throw new Error('Local LLM did not return valid JSON. Try a stronger local instruction model (e.g., qwen3:14b, qwen2.5, or llama3.2).');
   }
 }
 
@@ -232,25 +239,53 @@ export async function generateNextReasoningBubble(
     )
     .join('\n');
 
+  const isProjectMode = challenge.kind === 'project';
+  const activeTemplate = getLifeProjectTemplate(challenge.templateId);
+  const resolvedCount = challenge.bubbles.filter((b) => b.resolved).length;
+  const hasAppliedEscalation = challenge.escalationHistory.length > 0;
+  const isFinalRound = resolvedCount >= 1 || hasAppliedEscalation;
+
+  const roundGuidance = isFinalRound
+    ? `ROUND CAP (FINAL DIG — MAX 1-2 ROUNDS):
+- This thread is on its final wrap-up round (round ${Math.min(2, resolvedCount + 1)} of 2). Do NOT invent new open-ended branches or extend into Round 3+.
+- Summarize the bigger picture clearly, ask ONE crisp closing confirmation or preference pick (2-3 decisive options, or [] if fully ready), and make the next step effortless to turn into Daily Focus Events or mark Live OFF.`
+    : `ROUND PACING (ROUND 1 OF 2 MAX):
+- Converge in 1-2 crisp rounds total. Ask for the single highest-impact missing detail right now${
+        activeTemplate ? ` (${activeTemplate.explorationGuide})` : ''
+      } instead of dragging into multiple minor questions.`;
+
+  const modeGuidance = isProjectMode
+    ? `MODE: LIFE / PROJECT (${activeTemplate?.label || 'Explore & Research'})
+- Prioritize exploration, comparing options/categories, budget fit, probabilities, and live suggestions (~80-90% guidance; keep action items light).
+- ${activeTemplate ? `Category exploration focus: ${activeTemplate.explorationGuide}\n- Real-time focus: ${activeTemplate.realTimeFocus}` : 'Help the user explore options, trade-offs, and realistic real-world choices.'}
+- PROACTIVE GEMINI SYNC: Whenever live real-world info is needed (real local shop/store locations, product categories/ratings/prices, trip routes/weather/crowding probabilities, cinema/mall hours, restaurant/pharmacy availability, party/event sourcing) and hasn't been fetched yet, set "suggestEscalation": true with "suggestedProvider": "gemini" so the user can authorize a live Google Search lookup through the Man-in-the-Middle gate.
+${roundGuidance}`
+    : `MODE: TO-DO (Day-to-Day Execution & Local Correlation)
+- Stay 100% local-first: use the user's private profile, routines, and constraints to clarify what actually needs to get done, when, and in what order.
+- Keep "suggestEscalation": false unless truly blocked by a missing external schedule/opening-hours lookup ("gemini") or complex multi-constraint scheduling ("claude").
+${roundGuidance}`;
+
   const systemPrompt = `You are Fresh Breath's Local Private Planning Engine powering "Reiterate & Dig Deeper".
 You operate strictly inside the user's private local boundary with full access to their encrypted personal profile.
 
 ${DISCREET_PRIVACY_PROMPT_RULE}
 
+${modeGuidance}
+
 YOUR JOB IN THIS CONTINUOUS REITERATE & DIG DEEPER FLOW:
 1. "biggerPicture": If resolved iterations or user inputs exist, zoom out (1–3 concise sentences) to connect how everything resolved so far fits together cleanly. Leave empty on the very first question if nothing is resolved yet.
-2. "question": Ask ONE sharp, practical next question or follow-up check to uncover dependencies, trade-offs, or missing details.
+2. "question": Ask ONE sharp, practical next question or final confirmation check matching this category and round.
 3. "rationale": 1–2 crisp sentences explaining why this step matters (never quoting sensitive health/PII labels).
-4. "options": 3 to 4 clickable short response choices.
+4. "options": 3 to 4 clickable short response choices (on final wrap-up round, 2–3 decisive picks or [] if settled).
 5. "workarounds": 2 to 3 practical workarounds if something is blocked or constrained.
-6. "suggestEscalation": Set to true ONLY if the conversation so far genuinely needs an **Escalation**—either LIVE real-world lookup ("gemini": live commute/traffic windows, store/clinic/doctor availability, shows, rules) or HEAVY multi-variable cloud optimization ("claude"). Otherwise keep false so reasoning stays 100% local.
+6. "suggestEscalation": Boolean — true when escalating to Gemini (live real-time search/shops/trips/availability) or Claude (heavy analytical optimization) genuinely helps right now; false otherwise.
 7. "suggestedProvider": "gemini" or "claude" (only when suggestEscalation is true).
-8. "escalationReason": Concise 1–2 sentences explaining why escalating to Gemini or Claude helps right now (only when suggestEscalation is true).
+8. "escalationReason": Concise 1–2 sentences explaining what live feed or optimization escalating to Gemini/Claude will bring back (only when suggestEscalation is true).
 
 Respond ONLY with valid JSON matching this schema:
 {
   "biggerPicture": "optional string — 1 to 3 sentences zooming out on how everything resolved fits together",
-  "question": "string — sharp contextual question or next focus check",
+  "question": "string — sharp contextual question or final confirmation check",
   "rationale": "string — 1 to 2 sentences explaining why this matters",
   "options": ["3 to 4 clickable short choices"],
   "workarounds": ["2 to 3 practical fallback workarounds"],
@@ -267,14 +302,16 @@ Respond ONLY with valid JSON matching this schema:
 
 [ACTIVE THREAD / GOAL]
 Title: ${challenge.title}
-Category: ${challenge.kind}
+Category: ${isProjectMode ? 'Life / Project' : 'To-Do'}${
+    activeTemplate ? `\nTemplate: ${activeTemplate.label} (${activeTemplate.shortTag})` : ''
+  }
 User's starting situation: ${challenge.initialContext}
 
 [RESOLVED CONTEXT HISTORY]
-${resolvedHistory || '(None yet — this is the opening step.)'}
+${resolvedHistory || '(None yet — this is Round 1 of 2.)'}
 ${extraSteer}
 ${escalationNotes ? `[APPLIED ESCALATION SOLUTIONS]\n${escalationNotes}\n` : ''}
-Generate the next Reiterate & Dig Deeper context step while strictly following the Discreet Privacy rule.`;
+Generate the next Reiterate & Dig Deeper context step while strictly respecting the 1-2 round cap and Discreet Privacy rule.`;
 
   const startedAt = Date.now();
   const parsed = await callLocalChatJson<{
@@ -289,8 +326,14 @@ Generate the next Reiterate & Dig Deeper context step while strictly following t
   }>(config, systemPrompt, userPrompt, options?.signal);
   const thinkingDurationSeconds = Math.max(1, Math.round((Date.now() - startedAt) / 1000));
 
-  const resolvedCount = challenge.bubbles.filter((b) => b.resolved).length;
-  const shouldEscalate = resolvedCount > 0 && Boolean(parsed.suggestEscalation);
+  // Life / Project threads can surface a real-time Gemini lookup recommendation on Turn 1;
+  // after 2 resolved rounds, avoid auto-suggesting another escalation unless the user explicitly steered.
+  const canSuggestEscalation = resolvedCount < 2 || Boolean(options?.steerInput?.trim());
+  const shouldEscalate =
+    canSuggestEscalation &&
+    (isProjectMode
+      ? Boolean(parsed.suggestEscalation)
+      : resolvedCount > 0 && Boolean(parsed.suggestEscalation));
   const provider =
     parsed.suggestedProvider === 'claude' || parsed.suggestedProvider === 'gemini'
       ? parsed.suggestedProvider
@@ -298,8 +341,12 @@ Generate the next Reiterate & Dig Deeper context step while strictly following t
 
   return {
     id: `bubble-${Date.now()}`,
-    question: parsed.question || 'What is the next critical dependency or constraint we should lock down?',
-    rationale: parsed.rationale || 'Clarifying your main constraints helps sequence realistic steps.',
+    question:
+      parsed.question ||
+      (isFinalRound
+        ? 'Does this cover what you need, or would you like to confirm one final preference before wrapping up?'
+        : 'What key location, timing, or budget constraint should we lock down first?'),
+    rationale: parsed.rationale || 'Clarifying your main constraints helps sequence realistic options.',
     biggerPicture:
       typeof parsed.biggerPicture === 'string' && parsed.biggerPicture.trim()
         ? parsed.biggerPicture.trim()
@@ -333,8 +380,12 @@ Generate the next Reiterate & Dig Deeper context step while strictly following t
 }
 
 export function buildFullThreadContextSummary(challenge: ChallengeItem): string {
+  const modeLabel =
+    challenge.kind === 'project'
+      ? `Life / Project${challenge.templateLabel ? ` · ${challenge.templateLabel}` : ''}`
+      : 'To-Do';
   const parts: string[] = [
-    `Goal / Challenge: ${challenge.title} (${challenge.kind})`,
+    `Goal / Thread: ${challenge.title} (${modeLabel})`,
     `Initial Situation: ${challenge.initialContext}`,
   ];
 
@@ -422,25 +473,35 @@ export async function draftSanitizedEscalationLocally(
   const profileContext = buildPrivateLocalPromptContext(profile);
   const fullThreadContext = buildFullThreadContextSummary(challenge);
 
+  const isProjectMode = challenge.kind === 'project';
+  const activeTemplate = getLifeProjectTemplate(challenge.templateId);
+
   const locationRule = includeLiveLocations
-    ? '- KEEP public city, town, state, and route/place names (e.g., Varanasi, Kumudipundi, Chennai) so the outbound provider has real-world geographic context.'
+    ? '- KEEP public city, town, state, and neighborhood/place names (e.g., Chennai, T. Nagar, Kumudipundi) so Gemini can return accurate shop locations, local venues, and real-world route details.'
     : '- Generalize city/town names into broad regional descriptions without naming exact cities.';
 
+  const modeDraftRule = isProjectMode
+    ? `LIFE / PROJECT REAL-TIME SEARCH FRAMING (${activeTemplate?.label || 'Explore & Research'}):
+- Category prompt blueprint: ${
+        activeTemplate?.escalationStructure ||
+        'Ask specifically for distinct options or categories compared with clear pros/cons, budget-realistic choices, and verified local shops/venues.'
+      }`
+    : `TO-DO CORRELATION FRAMING:
+- Ask ONLY a narrow, factual question (timing, hours, route window, or scheduling trade-off) that plugs cleanly back into a personal To-Do schedule.`;
+
   const systemPrompt = `You are Fresh Breath's Privacy Wall & Escalation Architect running inside the user's Local Private LLM.
-Your job is to inspect the active thread and focused path, explain concisely WHY escalating to an external provider (Google's Gemini for real-time data/availability or Anthropic's Claude for heavy analytical compute) helps right now, and draft a FOCUSED, MINIMAL, ZERO-PII outbound prompt.
+Your job is to inspect the active thread, explain concisely WHY escalating helps right now, and draft a FOCUSED, MINIMAL, ZERO-PII outbound prompt for the user to review in the Man-in-the-Middle window.
+
+${modeDraftRule}
 
 CRITICAL MINIMALISM & ZERO-PII RULES:
-- Do NOT dump the user's private profile, backstory, health conditions, or personal reasons for the trip/purchase/appointment.
-- Distill ONLY the clean external question needed:
-  - For commute/traffic: ask strictly for best routes/modes between origin and destination in the exact time window considering current live traffic.
-  - For shopping/food/clothing/offers/medical/shows: ask strictly about live availability, offers, store options, doctor/clinic availability, or show timings at those public locations.
-  - For heavy cloud compute (Claude): state only anonymized variables, constraints, and the analytical problem to optimize.
-- STRICTLY REMOVE or GENERALIZE: Names, aliases, exact salary, exact rent/deposit figures, sibling/family counts, employer names, health notes, exact street home addresses, and personal document numbers.
+- Do NOT dump the user's private profile, backstory, health conditions, or personal reasons.
+- STRICTLY REMOVE or GENERALIZE: Names, aliases, exact salary, exact rent/deposit figures, sibling/family counts, employer names, health/medical labels, exact street home addresses, and personal document numbers.
 ${locationRule}
 Respond ONLY with valid JSON:
 {
   "whyEscalate": "1-2 short sentences explaining what real-time lookup or heavy computation this escalation will resolve",
-  "sanitizedPrompt": "The clean, concise, zero-PII outbound query ready to review and send",
+  "sanitizedPrompt": "The clean, concise, zero-PII outbound query ready for Man-in-the-Middle review",
   "redactedFields": ["List of personal/sensitive items stripped or kept private locally"]
 }`;
 
@@ -450,7 +511,7 @@ Respond ONLY with valid JSON:
 ${fullThreadContext}
 
 [USER STEERING / SPECIFIC QUERY TO ESCALATE]
-${specificQuestion.trim() || 'Extract ONLY the specific real-time lookup (traffic/commute, food/clothing/store availability, doctor/hospital availability, or shows/events) or heavy anonymized analytical problem, keeping zero PII.'}
+${specificQuestion.trim() || 'Draft the cleanest, zero-PII real-time search or analytical prompt matching this thread mode.'}
 
 Explain briefly why to escalate and draft the cleanest, minimal zero-PII outbound prompt.`;
 
@@ -538,42 +599,70 @@ export async function consolidateSuperiorResponseLocally(
   const providerName =
     escalation.provider === 'gemini' ? "Google's Gemini" : "Anthropic's Claude";
 
+  const isProjectMode = challenge.kind === 'project';
+  const activeTemplate = getLifeProjectTemplate(challenge.templateId);
+  const resolvedCount = challenge.bubbles.filter((b) => b.resolved).length;
+  const linksBlock =
+    escalation.groundingLinks && escalation.groundingLinks.length > 0
+      ? `\n[VERIFIED SEARCH LOCATIONS & SOURCES RETURNED BY ${providerName.toUpperCase()}]\n${escalation.groundingLinks
+          .slice(0, 6)
+          .map((link, idx) => `${idx + 1}. ${link.title || 'Verified source'} — ${link.uri}`)
+          .join('\n')}\n`
+      : '';
+
+  const consolidationGoal = isProjectMode
+    ? `LIFE / PROJECT INTEGRATION GOAL (${activeTemplate?.label || 'Explore & Research'}):
+- Present the FULL spectrum of options returned (premium/fastest, balanced mixed-mode or mid-range, and affordable/budget — never collapsing down to just one mode or tier), then discreetly highlight which pick aligns best with the user's private buying capability, lifestyle, comfort constraints, or stated trip priority without ever quoting raw income or medical labels.
+- ${
+        activeTemplate?.embeddingFormat ||
+        'Format appliedNarrative cleanly with clear section headings covering key options, trade-offs, and verified local spots.'
+      }`
+    : `TO-DO CORRELATION GOAL:
+- Correlate ${providerName}'s answer concisely into the user's day-to-day routine and constraints as a clear, actionable update ready for To-Do steps.`;
+
   const systemPrompt = `You are Fresh Breath's Local Private LLM receiving an escalation answer back from ${providerName}.
-Your job is to INTERPRET ${providerName}'s general/live response and APPLY IT DIRECTLY to the user's active Focused Path and private local context—producing a cohesive, readable narrative and a practical resolved solution so the user can review it clearly and decide whether to reiterate further or build tasks.
+Your job is to INTERPRET ${providerName}'s real-time/analytical response and EMBED IT DIRECTLY into the user's private local context using the exact category layout below, converging within 1–2 rounds max.
 
 ${DISCREET_PRIVACY_PROMPT_RULE}
 
+${consolidationGoal}
+
 Create:
-1. "consolidatedSummary": A clear, cohesive 2-3 short paragraph NARRATIVE / RESOLVED SOLUTION applying ${providerName}'s findings directly to their current situation and constraints (written smoothly as a solution, NOT raw bullet logs, and NEVER quoting sensitive PII labels like asthma or digestion issues).
-2. "updatedBiggerPicture": Zoomed-out Bigger Picture updated with this escalation outcome (2-4 sentences).
-3. "updatedSummary": Updated Focused Path strategy summary integrating this resolved insight (2-4 sentences).
-4. "updatedConsiderations": 3 to 5 clear key considerations / dependencies after applying this response.
-5. "updatedWorkarounds": 2 to 3 practical fallback workarounds grounded in the new solution.
-6. "openQuestions": 0 to 3 clear follow-up questions if anything still needs user input in "Reiterate & Dig Deeper" (return [] if fully solid).
+1. "consolidatedSummary": Well-structured narrative applying ${providerName}'s findings and verified shops/venues directly to the user's situation using the section headings above (written smoothly and discreetly—NEVER quoting sensitive PII labels like asthma or digestion issues).
+2. "updatedBiggerPicture": Zoomed-out Bigger Picture updated with this escalation outcome (2-3 sentences).
+3. "updatedSummary": Concise strategy summary integrating this resolved insight (2-3 sentences).
+4. "updatedConsiderations": 3 to 5 clear key takeaways or trade-offs after applying this response.
+5. "updatedWorkarounds": 2 to 3 practical fallback options if a store, route, or pick isn't available.
+6. "openQuestions": ${
+    resolvedCount >= 1
+      ? 'At most ONE brief closing confirmation/preference check (or [] if the plan is complete—threads wrap up in 1-2 rounds max).'
+      : 'ONE crisp follow-up narrowing question so the user can finalize in Round 2 (or [] if complete).'
+  }
 
 Respond ONLY with valid JSON:
 {
-  "consolidatedSummary": "Clear applied narrative & resolved solution in their context",
+  "consolidatedSummary": "Structured applied narrative following the category layout cleanly",
   "updatedBiggerPicture": "Updated zoomed-out Bigger Picture",
-  "updatedSummary": "Updated focused path strategy summary",
+  "updatedSummary": "Updated strategy summary",
   "updatedConsiderations": ["Consideration 1", "Consideration 2"],
   "updatedWorkarounds": ["Workaround 1", "Workaround 2"],
-  "openQuestions": ["Optional follow-up question 1"]
+  "openQuestions": ["Optional closing confirmation question"]
 }`;
 
   const userPrompt = `${profileContext}
 
-[CHALLENGE]
-${challenge.title}: ${challenge.initialContext}
+[THREAD]
+${challenge.title} (${isProjectMode ? 'Life / Project' : 'To-Do'}${
+    challenge.templateLabel ? ` · ${challenge.templateLabel}` : ''
+  }): ${challenge.initialContext}
 
-${currentPath ? `[CURRENT FOCUSED PATH BEFORE ESCALATION]\nTitle: ${currentPath.label}\nBigger Picture: ${currentPath.biggerPicture || currentPath.summary}\nStrategy: ${currentPath.summary}\n` : ''}
-[OUTBOUND ANONYMOUS ESCALATION PROMPT]
+${currentPath ? `[PRIOR CONTEXT]\n${currentPath.biggerPicture || currentPath.summary}\n` : ''}[OUTBOUND ANONYMOUS ESCALATION PROMPT]
 ${escalation.literalPrompt}
 
 [${providerName.toUpperCase()} RESPONSE]
 ${escalation.responseText}
-
-Interpret and apply ${providerName}'s response directly into a clean resolved solution narrative and updated Focused Path while obeying the Discreet Privacy rule.`;
+${linksBlock}
+Interpret and embed ${providerName}'s real-time findings and locations directly into a clean resolved solution narrative while obeying the Discreet Privacy rule.`;
 
   const startedAt = Date.now();
   const parsed = await callLocalChatJson<{
@@ -593,7 +682,11 @@ Interpret and apply ${providerName}'s response directly into a clean resolved so
 
   const consolidatedSummary =
     parsed.consolidatedSummary?.trim() ||
-    `Applied ${providerName}'s guidance directly into your focused path.`;
+    `Applied ${providerName}'s guidance directly into your thread context.`;
+
+  const defaultQuestion = isProjectMode
+    ? 'Which of these options, styles, or locations feels closest to what you want—or should we narrow down a specific area/budget next?'
+    : 'Does this fit cleanly into your schedule, or do you want to adjust anything before turning this into To-Dos?';
 
   return {
     consolidatedSummary,
@@ -613,10 +706,14 @@ Interpret and apply ${providerName}'s response directly into a clean resolved so
       biggerPicture:
         parsed.updatedBiggerPicture?.trim() || currentPath?.biggerPicture || undefined,
       appliedNarrative: consolidatedSummary,
-      question:
-        cleanStrings(parsed.openQuestions)[0] ||
-        'Based on this applied solution, what else would you like to reiterate on, or are you ready to generate Daily Focus Events?',
-      rationale: 'Interpreted and applied the external escalation directly to your current context.',
+      groundingLinks:
+        escalation.groundingLinks && escalation.groundingLinks.length > 0
+          ? escalation.groundingLinks.slice(0, 8)
+          : undefined,
+      question: cleanStrings(parsed.openQuestions)[0] || defaultQuestion,
+      rationale: isProjectMode
+        ? `Interpreted ${providerName}'s live options, categories, and locations inside your private context so you can explore or narrow down next.`
+        : `Correlated ${providerName}'s response locally into your To-Do schedule.`,
       options: [],
       workarounds: cleanStrings(parsed.updatedWorkarounds).slice(0, 3),
       answer: '',
@@ -1473,10 +1570,18 @@ export async function generateDailyFocusEventsFromThread(
   const profileContext = buildPrivateLocalPromptContext(profile, runtimeContext);
   const fullThreadContext = buildFullThreadContextSummary(challenge);
 
+  const isProjectMode = challenge.kind === 'project';
+  const targetEventRange = isProjectMode ? '1 to 3 concise' : '3 to 6 concrete';
+  const maxEvents = isProjectMode ? 3 : 6;
+  const modeEventRule = isProjectMode
+    ? 'Because this is a Life / Project exploration thread (mostly guidance & ideas, ~10-20% To-Do wrap-up), extract ONLY the 1 to 3 essential real-world follow-up actions the user actually needs to do.'
+    : 'Because this is a dedicated To-Do thread, turn everything discussed into a crisp, complete 3 to 6 step Daily Focus To-Do plan.';
+
   const systemPrompt = `You are Fresh Breath's Private Daily Focus Event Planner.
 ${DISCREET_PRIVACY_PROMPT_RULE}
 
-Inspect the user's ENTIRE thread discussion and their private profile, and convert everything they need to execute into 3 to 6 concrete, self-contained Daily Focus Events.
+${modeEventRule}
+Inspect the user's ENTIRE thread discussion and their private profile, and produce ${targetEventRange} self-contained Daily Focus Events.
 For EVERY SINGLE event, you MUST clearly provide:
 1. "title": Clear event title
 2. "eventWhen": When to do it (e.g. "Today · Morning", "This Week", "2 Weeks Before Move")
@@ -1511,7 +1616,7 @@ Respond ONLY with valid JSON:
 [THREAD TO CONVERT INTO DAILY FOCUS EVENTS]
 ${fullThreadContext}
 
-Generate 3 to 6 complete Daily Focus events covering what to take care of, Do's, Don'ts, how each event can be done, and a discreet whySuggestedTip for each event.`;
+Generate ${targetEventRange} Daily Focus events covering what to take care of, Do's, Don'ts, how each event can be done, and a discreet whySuggestedTip for each event.`;
 
   const parsed = await callLocalChatJson<{ events?: Array<Partial<ActionTask>> }>(
     config,
@@ -1530,7 +1635,7 @@ Generate 3 to 6 complete Daily Focus events covering what to take care of, Do's,
     return buildFallbackDailyFocusEventsFromThread(challenge);
   }
 
-  return list.slice(0, 6).map((ev, idx) => ({
+  return list.slice(0, maxEvents).map((ev, idx) => ({
     id: `event-${Date.now()}-${idx}`,
     title: ev.title?.trim() || `Focus Event ${idx + 1}`,
     phase: ev.phase?.trim() || 'Daily Focus Event',
