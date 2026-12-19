@@ -21,6 +21,7 @@ import {
   Gift,
   GitBranch,
   History,
+  Hourglass,
   Info,
   Layers,
   Lock,
@@ -222,6 +223,12 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
   const [chosenWorkaround, setChosenWorkaround] = useState('');
   const [pausedNotice, setPausedNotice] = useState<string | null>(null);
   const localLlmAbortRef = useRef<AbortController | null>(null);
+  const [consolidatingThread, setConsolidatingThread] = useState<{
+    threadId: string;
+    threadTitle: string;
+    providerLabel: string;
+    isTestInjection: boolean;
+  } | null>(null);
 
   // Task expansion, task info tips & inline editing
   const [expandedTaskIds, setExpandedTaskIds] = useState<string[]>([]);
@@ -297,10 +304,20 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const [thinking, setThinking] = useState(false);
-  const anyThinking = thinking || summarizingThread || generatingEvents;
-  const thinkingSeconds = useElapsedSeconds(anyThinking);
-  const formattedThinkingTime = formatElapsedDuration(thinkingSeconds);
-  const thinkingLabel = `Private LLM thinking... (${formattedThinkingTime})`;
+  const isConsolidatingAny = consolidatingThread !== null;
+  const consolidationSeconds = useElapsedSeconds(isConsolidatingAny);
+  const formattedConsolidationTime = formatElapsedDuration(consolidationSeconds);
+  const anyThinking = thinking || summarizingThread || generatingEvents || isConsolidatingAny;
+  const thinkingSeconds = useElapsedSeconds(thinking || summarizingThread || generatingEvents);
+  const formattedThinkingTime = formatElapsedDuration(
+    isConsolidatingAny && !(thinking || summarizingThread || generatingEvents)
+      ? consolidationSeconds
+      : thinkingSeconds,
+  );
+  const thinkingLabel =
+    isConsolidatingAny && !(thinking || summarizingThread || generatingEvents)
+      ? `Embedding ${consolidatingThread.providerLabel} guidance... (${formattedConsolidationTime})`
+      : `Private LLM thinking... (${formattedThinkingTime})`;
   const [error, setError] = useState<string | null>(null);
 
   // Google Sync (Firebase GoogleAuthProvider in-memory token + GIS fallback + Google Tasks API)
@@ -963,6 +980,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
     setThinking(false);
     setSummarizingThread(false);
     setGeneratingEvents(false);
+    setConsolidatingThread(null);
     setPausedNotice(
       'Private LLM thinking paused. Your draft input is preserved—add or edit details and restart whenever ready.',
     );
@@ -1213,41 +1231,94 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
   };
 
   const handleConsolidateEscalation = async (record: EscalationRecord) => {
-    if (!activeChallenge || activeChallenge.isLive === false) return;
-    const result = await consolidateSuperiorResponseLocally(
-      payload.localLlmConfig,
-      payload.profile,
-      activeChallenge,
-      record,
-      profileRuntimeContext,
-    );
-    const fullRecord: EscalationRecord = {
-      ...record,
-      consolidatedSummary: result.consolidatedSummary,
-      appliedLayout: result.appliedLayout,
-    };
-    const nextBubbles = activeChallenge.bubbles.map((b) =>
-      !b.resolved
-        ? {
-            ...b,
-            answer: bubbleAnswer.trim() || 'Escalated externally for synthesis.',
-            chosenWorkaround: chosenWorkaround.trim() || undefined,
-            resolved: true,
-          }
-        : b,
-    );
+    const targetChallenge = activeChallenge;
+    if (!targetChallenge || targetChallenge.isLive === false) return;
 
-    await replaceChallenge({
-      ...activeChallenge,
-      stage: 'discovering',
-      bubbles: [...nextBubbles, result.followUpBubble],
-      escalationHistory: [...activeChallenge.escalationHistory, fullRecord],
-      updatedAt: new Date().toISOString(),
-    });
-    setBubbleAnswer('');
-    setChosenWorkaround('');
+    const targetId = targetChallenge.id;
+    const targetTitle = targetChallenge.title;
+    const providerLabel = formatProviderDisplayName(record.provider);
+    const answerSnapshot = bubbleAnswer.trim();
+    const workaroundSnapshot = chosenWorkaround.trim();
+
+    setError(null);
     setPausedNotice(null);
-    setResolvedLockerOpen(false);
+    setConsolidatingThread({
+      threadId: targetId,
+      threadTitle: targetTitle,
+      providerLabel,
+      isTestInjection: record.adapter === 'manual-test-injection',
+    });
+
+    const controller = startLocalLlmAbortable();
+    const startedAt = Date.now();
+
+    try {
+      const result = await consolidateSuperiorResponseLocally(
+        payload.localLlmConfig,
+        payload.profile,
+        targetChallenge,
+        record,
+        profileRuntimeContext,
+        { signal: controller.signal },
+      );
+
+      const elapsedSec =
+        result.followUpBubble.thinkingDurationSeconds ??
+        Math.max(1, Math.round((Date.now() - startedAt) / 1000));
+
+      const fullRecord: EscalationRecord = {
+        ...record,
+        consolidatedSummary: result.consolidatedSummary,
+        appliedLayout: result.appliedLayout,
+        consolidationDurationSeconds: elapsedSec,
+      };
+
+      await onUpdatePayload((prev) => ({
+        ...prev,
+        challenges: prev.challenges.map((c) => {
+          if (c.id !== targetId) return c;
+          const nextBubbles = c.bubbles.map((b) =>
+            !b.resolved
+              ? {
+                  ...b,
+                  answer: answerSnapshot || 'Escalated externally for synthesis.',
+                  chosenWorkaround: workaroundSnapshot || undefined,
+                  resolved: true,
+                }
+              : b,
+          );
+          return {
+            ...c,
+            stage: 'discovering',
+            bubbles: [
+              ...nextBubbles,
+              { ...result.followUpBubble, thinkingDurationSeconds: elapsedSec },
+            ],
+            escalationHistory: [...c.escalationHistory, fullRecord],
+            updatedAt: new Date().toISOString(),
+          };
+        }),
+        updatedAt: new Date().toISOString(),
+      }));
+
+      setBubbleAnswer('');
+      setChosenWorkaround('');
+      setPausedNotice(null);
+      setResolvedLockerOpen(false);
+      setBackgroundReadyTitle(`${targetTitle} (applied in ${formatElapsedDuration(elapsedSec)})`);
+    } catch (err) {
+      if (err instanceof LocalLlmPausedError) return;
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'Failed to apply external response with Local Private LLM.',
+      );
+    } finally {
+      if (localLlmAbortRef.current === controller) {
+        localLlmAbortRef.current = null;
+      }
+      setConsolidatingThread((prev) => (prev?.threadId === targetId ? null : prev));
+    }
   };
 
   const handleToggleTaskComplete = async (challenge: ChallengeItem, taskId: string) => {
@@ -2123,10 +2194,26 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                 className="rounded-2xl bg-teal-50/75 backdrop-blur-md border border-teal-200/80 px-4 py-3 text-xs text-teal-950 flex items-center justify-between gap-3 max-w-4xl"
               >
                 <div className="flex items-center gap-2.5">
-                  <RefreshCw className="w-3.5 h-3.5 text-teal-700 animate-spin shrink-0" aria-hidden="true" />
+                  {isConsolidatingAny ? (
+                    <Hourglass className="w-3.5 h-3.5 text-amber-700 animate-spin shrink-0" aria-hidden="true" />
+                  ) : (
+                    <RefreshCw className="w-3.5 h-3.5 text-teal-700 animate-spin shrink-0" aria-hidden="true" />
+                  )}
                   <span className="font-medium">
-                    Private LLM is thinking...{' '}
-                    <span className="font-mono tabular-nums font-semibold">({formattedThinkingTime})</span>
+                    {isConsolidatingAny ? (
+                      <>
+                        Embedding {consolidatingThread.providerLabel} guidance in background RAM for{' '}
+                        <span className="font-semibold">{consolidatingThread.threadTitle}</span>{' '}
+                        <span className="font-mono tabular-nums font-semibold">
+                          ({formattedConsolidationTime})
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        Private LLM is thinking...{' '}
+                        <span className="font-mono tabular-nums font-semibold">({formattedThinkingTime})</span>
+                      </>
+                    )}
                   </span>
                 </div>
                 {view !== 'challenges' && (
@@ -2699,7 +2786,11 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                   {anyThinking && (
                     <div className="mt-4 pt-3 border-t border-white/60 flex flex-wrap items-center justify-between gap-3">
                       <div className="inline-flex items-center gap-2 text-xs font-semibold text-teal-900 tabular-nums">
-                        <RefreshCw className="w-3.5 h-3.5 animate-spin text-teal-700 shrink-0" aria-hidden="true" />
+                        {consolidatingThread?.threadId === activeChallenge.id ? (
+                          <Hourglass className="w-3.5 h-3.5 animate-spin text-amber-700 shrink-0" aria-hidden="true" />
+                        ) : (
+                          <RefreshCw className="w-3.5 h-3.5 animate-spin text-teal-700 shrink-0" aria-hidden="true" />
+                        )}
                         <span>{thinkingLabel}</span>
                       </div>
                       <button
@@ -2727,6 +2818,43 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                     </div>
                   )}
                 </div>
+
+                {/* Background Escalation Consolidation Status Card (Spinning Hourglass + Live Elapsed Time) */}
+                {consolidatingThread?.threadId === activeChallenge.id && (
+                  <div
+                    role="status"
+                    aria-live="polite"
+                    className="rounded-2xl bg-gradient-to-br from-amber-50/90 via-white/85 to-teal-50/80 border border-amber-300/80 p-5 shadow-[0_14px_34px_-14px_rgba(15,23,42,0.16),inset_0_1px_0_rgba(255,255,255,0.95)] flex flex-wrap items-center justify-between gap-4 relative overflow-hidden"
+                  >
+                    <div aria-hidden="true" className="fan-card-sweep" />
+                    <div className="relative z-10 flex items-start gap-3.5 min-w-0 flex-1">
+                      <div className="w-10 h-10 rounded-xl bg-amber-100/90 border border-amber-300/85 flex items-center justify-center shrink-0 shadow-sm">
+                        <Hourglass className="w-5 h-5 text-amber-800 animate-spin" aria-hidden="true" />
+                      </div>
+                      <div className="min-w-0 flex flex-col gap-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-sm font-bold text-slate-900">
+                            Synthesizing {consolidatingThread.providerLabel} response in background...
+                          </span>
+                          <span className="font-mono text-xs font-bold tabular-nums text-amber-900">
+                            {formattedConsolidationTime}
+                          </span>
+                        </div>
+                        <p className="text-xs text-slate-600 leading-relaxed">
+                          Held safely in memory while your Private LLM matches every option against your profile and links sources. Rich cards will appear automatically as soon as it finishes.
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handlePauseLocalLlm}
+                      className="relative z-10 inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-amber-950 bg-white/85 hover:bg-amber-100 border border-amber-300/85 rounded-lg cursor-pointer whitespace-nowrap shrink-0"
+                    >
+                      <Pause className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Pause</span>
+                    </button>
+                  </div>
+                )}
 
                 {/* Resolved Context Locker (Collapsed by default so screen stays focused on Active Reasoning Bubble) */}
                 {(() => {
@@ -2773,6 +2901,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                               appliedNarrative={esc.consolidatedSummary || esc.responseText}
                               appliedLayout={esc.appliedLayout}
                               groundingLinks={esc.groundingLinks}
+                              durationSeconds={esc.consolidationDurationSeconds}
                               compact
                             />
                           ))}
@@ -2845,6 +2974,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                           appliedNarrative={activeBubble.appliedNarrative}
                           appliedLayout={activeBubble.appliedLayout}
                           groundingLinks={activeBubble.groundingLinks}
+                          durationSeconds={activeBubble.thinkingDurationSeconds}
                         />
                       )}
 
@@ -2989,7 +3119,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                           <textarea
                             id="bubble-answer-input"
                             rows={3}
-                            readOnly={thinking || !isThreadLive}
+                            readOnly={thinking || consolidatingThread?.threadId === activeChallenge.id || !isThreadLive}
                             value={bubbleAnswer}
                             onChange={(e) => setBubbleAnswer(e.target.value)}
                             placeholder={
@@ -3003,7 +3133,9 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                               !isThreadLive ? 'opacity-70 cursor-not-allowed' : ''
                             }`}
                           />
-                          {thinking && <div aria-hidden="true" className="fan-box-sweep" />}
+                          {(thinking || consolidatingThread?.threadId === activeChallenge.id) && (
+                            <div aria-hidden="true" className="fan-box-sweep" />
+                          )}
                         </div>
                         <div className="flex flex-wrap items-center justify-end gap-2">
                           {thinking && (
@@ -3019,7 +3151,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                           {activeChallenge.isTestThread && isThreadLive && !activeBubble.suggestEscalation && (
                             <button
                               type="button"
-                              disabled={thinking}
+                              disabled={thinking || consolidatingThread?.threadId === activeChallenge.id}
                               onClick={() =>
                                 setEscalationModalState({
                                   goalNote: `${activeBubble.question}${
@@ -3036,7 +3168,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                           )}
                           <button
                             type="button"
-                            disabled={thinking || !isThreadLive}
+                            disabled={thinking || consolidatingThread?.threadId === activeChallenge.id || !isThreadLive}
                             onClick={handleResolveBubbleAndThinkNext}
                             title={
                               !isThreadLive
@@ -3091,6 +3223,10 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                             appliedNarrative={settledNarrative}
                             appliedLayout={settledLayout}
                             groundingLinks={settledLinks}
+                            durationSeconds={
+                              latestAppliedBubble?.thinkingDurationSeconds ??
+                              latestEscalation?.consolidationDurationSeconds
+                            }
                           />
                         )}
 

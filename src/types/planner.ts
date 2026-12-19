@@ -121,6 +121,7 @@ export interface EscalationRecord {
   groundingLinks: GroundingLink[];
   consolidatedSummary?: string;
   appliedLayout?: AppliedEscalationView;
+  consolidationDurationSeconds?: number;
   latencyMs?: number;
   inputTokens?: number;
   outputTokens?: number;

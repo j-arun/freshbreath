@@ -57,7 +57,7 @@ interface EscalationGateModalProps {
   initialSuggestedReason?: string;
   onClose: () => void;
   onCancelFlow?: () => void;
-  onConsolidate: (record: EscalationRecord) => Promise<void>;
+  onConsolidate: (record: EscalationRecord) => void | Promise<void>;
 }
 
 const PROVIDER_ICON_MAP: Record<OutboundProviderId, React.ReactNode> = {
@@ -274,7 +274,7 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
     }
   };
 
-  const handleApplyExternalTestResponse = async () => {
+  const handleApplyExternalTestResponse = () => {
     setError(null);
     if (!literalPrompt.trim()) {
       setError('Prompt cannot be empty.');
@@ -285,27 +285,18 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
       return;
     }
     const { text, links } = parsePastedConsumerResponse(pastedTestResponse);
-    setBusy(true);
-    try {
-      const record: EscalationRecord = {
-        id: `esc-${Date.now()}`,
-        provider: selectedProvider,
-        model: `external-${selectedProvider}-paste (test)`,
-        adapter: 'manual-test-injection',
-        literalPrompt,
-        responseText: text,
-        groundingLinks: links,
-        createdAt: new Date().toISOString(),
-      };
-      await onConsolidate(record);
-      onClose();
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : 'Failed to apply external response with Local Private LLM.',
-      );
-    } finally {
-      setBusy(false);
-    }
+    const record: EscalationRecord = {
+      id: `esc-${Date.now()}`,
+      provider: selectedProvider,
+      model: `external-${selectedProvider}-paste (test)`,
+      adapter: 'manual-test-injection',
+      literalPrompt,
+      responseText: text,
+      groundingLinks: links,
+      createdAt: new Date().toISOString(),
+    };
+    void onConsolidate(record);
+    onClose();
   };
 
   const handleConfirmPrompt = () => {
@@ -394,32 +385,25 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
     }
   };
 
-  const handleFinishConsolidation = async () => {
+  const handleFinishConsolidation = () => {
     setError(null);
-    setBusy(true);
-    try {
-      const record: EscalationRecord = {
-        id: `esc-${Date.now()}`,
-        provider: lastUsedProvider,
-        model: lastTelemetry?.model,
-        adapter: lastTelemetry?.adapter,
-        literalPrompt,
-        responseText,
-        groundingLinks,
-        latencyMs: lastTelemetry?.latencyMs,
-        inputTokens: lastTelemetry?.inputTokens,
-        outputTokens: lastTelemetry?.outputTokens,
-        totalTokens: lastTelemetry?.totalTokens,
-        tokensEstimated: lastTelemetry?.tokensEstimated,
-        createdAt: new Date().toISOString(),
-      };
-      await onConsolidate(record);
-      onClose();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to apply response with Local Private LLM.');
-    } finally {
-      setBusy(false);
-    }
+    const record: EscalationRecord = {
+      id: `esc-${Date.now()}`,
+      provider: lastUsedProvider,
+      model: lastTelemetry?.model,
+      adapter: lastTelemetry?.adapter,
+      literalPrompt,
+      responseText,
+      groundingLinks,
+      latencyMs: lastTelemetry?.latencyMs,
+      inputTokens: lastTelemetry?.inputTokens,
+      outputTokens: lastTelemetry?.outputTokens,
+      totalTokens: lastTelemetry?.totalTokens,
+      tokensEstimated: lastTelemetry?.tokensEstimated,
+      createdAt: new Date().toISOString(),
+    };
+    void onConsolidate(record);
+    onClose();
   };
 
   return (

@@ -7,15 +7,18 @@ import {
   ExternalLink,
   FileText,
   Globe,
+  Hourglass,
   Sparkles,
 } from 'lucide-react';
 import { AppliedEscalationView, GroundingLink } from '../types/planner';
+import { formatElapsedDuration } from '../utils/useElapsedTimer';
 
 interface AppliedSolutionRendererProps {
   title?: string;
   appliedNarrative?: string;
   appliedLayout?: AppliedEscalationView;
   groundingLinks?: GroundingLink[];
+  durationSeconds?: number;
   compact?: boolean;
 }
 
@@ -259,6 +262,7 @@ export const AppliedSolutionRenderer: React.FC<AppliedSolutionRendererProps> = (
   appliedNarrative,
   appliedLayout,
   groundingLinks,
+  durationSeconds,
   compact = false,
 }) => {
   const [showFullNarrative, setShowFullNarrative] = useState(false);
@@ -276,10 +280,25 @@ export const AppliedSolutionRenderer: React.FC<AppliedSolutionRendererProps> = (
           <Sparkles className="w-4 h-4 text-amber-700 shrink-0" aria-hidden="true" />
           <span>{title}</span>
         </div>
-        {groundingLinks && groundingLinks.length > 0 && (
-          <span className="text-[11px] font-medium text-teal-900">
-            {groundingLinks.length} verified source{groundingLinks.length === 1 ? '' : 's'} linked
-          </span>
+        {(durationSeconds !== undefined || (groundingLinks && groundingLinks.length > 0)) && (
+          <div className="flex flex-wrap items-center gap-2 text-[11px] font-medium text-teal-900 tabular-nums">
+            {durationSeconds !== undefined && (
+              <span className="inline-flex items-center gap-1 text-amber-900">
+                <Hourglass className="w-3 h-3 text-amber-700 shrink-0" aria-hidden="true" />
+                <span>Applied in {formatElapsedDuration(durationSeconds)}</span>
+              </span>
+            )}
+            {durationSeconds !== undefined && groundingLinks && groundingLinks.length > 0 && (
+              <span aria-hidden="true" className="text-slate-400">
+                ·
+              </span>
+            )}
+            {groundingLinks && groundingLinks.length > 0 && (
+              <span>
+                {groundingLinks.length} verified source{groundingLinks.length === 1 ? '' : 's'} linked
+              </span>
+            )}
+          </div>
         )}
       </div>
 

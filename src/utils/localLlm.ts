@@ -588,6 +588,7 @@ export async function consolidateSuperiorResponseLocally(
   challenge: ChallengeItem,
   escalation: EscalationRecord,
   runtimeContext?: ProfileRuntimeContext,
+  options?: { signal?: AbortSignal },
 ): Promise<{
   consolidatedSummary: string;
   appliedLayout?: AppliedEscalationView;
@@ -720,7 +721,7 @@ Interpret and embed ${providerName}'s full real-time findings and locations into
     updatedConsiderations?: string[];
     updatedWorkarounds?: string[];
     openQuestions?: string[];
-  }>(config, systemPrompt, userPrompt);
+  }>(config, systemPrompt, userPrompt, options?.signal);
   const thinkingDurationSeconds = Math.max(1, Math.round((Date.now() - startedAt) / 1000));
 
   const cleanStrings = (arr: unknown) =>
