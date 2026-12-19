@@ -27,12 +27,30 @@ export interface CapabilityAssessment {
   handoffPromptHint?: string;
 }
 
+export interface AppliedOptionCard {
+  title: string;
+  tierLabel?: string;
+  isRecommended?: boolean;
+  metrics?: string[];
+  summary: string;
+  details: string[];
+  links?: GroundingLink[];
+}
+
+export interface AppliedEscalationView {
+  bestPickTitle?: string;
+  bestPickReasoning?: string;
+  optionCards: AppliedOptionCard[];
+  backupAndWatchOuts?: string[];
+}
+
 export interface ReasoningBubble {
   id: string;
   question: string;
   rationale: string;
   biggerPicture?: string;
   appliedNarrative?: string;
+  appliedLayout?: AppliedEscalationView;
   options: string[];
   workarounds: string[];
   answer: string;
@@ -102,6 +120,7 @@ export interface EscalationRecord {
   responseText: string;
   groundingLinks: GroundingLink[];
   consolidatedSummary?: string;
+  appliedLayout?: AppliedEscalationView;
   latencyMs?: number;
   inputTokens?: number;
   outputTokens?: number;

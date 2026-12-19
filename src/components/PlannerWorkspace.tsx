@@ -114,6 +114,7 @@ import {
   WrappedPendingQueueBlob,
   WrappedVaultBlob,
 } from '../utils/vaultCrypto';
+import { AppliedSolutionRenderer } from './AppliedSolutionRenderer';
 import { EscalationGateModal } from './EscalationGateModal';
 import { GoogleSignInButton } from './GoogleSignInButton';
 import { GoogleTasksSyncModal } from './GoogleTasksSyncModal';
@@ -1223,6 +1224,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
     const fullRecord: EscalationRecord = {
       ...record,
       consolidatedSummary: result.consolidatedSummary,
+      appliedLayout: result.appliedLayout,
     };
     const nextBubbles = activeChallenge.bubbles.map((b) =>
       !b.resolved
@@ -2765,40 +2767,14 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                       {resolvedLockerOpen && (
                         <div className="px-4 pb-4 pt-2 border-t border-white/60 flex flex-col gap-2.5">
                           {priorEscalations.map((esc, idx) => (
-                            <div
+                            <AppliedSolutionRenderer
                               key={esc.id}
-                              className="rounded-xl bg-amber-50/60 border border-amber-200/75 px-3.5 py-2.5 text-xs flex flex-col gap-1.5"
-                            >
-                              <div className="flex flex-wrap items-center justify-between gap-2">
-                                <span className="font-semibold text-amber-900">
-                                  Applied Escalation #{idx + 1} · {formatProviderDisplayName(esc.provider)}
-                                </span>
-                                <span className="text-[11px] text-slate-500">
-                                  Full transcript in Escalations tab
-                                </span>
-                              </div>
-                              <div className="text-slate-700 leading-relaxed whitespace-pre-wrap">
-                                {esc.consolidatedSummary || esc.responseText.slice(0, 260)}
-                              </div>
-                              {esc.groundingLinks && esc.groundingLinks.length > 0 && (
-                                <div className="flex flex-wrap gap-1.5 pt-1">
-                                  {esc.groundingLinks.slice(0, 6).map((link, lIdx) => (
-                                    <a
-                                      key={`${link.uri}-${lIdx}`}
-                                      href={link.uri}
-                                      target="_blank"
-                                      rel="noopener noreferrer"
-                                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/80 hover:bg-white border border-amber-200/80 text-[11px] font-medium text-teal-900 hover:underline"
-                                    >
-                                      <ExternalLink className="w-3 h-3 shrink-0" aria-hidden="true" />
-                                      <span className="truncate max-w-[220px]">
-                                        {link.title || link.uri}
-                                      </span>
-                                    </a>
-                                  ))}
-                                </div>
-                              )}
-                            </div>
+                              title={`Applied Escalation #${idx + 1} · ${formatProviderDisplayName(esc.provider)}`}
+                              appliedNarrative={esc.consolidatedSummary || esc.responseText}
+                              appliedLayout={esc.appliedLayout}
+                              groundingLinks={esc.groundingLinks}
+                              compact
+                            />
                           ))}
 
                           {resolvedBubbles.map((b, idx) => {
@@ -2863,40 +2839,13 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                         </div>
                       )}
 
-                      {activeBubble.appliedNarrative && (
-                        <div className="rounded-xl bg-amber-50/65 border border-amber-200/80 p-4 text-xs text-slate-800 leading-relaxed flex flex-col gap-3">
-                          <div>
-                            <div className="font-bold text-amber-950 mb-1.5 flex items-center gap-1.5">
-                              <Sparkles className="w-3.5 h-3.5 text-amber-800 shrink-0" aria-hidden="true" />
-                              <span>Applied Solution from Escalation</span>
-                            </div>
-                            <div className="whitespace-pre-wrap">{activeBubble.appliedNarrative}</div>
-                          </div>
-
-                          {activeBubble.groundingLinks && activeBubble.groundingLinks.length > 0 && (
-                            <div className="pt-2.5 border-t border-amber-200/70">
-                              <div className="text-[11px] font-semibold text-amber-950 mb-1.5">
-                                Verified Locations &amp; Real-Time Sources
-                              </div>
-                              <div className="flex flex-wrap gap-1.5">
-                                {activeBubble.groundingLinks.map((link, lIdx) => (
-                                  <a
-                                    key={`${link.uri}-${lIdx}`}
-                                    href={link.uri}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white/85 hover:bg-white border border-amber-200/85 text-[11px] font-medium text-teal-900 hover:underline"
-                                  >
-                                    <ExternalLink className="w-3 h-3 shrink-0" aria-hidden="true" />
-                                    <span className="truncate max-w-[260px]">
-                                      {link.title || link.uri}
-                                    </span>
-                                  </a>
-                                ))}
-                              </div>
-                            </div>
-                          )}
-                        </div>
+                      {(activeBubble.appliedNarrative || activeBubble.appliedLayout) && (
+                        <AppliedSolutionRenderer
+                          title="Applied Solution from Escalation"
+                          appliedNarrative={activeBubble.appliedNarrative}
+                          appliedLayout={activeBubble.appliedLayout}
+                          groundingLinks={activeBubble.groundingLinks}
+                        />
                       )}
 
                       <div>
@@ -3129,43 +3078,20 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                   const settledLinks =
                     latestAppliedBubble?.groundingLinks || latestEscalation?.groundingLinks;
 
+                  const settledLayout =
+                    latestAppliedBubble?.appliedLayout || latestEscalation?.appliedLayout;
+
                   return (
                     <div className="glass-panel rounded-2xl p-6 relative overflow-hidden">
                       {thinking && <div aria-hidden="true" className="fan-card-sweep" />}
                       <div className="relative z-10 flex flex-col gap-4">
-                        {settledNarrative && (
-                          <div className="rounded-xl bg-amber-50/65 border border-amber-200/80 p-4 text-xs text-slate-800 leading-relaxed flex flex-col gap-3">
-                            <div>
-                              <div className="font-bold text-amber-950 mb-1.5 flex items-center gap-1.5">
-                                <Sparkles className="w-3.5 h-3.5 text-amber-800 shrink-0" aria-hidden="true" />
-                                <span>Applied Guidance Summary</span>
-                              </div>
-                              <div className="whitespace-pre-wrap">{settledNarrative}</div>
-                            </div>
-                            {settledLinks && settledLinks.length > 0 && (
-                              <div className="pt-2.5 border-t border-amber-200/70">
-                                <div className="text-[11px] font-semibold text-amber-950 mb-1.5">
-                                  Verified Locations &amp; Real-Time Sources
-                                </div>
-                                <div className="flex flex-wrap gap-1.5">
-                                  {settledLinks.map((link, lIdx) => (
-                                    <a
-                                      key={`${link.uri}-${lIdx}`}
-                                      href={link.uri}
-                                      target="_blank"
-                                      rel="noopener noreferrer"
-                                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white/85 hover:bg-white border border-amber-200/85 text-[11px] font-medium text-teal-900 hover:underline"
-                                    >
-                                      <ExternalLink className="w-3 h-3 shrink-0" aria-hidden="true" />
-                                      <span className="truncate max-w-[260px]">
-                                        {link.title || link.uri}
-                                      </span>
-                                    </a>
-                                  ))}
-                                </div>
-                              </div>
-                            )}
-                          </div>
+                        {(settledNarrative || settledLayout) && (
+                          <AppliedSolutionRenderer
+                            title="Applied Guidance Summary"
+                            appliedNarrative={settledNarrative}
+                            appliedLayout={settledLayout}
+                            groundingLinks={settledLinks}
+                          />
                         )}
 
                         <div className="text-center flex flex-col items-center gap-2.5">

@@ -2,8 +2,11 @@ import { PROFILE_QUESTIONS, PROFILE_SECTIONS } from '../data/profileQuestions';
 import { getLifeProjectTemplate } from '../data/threadTemplates';
 import {
   ActionTask,
+  AppliedEscalationView,
+  AppliedOptionCard,
   ChallengeItem,
   EscalationRecord,
+  GroundingLink,
   LocalLlmConfig,
   PreparedEscalationDraft,
   ReasoningBubble,
@@ -587,6 +590,7 @@ export async function consolidateSuperiorResponseLocally(
   runtimeContext?: ProfileRuntimeContext,
 ): Promise<{
   consolidatedSummary: string;
+  appliedLayout?: AppliedEscalationView;
   updatedBiggerPicture: string;
   updatedSummary: string;
   updatedConsiderations: string[];
@@ -602,38 +606,52 @@ export async function consolidateSuperiorResponseLocally(
   const isProjectMode = challenge.kind === 'project';
   const activeTemplate = getLifeProjectTemplate(challenge.templateId);
   const resolvedCount = challenge.bubbles.filter((b) => b.resolved).length;
+  const sourceLinks = escalation.groundingLinks ?? [];
   const linksBlock =
-    escalation.groundingLinks && escalation.groundingLinks.length > 0
-      ? `\n[VERIFIED SEARCH LOCATIONS & SOURCES RETURNED BY ${providerName.toUpperCase()}]\n${escalation.groundingLinks
-          .slice(0, 6)
+    sourceLinks.length > 0
+      ? `\n[VERIFIED SEARCH LOCATIONS & SOURCES RETURNED BY ${providerName.toUpperCase()}]\n${sourceLinks
+          .slice(0, 10)
           .map((link, idx) => `${idx + 1}. ${link.title || 'Verified source'} — ${link.uri}`)
           .join('\n')}\n`
       : '';
 
   const consolidationGoal = isProjectMode
     ? `LIFE / PROJECT INTEGRATION GOAL (${activeTemplate?.label || 'Explore & Research'}):
-- Present the FULL spectrum of options returned (premium/fastest, balanced mixed-mode or mid-range, and affordable/budget — never collapsing down to just one mode or tier), then discreetly highlight which pick aligns best with the user's private buying capability, lifestyle, comfort constraints, or stated trip priority without ever quoting raw income or medical labels.
+- Preserve FULL reasoning richness: do NOT truncate, condense away, or omit useful specifics, store/route names, ratings, prices, timings, trade-offs, or contextual nuances from ${providerName}'s reply.
+- Present the FULL spectrum of viable options returned (e.g., premium/fastest, balanced mixed-mode or mid-range, and affordable/budget — never collapsing to just one mode or tier), AND apply your private local reasoning to highlight which pick wins for the user's buying capability, lifestyle, comfort constraints, or stated priority (discreetly, never quoting raw income or medical labels).
 - ${
         activeTemplate?.embeddingFormat ||
         'Format appliedNarrative cleanly with clear section headings covering key options, trade-offs, and verified local spots.'
       }`
     : `TO-DO CORRELATION GOAL:
-- Correlate ${providerName}'s answer concisely into the user's day-to-day routine and constraints as a clear, actionable update ready for To-Do steps.`;
+- Correlate ${providerName}'s complete findings into the user's day-to-day routine and constraints without dropping important timings or dependencies.`;
 
   const systemPrompt = `You are Fresh Breath's Local Private LLM receiving an escalation answer back from ${providerName}.
-Your job is to INTERPRET ${providerName}'s real-time/analytical response and EMBED IT DIRECTLY into the user's private local context using the exact category layout below, converging within 1–2 rounds max.
+Your job is to INTERPRET ${providerName}'s real-time/analytical response against the user's full private profile and EMBED IT DIRECTLY into structured, scannable cards + rich full reasoning.
 
 ${DISCREET_PRIVACY_PROMPT_RULE}
 
 ${consolidationGoal}
 
 Create:
-1. "consolidatedSummary": Well-structured narrative applying ${providerName}'s findings and verified shops/venues directly to the user's situation using the section headings above (written smoothly and discreetly—NEVER quoting sensitive PII labels like asthma or digestion issues).
-2. "updatedBiggerPicture": Zoomed-out Bigger Picture updated with this escalation outcome (2-3 sentences).
-3. "updatedSummary": Concise strategy summary integrating this resolved insight (2-3 sentences).
-4. "updatedConsiderations": 3 to 5 clear key takeaways or trade-offs after applying this response.
-5. "updatedWorkarounds": 2 to 3 practical fallback options if a store, route, or pick isn't available.
-6. "openQuestions": ${
+1. "consolidatedSummary": Full-depth Markdown narrative applying ${providerName}'s findings, reasoning, comparisons, and verified shops/venues directly to the user's situation using clear section headings (NEVER cut useful context short; NEVER quote raw sensitive PII labels).
+2. "appliedLayout": Structured visual cards preserving ALL details cleanly:
+   - "bestPickTitle": Clear title of the top recommended option/strategy for the user.
+   - "bestPickReasoning": Full multi-sentence local reasoning explaining discreetly WHY it aligns with their constraints, buying capability, or trip priority.
+   - "optionCards": Array of detailed cards (one per major mode, tier, category, or pillar) each with:
+     * "title": Clear card heading
+     * "tierLabel": Short category/tier label (e.g. "Fastest / Any-Cost", "Smart Mixed-Mode", "Mid-Range Sweet Spot")
+     * "isRecommended": boolean
+     * "metrics": Array of concrete metrics (time, fare/price range, rating/score)
+     * "summary": Complete explanation and local fit reasoning for this option (never abbreviated)
+     * "details": Array of specific store names, routes, timings, ratings, or tips in full detail
+     * "linkIndices": Optional 1-based numbers matching relevant items from [VERIFIED SEARCH LOCATIONS & SOURCES]
+   - "backupAndWatchOuts": Array of full fallback options, weather/traffic contingencies, or watch-outs.
+3. "updatedBiggerPicture": Zoomed-out Bigger Picture updated with this escalation outcome (2-3 sentences).
+4. "updatedSummary": Concise strategy summary integrating this resolved insight (2-3 sentences).
+5. "updatedConsiderations": Key takeaways or trade-offs after applying this response.
+6. "updatedWorkarounds": Practical fallback options if a store, route, or pick isn't available.
+7. "openQuestions": ${
     resolvedCount >= 1
       ? 'At most ONE brief closing confirmation/preference check (or [] if the plan is complete—threads wrap up in 1-2 rounds max).'
       : 'ONE crisp follow-up narrowing question so the user can finalize in Round 2 (or [] if complete).'
@@ -641,7 +659,23 @@ Create:
 
 Respond ONLY with valid JSON:
 {
-  "consolidatedSummary": "Structured applied narrative following the category layout cleanly",
+  "consolidatedSummary": "Full Markdown narrative preserving complete details and reasoning",
+  "appliedLayout": {
+    "bestPickTitle": "Recommended pick title",
+    "bestPickReasoning": "Full discreet reasoning why this wins for the user",
+    "optionCards": [
+      {
+        "title": "Option or Category Title",
+        "tierLabel": "Tier or Pillar Label",
+        "isRecommended": true,
+        "metrics": ["Metric 1", "Metric 2"],
+        "summary": "Full reasoning and context for this option",
+        "details": ["Specific full detail 1", "Specific full detail 2"],
+        "linkIndices": [1]
+      }
+    ],
+    "backupAndWatchOuts": ["Full contingency or watch-out 1"]
+  },
   "updatedBiggerPicture": "Updated zoomed-out Bigger Picture",
   "updatedSummary": "Updated strategy summary",
   "updatedConsiderations": ["Consideration 1", "Consideration 2"],
@@ -662,11 +696,25 @@ ${escalation.literalPrompt}
 [${providerName.toUpperCase()} RESPONSE]
 ${escalation.responseText}
 ${linksBlock}
-Interpret and embed ${providerName}'s real-time findings and locations directly into a clean resolved solution narrative while obeying the Discreet Privacy rule.`;
+Interpret and embed ${providerName}'s full real-time findings and locations into rich structured cards and complete reasoning while strictly obeying the Discreet Privacy rule.`;
 
   const startedAt = Date.now();
   const parsed = await callLocalChatJson<{
     consolidatedSummary?: string;
+    appliedLayout?: {
+      bestPickTitle?: string;
+      bestPickReasoning?: string;
+      optionCards?: Array<{
+        title?: string;
+        tierLabel?: string;
+        isRecommended?: boolean;
+        metrics?: string[];
+        summary?: string;
+        details?: string[];
+        linkIndices?: number[];
+      }>;
+      backupAndWatchOuts?: string[];
+    };
     updatedBiggerPicture?: string;
     updatedSummary?: string;
     updatedConsiderations?: string[];
@@ -680,6 +728,90 @@ Interpret and embed ${providerName}'s real-time findings and locations directly 
       ? arr.filter((x): x is string => typeof x === 'string' && x.trim().length > 0).map((s) => s.trim())
       : [];
 
+  const extractInlineLinksFromText = (text: string): GroundingLink[] => {
+    const found: GroundingLink[] = [];
+    const seen = new Set<string>();
+    for (const m of text.matchAll(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g)) {
+      const uri = m[2].replace(/[.,;!?]+$/, '');
+      if (!seen.has(uri)) {
+        seen.add(uri);
+        found.push({ uri, title: m[1].trim() || uri });
+      }
+    }
+    for (const m of text.matchAll(/https?:\/\/[^\s<>"')\]]+/g)) {
+      const uri = m[0].replace(/[.,;!?]+$/, '');
+      if (!seen.has(uri)) {
+        seen.add(uri);
+        const matchedSource = sourceLinks.find((s) => s.uri === uri);
+        found.push({ uri, title: matchedSource?.title || uri });
+      }
+    }
+    return found;
+  };
+
+  let normalizedLayout: AppliedEscalationView | undefined;
+  if (parsed.appliedLayout && Array.isArray(parsed.appliedLayout.optionCards)) {
+    const optionCards: AppliedOptionCard[] = parsed.appliedLayout.optionCards
+      .filter((c) => c && (c.title?.trim() || c.summary?.trim()))
+      .map((card, idx) => {
+        const summary = typeof card.summary === 'string' ? card.summary.trim() : '';
+        const details = cleanStrings(card.details);
+        const combinedText = `${card.title ?? ''} ${summary} ${details.join(' ')}`.toLowerCase();
+
+        const cardLinks: GroundingLink[] = [];
+        const seenUris = new Set<string>();
+        const pushLink = (link: GroundingLink) => {
+          if (!seenUris.has(link.uri)) {
+            seenUris.add(link.uri);
+            cardLinks.push(link);
+          }
+        };
+
+        if (Array.isArray(card.linkIndices)) {
+          for (const rawIdx of card.linkIndices) {
+            if (typeof rawIdx === 'number' && rawIdx >= 1 && rawIdx <= sourceLinks.length) {
+              pushLink(sourceLinks[rawIdx - 1]);
+            }
+          }
+        }
+        for (const inlineLink of extractInlineLinksFromText(`${summary}\n${details.join('\n')}`)) {
+          pushLink(inlineLink);
+        }
+        for (const sLink of sourceLinks) {
+          const titleWords = (sLink.title || '')
+            .toLowerCase()
+            .split(/\s+/)
+            .filter((w) => w.length >= 4);
+          if (titleWords.some((w) => combinedText.includes(w))) {
+            pushLink(sLink);
+          }
+        }
+
+        return {
+          title: card.title?.trim() || `Option ${idx + 1}`,
+          tierLabel: typeof card.tierLabel === 'string' && card.tierLabel.trim() ? card.tierLabel.trim() : undefined,
+          isRecommended: Boolean(card.isRecommended),
+          metrics: cleanStrings(card.metrics),
+          summary,
+          details,
+          links: cardLinks.length > 0 ? cardLinks : undefined,
+        };
+      });
+
+    if (
+      optionCards.length > 0 ||
+      parsed.appliedLayout.bestPickTitle?.trim() ||
+      parsed.appliedLayout.bestPickReasoning?.trim()
+    ) {
+      normalizedLayout = {
+        bestPickTitle: parsed.appliedLayout.bestPickTitle?.trim() || undefined,
+        bestPickReasoning: parsed.appliedLayout.bestPickReasoning?.trim() || undefined,
+        optionCards,
+        backupAndWatchOuts: cleanStrings(parsed.appliedLayout.backupAndWatchOuts),
+      };
+    }
+  }
+
   const consolidatedSummary =
     parsed.consolidatedSummary?.trim() ||
     `Applied ${providerName}'s guidance directly into your thread context.`;
@@ -690,6 +822,7 @@ Interpret and embed ${providerName}'s real-time findings and locations directly 
 
   return {
     consolidatedSummary,
+    appliedLayout: normalizedLayout,
     updatedBiggerPicture:
       parsed.updatedBiggerPicture?.trim() ||
       currentPath?.biggerPicture ||
@@ -698,24 +831,23 @@ Interpret and embed ${providerName}'s real-time findings and locations directly 
       parsed.updatedSummary?.trim() ||
       currentPath?.summary ||
       consolidatedSummary,
-    updatedConsiderations: cleanStrings(parsed.updatedConsiderations).slice(0, 5),
-    updatedWorkarounds: cleanStrings(parsed.updatedWorkarounds).slice(0, 4),
+    updatedConsiderations: cleanStrings(parsed.updatedConsiderations),
+    updatedWorkarounds: cleanStrings(parsed.updatedWorkarounds),
     openQuestions: cleanStrings(parsed.openQuestions).slice(0, 3),
     followUpBubble: {
       id: `bubble-${Date.now()}`,
       biggerPicture:
         parsed.updatedBiggerPicture?.trim() || currentPath?.biggerPicture || undefined,
       appliedNarrative: consolidatedSummary,
+      appliedLayout: normalizedLayout,
       groundingLinks:
-        escalation.groundingLinks && escalation.groundingLinks.length > 0
-          ? escalation.groundingLinks.slice(0, 8)
-          : undefined,
+        sourceLinks.length > 0 ? sourceLinks.slice(0, 10) : undefined,
       question: cleanStrings(parsed.openQuestions)[0] || defaultQuestion,
       rationale: isProjectMode
         ? `Interpreted ${providerName}'s live options, categories, and locations inside your private context so you can explore or narrow down next.`
         : `Correlated ${providerName}'s response locally into your To-Do schedule.`,
       options: [],
-      workarounds: cleanStrings(parsed.updatedWorkarounds).slice(0, 3),
+      workarounds: cleanStrings(parsed.updatedWorkarounds),
       answer: '',
       resolved: false,
       suggestEscalation: false,
