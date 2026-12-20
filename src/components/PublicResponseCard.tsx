@@ -1,71 +1,370 @@
 import React, { useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   Brain,
   Check,
+  Clock,
   Copy,
   ExternalLink,
   FileText,
   Layers,
+  MapPin,
   Pause,
+  Phone,
   ShieldCheck,
+  Sparkles,
+  Tag,
+  Wallet,
   Zap,
 } from 'lucide-react';
 import { EscalationRecord } from '../types/planner';
 import { formatProviderDisplayName } from '../utils/outboundProviders';
 import { formatElapsedDuration, useElapsedSeconds } from '../utils/useElapsedTimer';
 
-interface ParsedSectionCard {
-  heading: string;
-  bodyLines: string[];
+interface QuickMetric {
+  label: string;
+  value: string;
+}
+
+interface QuickTable {
+  headers: string[];
+  rows: string[][];
+}
+
+interface QuickCard {
+  title: string;
+  tag?: string;
+  metrics: QuickMetric[];
+  bullets: string[];
+  paragraphs: string[];
+  tables: QuickTable[];
+  links: Array<{ label: string; uri: string }>;
+}
+
+interface ParsedQuickRead {
+  takeaway?: string;
+  highlights: string[];
+  cards: QuickCard[];
+  backups: string[];
+}
+
+const KNOWN_METRIC_KEYS = new Set([
+  'TIME',
+  'DURATION',
+  'COST',
+  'FARE',
+  'PRICE',
+  'BUDGET',
+  'BEST FOR',
+  'HOURS',
+  'TIMING',
+  'LOCATION',
+  'AREA',
+  'ADDRESS',
+  'CONTACT',
+  'PHONE',
+  'WHATSAPP',
+  'OFFER',
+  'DEAL',
+  'RATING',
+  'STOP',
+  'BOARDING',
+  'APPROACH',
+  'CUT-OFF',
+  'CUTOFF',
+  'DEPART',
+  'ARRIVE',
+  'MODE',
+  'TIER',
+  'WHEN',
+  'BEST TIME',
+]);
+
+function extractLinksFromText(raw: string): Array<{ label: string; uri: string }> {
+  const out: Array<{ label: string; uri: string }> = [];
+  const seen = new Set<string>();
+  const mdRegex = /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g;
+  for (const m of raw.matchAll(mdRegex)) {
+    const uri = m[2].replace(/[.,;!?]+$/, '');
+    if (!seen.has(uri)) {
+      seen.add(uri);
+      out.push({ label: m[1].trim() || uri, uri });
+    }
+  }
+  const urlRegex = /https?:\/\/[^\s<>"')\]]+/g;
+  for (const m of raw.matchAll(urlRegex)) {
+    const uri = m[0].replace(/[.,;!?]+$/, '');
+    if (!seen.has(uri)) {
+      seen.add(uri);
+      try {
+        out.push({ label: new URL(uri).hostname.replace(/^www\./, ''), uri });
+      } catch {
+        out.push({ label: 'Open Link', uri });
+      }
+    }
+  }
+  return out;
+}
+
+function parseTableBlock(lines: string[]): QuickTable | null {
+  if (lines.length < 2) return null;
+  const splitRow = (line: string) =>
+    line
+      .trim()
+      .replace(/^\|/, '')
+      .replace(/\|$/, '')
+      .split('|')
+      .map((cell) => cell.trim());
+
+  const headers = splitRow(lines[0]);
+  const sep = splitRow(lines[1]);
+  const isSeparator = sep.every((c) => /^:?-{2,}:?$/.test(c));
+  if (headers.length < 2 || !isSeparator) return null;
+
+  const rows = lines
+    .slice(2)
+    .map(splitRow)
+    .filter((r) => r.some((c) => c.length > 0));
+  return rows.length > 0 ? { headers, rows } : null;
+}
+
+function populateCardFromLines(title: string, rawLines: string[]): QuickCard {
+  const card: QuickCard = {
+    title: title.replace(/\*\*/g, '').replace(/[:]+$/, '').trim() || 'Details',
+    metrics: [],
+    bullets: [],
+    paragraphs: [],
+    tables: [],
+    links: [],
+  };
+  const seenUrls = new Set<string>();
+
+  const pushLinks = (text: string) => {
+    for (const l of extractLinksFromText(text)) {
+      if (!seenUrls.has(l.uri)) {
+        seenUrls.add(l.uri);
+        card.links.push(l);
+      }
+    }
+  };
+
+  let i = 0;
+  while (i < rawLines.length) {
+    const trimmed = rawLines[i].trim();
+    if (!trimmed) {
+      i += 1;
+      continue;
+    }
+
+    // Markdown table block
+    if (trimmed.includes('|') && i + 1 < rawLines.length && rawLines[i + 1].includes('-')) {
+      const tableLines: string[] = [];
+      let j = i;
+      while (j < rawLines.length && rawLines[j].trim().includes('|')) {
+        tableLines.push(rawLines[j]);
+        j += 1;
+      }
+      const table = parseTableBlock(tableLines);
+      if (table) {
+        card.tables.push(table);
+        i = j;
+        continue;
+      }
+    }
+
+    // Strip leading bullet marker for KV check
+    const cleanedLine = trimmed.replace(/^[-*•]\s+/, '').trim();
+    const kvMatch = cleanedLine.match(/^\*{0,2}([A-Za-z][A-Za-z0-9 /&()-]{1,22})\*{0,2}:\s*(.+)$/);
+    if (kvMatch) {
+      const rawKey = kvMatch[1].trim().toUpperCase();
+      const val = kvMatch[2].replace(/\*\*/g, '').trim();
+
+      if (rawKey === 'TAG') {
+        card.tag = val;
+        i += 1;
+        continue;
+      }
+      if (rawKey === 'LINK' || rawKey === 'URL' || rawKey === 'LINKS') {
+        pushLinks(val);
+        i += 1;
+        continue;
+      }
+      if (KNOWN_METRIC_KEYS.has(rawKey)) {
+        card.metrics.push({ label: kvMatch[1].trim(), value: val });
+        pushLinks(val);
+        i += 1;
+        continue;
+      }
+    }
+
+    if (/^[-*•]\s+/.test(trimmed)) {
+      const b = trimmed.replace(/^[-*•]\s+/, '').trim();
+      card.bullets.push(b);
+      pushLinks(b);
+    } else if (/^\d+[.)]\s+/.test(trimmed)) {
+      const b = trimmed.replace(/^\d+[.)]\s+/, '').trim();
+      card.bullets.push(b);
+      pushLinks(b);
+    } else {
+      card.paragraphs.push(trimmed);
+      pushLinks(trimmed);
+    }
+    i += 1;
+  }
+
+  return card;
 }
 
 /**
- * Lightweight synchronous parser that splits a public LLM's Markdown reply
- * into clean scannable cards immediately—zero Private LLM delay.
+ * Copy-safe quick-read parser supporting:
+ * 1) Strict === SUMMARY === / === CARD: Title === / === BACKUP === markers
+ * 2) Standard Markdown headings (#/##/###) and standalone **Bold Headings**
+ * 3) Plain-text copy-pasted headings (Option 1:, Tier 1:, 1. Fastest Option, short Title:)
  */
-function parseResponseIntoCards(rawText: string): ParsedSectionCard[] {
-  const text = rawText.trim();
-  if (!text) return [];
+function parseQuickReadResponse(rawText: string): ParsedQuickRead {
+  const text = rawText.replace(/\r\n/g, '\n').trim();
+  const result: ParsedQuickRead = {
+    takeaway: undefined,
+    highlights: [],
+    cards: [],
+    backups: [],
+  };
+  if (!text) return result;
+
+  // Path 1: Structured === SUMMARY / CARD / BACKUP === markers
+  if (/^===\s*(?:SUMMARY|CARD:|BACKUP)/im.test(text)) {
+    const blocks = text.split(/(?=^===\s*(?:SUMMARY|CARD:|BACKUP))/im);
+    for (const block of blocks) {
+      const lines = block.trim().split('\n');
+      const first = lines[0]?.trim() || '';
+      const bodyLines = lines.slice(1);
+
+      if (/^===\s*SUMMARY\s*===/i.test(first)) {
+        for (const raw of bodyLines) {
+          const t = raw.trim().replace(/^[-*•]\s+/, '');
+          if (!t) continue;
+          const tkMatch = t.match(/^TAKEAWAY:\s*(.+)$/i);
+          const hlMatch = t.match(/^HIGHLIGHT:\s*(.+)$/i);
+          if (tkMatch) {
+            result.takeaway = tkMatch[1].trim();
+          } else if (hlMatch) {
+            result.highlights.push(hlMatch[1].trim());
+          } else if (!result.takeaway) {
+            result.takeaway = t;
+          } else {
+            result.highlights.push(t);
+          }
+        }
+      } else if (/^===\s*BACKUP/i.test(first)) {
+        for (const raw of bodyLines) {
+          const t = raw.trim().replace(/^[-*•]\s+/, '');
+          if (t) result.backups.push(t);
+        }
+      } else {
+        const cardTitleMatch = first.match(/^===\s*CARD:\s*(.+?)\s*===?$/i);
+        const title = cardTitleMatch ? cardTitleMatch[1].trim() : first.replace(/=+/g, '').trim();
+        const card = populateCardFromLines(title, bodyLines);
+        if (
+          card.metrics.length > 0 ||
+          card.bullets.length > 0 ||
+          card.paragraphs.length > 0 ||
+          card.tables.length > 0 ||
+          card.links.length > 0
+        ) {
+          result.cards.push(card);
+        }
+      }
+    }
+    if (result.cards.length > 0 || result.takeaway || result.backups.length > 0) {
+      return result;
+    }
+  }
+
+  // Path 2: Smart Markdown + Plain-text copy-paste fallback
   const lines = text.split('\n');
-  const cards: ParsedSectionCard[] = [];
-  let current: ParsedSectionCard | null = null;
+  let currentTitle: string | null = null;
+  let currentLines: string[] = [];
 
-  const headingRegex = /^(?:#{1,3}\s+(.+)|\*\*(.+?)\*\*:?)$/;
-
-  for (const rawLine of lines) {
-    const trimmed = rawLine.trim();
-    if (!trimmed) {
-      if (current && current.bodyLines.length > 0 && current.bodyLines[current.bodyLines.length - 1] !== '') {
-        current.bodyLines.push('');
-      }
-      continue;
+  const isPlainHeading = (line: string, prevEmpty: boolean, nextNonEmpty: string | undefined): boolean => {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.length > 84) return false;
+    // Strict Markdown heading
+    if (/^#{1,3}\s+/.test(trimmed)) return true;
+    // Standalone **Bold Heading**
+    if (/^\*\*[^*]{2,80}\*\*:?$/.test(trimmed)) return true;
+    // Option / Tier / Phase / Plan / Pillar / Step label headings
+    if (/^(?:Option|Tier|Choice|Route|Pick|Plan|Phase|Backup|Fallback|Summary|TL;DR|Takeaway)\s*(?:[A-Z0-9#]+)?\s*[:\-–—]/i.test(trimmed)) {
+      return true;
     }
-    const match = trimmed.match(headingRegex);
-    const maybeHeading = (match?.[1] || match?.[2] || '').replace(/\*\*/g, '').trim();
-    const isRealHeading = Boolean(match && maybeHeading.length > 0 && maybeHeading.length <= 96);
+    // Numbered title without trailing sentence period (e.g. "1. Fastest Direct Cab")
+    if (/^\d+[.)]\s+[A-Z].{2,60}$/.test(trimmed) && !/[.!?]$/.test(trimmed) && Boolean(nextNonEmpty)) {
+      return true;
+    }
+    // Short standalone colon label line after blank line (e.g. "Key Highlights:")
+    if (prevEmpty && /^[A-Z][A-Za-z0-9 &/'()-]{2,48}:$/.test(trimmed)) {
+      return true;
+    }
+    return false;
+  };
 
-    if (isRealHeading) {
-      if (current && current.bodyLines.some((l) => l.trim().length > 0)) {
-        cards.push(current);
+  const flush = () => {
+    if (!currentLines.some((l) => l.trim().length > 0)) return;
+    const label = (currentTitle || 'At a Glance').replace(/^#{1,3}\s+/, '').replace(/^\*\*/, '').replace(/\*\*:?$/, '').trim();
+    const isSummarySection = /^(summary|tl;dr|takeaway|overview|at a glance)$/i.test(label);
+    const isBackupSection = /^(backup|fallback|watch-?outs?|contingenc)/i.test(label);
+    const parsedCard = populateCardFromLines(label, currentLines);
+
+    if (isSummarySection && !result.takeaway && parsedCard.tables.length === 0) {
+      const firstLine = parsedCard.paragraphs[0] || parsedCard.bullets[0];
+      if (firstLine) {
+        result.takeaway = firstLine;
+        result.highlights.push(
+          ...parsedCard.paragraphs.slice(1),
+          ...(parsedCard.paragraphs.length > 0 ? parsedCard.bullets : parsedCard.bullets.slice(1)),
+        );
+        return;
       }
-      current = { heading: maybeHeading, bodyLines: [] };
+    }
+    if (isBackupSection && parsedCard.tables.length === 0) {
+      result.backups.push(...parsedCard.bullets, ...parsedCard.paragraphs);
+      return;
+    }
+    result.cards.push(parsedCard);
+  };
+
+  for (let i = 0; i < lines.length; i++) {
+    const raw = lines[i];
+    const prevEmpty = i === 0 || lines[i - 1].trim() === '';
+    let nextNonEmpty: string | undefined;
+    for (let k = i + 1; k < lines.length; k++) {
+      if (lines[k].trim()) {
+        nextNonEmpty = lines[k].trim();
+        break;
+      }
+    }
+
+    if (isPlainHeading(raw, prevEmpty, nextNonEmpty)) {
+      flush();
+      // If line is "Option 1: Title — detail", keep title crisp
+      const cleaned = raw.trim().replace(/^#{1,3}\s+/, '').replace(/\*\*/g, '');
+      currentTitle = cleaned;
+      currentLines = [];
     } else {
-      if (!current) {
-        current = { heading: 'Overview', bodyLines: [] };
-      }
-      current.bodyLines.push(rawLine);
+      currentLines.push(raw);
     }
   }
+  flush();
 
-  if (current && (current.heading || current.bodyLines.some((l) => l.trim().length > 0))) {
-    cards.push(current);
+  // Promote first short sentence to top takeaway if none found and multiple cards exist
+  if (!result.takeaway && result.cards.length > 1 && result.cards[0].paragraphs.length === 1 && result.cards[0].metrics.length === 0 && result.cards[0].bullets.length === 0 && result.cards[0].tables.length === 0) {
+    result.takeaway = result.cards[0].paragraphs[0];
+    result.cards = result.cards.slice(1);
   }
 
-  return cards.length > 0 ? cards : [{ heading: 'Response', bodyLines: lines }];
+  return result;
 }
 
 function renderInlineMarkdown(line: string): React.ReactNode {
-  // Turn [Label](https://...) and **bold** into clean React nodes safely (no dangerouslySetInnerHTML)
   const parts: React.ReactNode[] = [];
   const tokenRegex = /(\[[^\]]+\]\(https?:\/\/[^\s)]+\)|\*\*[^*]+\*\*|https?:\/\/[^\s<>"')\]]+)/g;
   let lastIndex = 0;
@@ -85,7 +384,7 @@ function renderInlineMarkdown(line: string): React.ReactNode {
           href={mdLink[2]}
           target="_blank"
           rel="noreferrer"
-          className="text-teal-800 font-medium underline underline-offset-2 hover:text-teal-950"
+          className="text-teal-800 font-semibold underline underline-offset-2 hover:text-teal-950"
         >
           {mdLink[1]}
         </a>,
@@ -118,6 +417,49 @@ function renderInlineMarkdown(line: string): React.ReactNode {
     parts.push(line.slice(lastIndex));
   }
   return parts;
+}
+
+function getMetricIcon(label: string): React.ReactNode {
+  const upper = label.toUpperCase();
+  if (upper.includes('TIME') || upper.includes('HOUR') || upper.includes('DURATION') || upper.includes('DEPART') || upper.includes('ARRIVE') || upper.includes('CUT')) {
+    return <Clock className="w-3 h-3 text-teal-700 shrink-0" aria-hidden="true" />;
+  }
+  if (upper.includes('COST') || upper.includes('FARE') || upper.includes('PRICE') || upper.includes('BUDGET') || upper.includes('OFFER') || upper.includes('DEAL')) {
+    return <Wallet className="w-3 h-3 text-amber-700 shrink-0" aria-hidden="true" />;
+  }
+  if (upper.includes('LOCATION') || upper.includes('AREA') || upper.includes('ADDRESS') || upper.includes('STOP') || upper.includes('BOARDING')) {
+    return <MapPin className="w-3 h-3 text-indigo-700 shrink-0" aria-hidden="true" />;
+  }
+  if (upper.includes('CONTACT') || upper.includes('PHONE') || upper.includes('WHATSAPP')) {
+    return <Phone className="w-3 h-3 text-emerald-700 shrink-0" aria-hidden="true" />;
+  }
+  return <Tag className="w-3 h-3 text-slate-500 shrink-0" aria-hidden="true" />;
+}
+
+function getTagAccent(tag?: string): { border: string; badge: string } {
+  const t = (tag || '').toLowerCase();
+  if (t.includes('fastest') || t.includes('top') || t.includes('recommend') || t.includes('best') || t.includes('critical')) {
+    return {
+      border: 'border-t-teal-600',
+      badge: 'bg-teal-50/95 text-teal-900 border-teal-200',
+    };
+  }
+  if (t.includes('balance') || t.includes('mixed') || t.includes('mid') || t.includes('smart')) {
+    return {
+      border: 'border-t-indigo-600',
+      badge: 'bg-indigo-50/95 text-indigo-900 border-indigo-200',
+    };
+  }
+  if (t.includes('budget') || t.includes('afford') || t.includes('value') || t.includes('save')) {
+    return {
+      border: 'border-t-amber-600',
+      badge: 'bg-amber-50/95 text-amber-900 border-amber-200',
+    };
+  }
+  return {
+    border: 'border-t-slate-400',
+    badge: 'bg-white/80 text-slate-700 border-slate-200',
+  };
 }
 
 const QUICK_JUDGMENT_PROMPTS = [
@@ -153,7 +495,7 @@ export const PublicResponseCard: React.FC<PublicResponseCardProps> = ({
   );
   const elapsedSec = useElapsedSeconds(isJudging);
 
-  const cards = useMemo(() => parseResponseIntoCards(record.responseText), [record.responseText]);
+  const parsed = useMemo(() => parseQuickReadResponse(record.responseText), [record.responseText]);
   const providerName = formatProviderDisplayName(record.provider);
   const isClaude = record.provider === 'claude';
 
@@ -187,13 +529,13 @@ export const PublicResponseCard: React.FC<PublicResponseCardProps> = ({
           </div>
           <div>
             <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-sm font-bold text-slate-900">{providerName} Response</h2>
+              <h2 className="text-sm font-bold text-slate-900">{providerName} Quick-Read Brief</h2>
               <span className="text-[11px] font-mono text-slate-500">
                 {new Date(record.createdAt).toLocaleString()}
               </span>
             </div>
             <p className="text-[11px] text-slate-600">
-              Shown directly from {providerName} with zero Private LLM wait.
+              Instant summary cards — {parsed.cards.length} card{parsed.cards.length === 1 ? '' : 's'} · zero Private LLM wait.
             </p>
           </div>
         </div>
@@ -247,35 +589,183 @@ export const PublicResponseCard: React.FC<PublicResponseCardProps> = ({
         </div>
       </div>
 
-      {/* Instant Section Cards or Raw Text */}
+      {/* Quick-Read Card Dashboard OR Raw Text */}
       {viewMode === 'cards' ? (
-        <div className="grid grid-cols-1 gap-3">
-          {cards.map((card, idx) => (
-            <div
-              key={`${card.heading}-${idx}`}
-              className="glass-subpanel rounded-xl p-4 flex flex-col gap-2"
-            >
-              <h3 className="text-xs font-bold uppercase tracking-wider text-teal-900">
-                {card.heading}
-              </h3>
-              <div className="text-sm text-slate-800 leading-relaxed flex flex-col gap-1.5">
-                {card.bodyLines.map((line, lIdx) => {
-                  const trimmed = line.trim();
-                  if (!trimmed) return <div key={lIdx} className="h-1" />;
-                  const isBullet = /^[-*•]\s+/.test(trimmed);
-                  if (isBullet) {
-                    return (
-                      <div key={lIdx} className="flex items-start gap-2 pl-1">
-                        <span className="mt-2 w-1.5 h-1.5 rounded-full bg-teal-700/70 shrink-0" />
-                        <span>{renderInlineMarkdown(trimmed.replace(/^[-*•]\s+/, ''))}</span>
-                      </div>
-                    );
-                  }
-                  return <p key={lIdx}>{renderInlineMarkdown(trimmed)}</p>;
-                })}
+        <div className="flex flex-col gap-3.5">
+          {/* At-a-Glance Hero Takeaway */}
+          {(parsed.takeaway || parsed.highlights.length > 0) && (
+            <div className="rounded-2xl bg-gradient-to-br from-teal-700/10 via-white/75 to-indigo-500/5 border border-teal-700/25 p-4 flex flex-col gap-2.5">
+              <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-teal-900">
+                <Sparkles className="w-3.5 h-3.5 text-teal-700" aria-hidden="true" />
+                <span>At a Glance</span>
               </div>
+              {parsed.takeaway && (
+                <p className="text-sm sm:text-[15px] font-semibold text-slate-900 leading-snug">
+                  {renderInlineMarkdown(parsed.takeaway)}
+                </p>
+              )}
+              {parsed.highlights.length > 0 && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pt-1">
+                  {parsed.highlights.map((hl, idx) => (
+                    <div
+                      key={idx}
+                      className="rounded-lg bg-white/75 border border-white/90 px-2.5 py-1.5 text-xs text-slate-700 flex items-start gap-2"
+                    >
+                      <span className="mt-1.5 w-1.5 h-1.5 rounded-full bg-teal-600 shrink-0" />
+                      <span>{renderInlineMarkdown(hl)}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
-          ))}
+          )}
+
+          {/* Responsive Card Grid */}
+          {parsed.cards.length > 0 && (
+            <div
+              className={`grid grid-cols-1 gap-3 ${
+                parsed.cards.length >= 2 ? 'md:grid-cols-2' : ''
+              }`}
+            >
+              {parsed.cards.map((card, idx) => {
+                const accent = getTagAccent(card.tag || card.title);
+                const spanFull =
+                  card.tables.length > 0 ||
+                  (parsed.cards.length >= 3 &&
+                    parsed.cards.length % 2 === 1 &&
+                    idx === parsed.cards.length - 1);
+                return (
+                  <div
+                    key={`${card.title}-${idx}`}
+                    className={`rounded-2xl bg-white/72 backdrop-blur-sm border border-white/90 border-t-[3px] ${accent.border} p-4 shadow-[0_6px_20px_-10px_rgba(15,23,42,0.12)] flex flex-col gap-3 ${
+                      spanFull ? 'md:col-span-2' : ''
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <h3 className="text-sm font-bold text-slate-900 leading-snug">
+                        {card.title}
+                      </h3>
+                      {card.tag && (
+                        <span
+                          className={`shrink-0 px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wide border ${accent.badge}`}
+                        >
+                          {card.tag}
+                        </span>
+                      )}
+                    </div>
+
+                    {/* Glanceable Metrics Mini-Grid */}
+                    {card.metrics.length > 0 && (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                        {card.metrics.map((m, mIdx) => (
+                          <div
+                            key={`${m.label}-${mIdx}`}
+                            className="rounded-lg bg-slate-50/85 border border-slate-200/70 px-2.5 py-1.5 flex flex-col gap-0.5"
+                          >
+                            <div className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wide text-slate-500">
+                              {getMetricIcon(m.label)}
+                              <span>{m.label}</span>
+                            </div>
+                            <div className="text-xs font-semibold text-slate-900 leading-snug break-words">
+                              {renderInlineMarkdown(m.value)}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {/* Concise Bullets */}
+                    {card.bullets.length > 0 && (
+                      <ul className="flex flex-col gap-1.5 text-xs text-slate-700 leading-relaxed">
+                        {card.bullets.map((b, bIdx) => (
+                          <li key={bIdx} className="flex items-start gap-2">
+                            <span className="mt-1.5 w-1.5 h-1.5 rounded-full bg-teal-600/80 shrink-0" />
+                            <span>{renderInlineMarkdown(b)}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+
+                    {/* Short Supporting Lines */}
+                    {card.paragraphs.length > 0 && (
+                      <div className="flex flex-col gap-1.5 text-xs text-slate-700 leading-relaxed">
+                        {card.paragraphs.map((p, pIdx) => (
+                          <p key={pIdx}>{renderInlineMarkdown(p)}</p>
+                        ))}
+                      </div>
+                    )}
+
+                    {/* Styled Markdown Tables */}
+                    {card.tables.map((table, tIdx) => (
+                      <div
+                        key={tIdx}
+                        className="overflow-x-auto rounded-xl border border-slate-200/80 bg-white/80"
+                      >
+                        <table className="w-full text-left border-collapse text-xs">
+                          <thead className="bg-slate-100/80 text-slate-700">
+                            <tr>
+                              {table.headers.map((h, hIdx) => (
+                                <th key={hIdx} className="px-3 py-2 font-bold border-b border-slate-200/80 whitespace-nowrap">
+                                  {h}
+                                </th>
+                              ))}
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-200/60">
+                            {table.rows.map((row, rIdx) => (
+                              <tr key={rIdx} className="hover:bg-teal-50/40">
+                                {row.map((cell, cIdx) => (
+                                  <td key={cIdx} className="px-3 py-2 text-slate-800 align-top">
+                                    {renderInlineMarkdown(cell)}
+                                  </td>
+                                ))}
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    ))}
+
+                    {/* Actionable Links */}
+                    {card.links.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5 pt-1 mt-auto border-t border-slate-200/60">
+                        {card.links.slice(0, 4).map((l, lIdx) => (
+                          <a
+                            key={`${l.uri}-${lIdx}`}
+                            href={l.uri}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-teal-50/90 hover:bg-teal-100 border border-teal-200/80 text-[11px] font-semibold text-teal-900 max-w-full"
+                          >
+                            <ExternalLink className="w-3 h-3 shrink-0" aria-hidden="true" />
+                            <span className="truncate max-w-[190px]">{l.label}</span>
+                          </a>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Backup & Watch-Outs Callout */}
+          {parsed.backups.length > 0 && (
+            <div className="rounded-xl bg-amber-50/80 border border-amber-200/85 p-3.5 flex flex-col gap-1.5">
+              <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-amber-950">
+                <AlertTriangle className="w-3.5 h-3.5 text-amber-700" aria-hidden="true" />
+                <span>Backup &amp; Watch-Outs</span>
+              </div>
+              <ul className="flex flex-col gap-1 text-xs text-amber-950/90">
+                {parsed.backups.map((item, idx) => (
+                  <li key={idx} className="flex items-start gap-2">
+                    <span className="mt-1.5 w-1.5 h-1.5 rounded-full bg-amber-600 shrink-0" />
+                    <span>{renderInlineMarkdown(item)}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
         </div>
       ) : (
         <pre className="rounded-xl bg-white/70 border border-white/85 p-4 text-xs font-mono text-slate-800 whitespace-pre-wrap leading-relaxed max-h-[420px] overflow-y-auto">
@@ -385,7 +875,7 @@ export const PublicResponseCard: React.FC<PublicResponseCardProps> = ({
           </div>
 
           {record.privateJudgment && (
-            <div className="rounded-xl bg-white/85 border border-teal-200/80 p-4 flex flex-col gap-2">
+            <div className="rounded-xl bg-white/88 border border-teal-200/80 p-4 flex flex-col gap-2">
               <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-teal-900">
                 <span className="font-bold">Private LLM Verdict</span>
                 <span className="font-mono text-slate-500">
@@ -397,13 +887,13 @@ export const PublicResponseCard: React.FC<PublicResponseCardProps> = ({
                     : ''}
                 </span>
               </div>
-              <div className="text-sm text-slate-800 leading-relaxed flex flex-col gap-1.5">
+              <div className="text-xs sm:text-sm text-slate-800 leading-relaxed flex flex-col gap-1.5">
                 {record.privateJudgment.split('\n').map((line, i) => {
                   const t = line.trim();
                   if (!t) return <div key={i} className="h-1" />;
                   if (/^#{1,3}\s+/.test(t)) {
                     return (
-                      <h4 key={i} className="text-xs font-bold uppercase tracking-wider text-slate-900 pt-1">
+                      <h4 key={i} className="text-[11px] font-bold uppercase tracking-wider text-teal-900 pt-1">
                         {t.replace(/^#{1,3}\s+/, '')}
                       </h4>
                     );
@@ -411,7 +901,7 @@ export const PublicResponseCard: React.FC<PublicResponseCardProps> = ({
                   if (/^[-*•]\s+/.test(t)) {
                     return (
                       <div key={i} className="flex items-start gap-2 pl-1">
-                        <span className="mt-2 w-1.5 h-1.5 rounded-full bg-teal-700 shrink-0" />
+                        <span className="mt-1.5 w-1.5 h-1.5 rounded-full bg-teal-700 shrink-0" />
                         <span>{renderInlineMarkdown(t.replace(/^[-*•]\s+/, ''))}</span>
                       </div>
                     );

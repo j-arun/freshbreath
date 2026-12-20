@@ -1871,7 +1871,6 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
 
   const handleUnlockThread = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!activeChallenge) return;
     if (threadUnlockCode.trim().length !== 6) {
       setThreadUnlockError('Enter your 6-digit Authenticator code to unlock your encrypted threads for this session.');
       return;
@@ -6305,9 +6304,6 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
       <button
         type="button"
         onClick={() => {
-          setEscalationsAuditUnlocked(false);
-          setEscalationsTotpCode('');
-          setEscalationsUnlockError(null);
           setExpandedAuditIds([]);
           setShowEscalationsModal(true);
         }}
@@ -6400,7 +6396,9 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                     Active &amp; Resolved Threads ({payload.challenges.length})
                   </h2>
                   <p className="text-xs text-slate-600 truncate">
-                    Saved, running, and resolved threads stay encrypted until unlocked with your Authenticator code.
+                    {payload.challenges.length > 0 && lockedThreadIds.length > 0
+                      ? 'Unlock once with your Authenticator code to reveal all threads.'
+                      : 'All threads unlocked for this session.'}
                   </p>
                 </div>
               </div>
@@ -6458,6 +6456,68 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                   <p className="text-xs text-slate-600 max-w-sm">
                     Start a new Life / Project or To-Do thread from the main screen and it will appear here.
                   </p>
+                </div>
+              ) : lockedThreadIds.length > 0 &&
+                payload.challenges.some((c) => lockedThreadIds.includes(c.id)) ? (
+                <div className="max-w-md mx-auto w-full flex flex-col gap-4 py-4">
+                  <div className="flex items-start gap-3">
+                    <Lock className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" aria-hidden="true" />
+                    <div>
+                      <h3 className="text-sm font-bold text-slate-900">
+                        One-Time Unlock for All Threads
+                      </h3>
+                      <p className="text-xs text-slate-600 mt-1 leading-relaxed">
+                        Enter your 6-digit Authenticator code once to unlock all {payload.challenges.length} saved threads, names, and details for this session.
+                      </p>
+                    </div>
+                  </div>
+
+                  {!totpEnabled || threadNeedsTotpSetup ? (
+                    <div className="flex flex-col gap-3">
+                      <div className="rounded-xl border border-amber-200/80 bg-amber-50/65 px-3.5 py-2.5 text-xs text-amber-950 leading-relaxed">
+                        <span className="font-semibold">Authenticator Setup Needed: </span>
+                        Pair your Authenticator app once below to unlock all threads.
+                      </div>
+                      <AuthenticatorEnrollmentPanel
+                        token={token}
+                        totpEnabled={totpEnabled}
+                        onEnrolled={() => {
+                          onTotpEnrolled();
+                          setThreadNeedsTotpSetup(false);
+                          setThreadUnlockError(null);
+                        }}
+                      />
+                    </div>
+                  ) : (
+                    <form onSubmit={handleUnlockThread} className="flex flex-col gap-3">
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        maxLength={6}
+                        autoFocus
+                        value={threadUnlockCode}
+                        onChange={(e) =>
+                          setThreadUnlockCode(e.target.value.replace(/\D/g, '').slice(0, 6))
+                        }
+                        placeholder="Enter 6-digit code"
+                        aria-label="6-digit Authenticator code"
+                        className="w-full rounded-xl glass-input px-3.5 py-2.5 text-center text-base font-mono tracking-[0.35em]"
+                      />
+                      {threadUnlockError && (
+                        <div className="rounded-xl bg-red-50/80 border border-red-200/80 px-3 py-2 text-xs text-red-800">
+                          {threadUnlockError}
+                        </div>
+                      )}
+                      <button
+                        type="submit"
+                        disabled={unlockingThread || threadUnlockCode.trim().length !== 6}
+                        className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-50 rounded-xl cursor-pointer"
+                      >
+                        <ShieldCheck className="w-4 h-4" aria-hidden="true" />
+                        <span>{unlockingThread ? 'Verifying...' : 'Unlock All Threads'}</span>
+                      </button>
+                    </form>
+                  )}
                 </div>
               ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
@@ -6604,7 +6664,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                       Outbound Escalations Audit
                     </h2>
                     <p className="text-xs text-slate-600">
-                      OTP-gated audit trail of approved outbound escalations · auto-locks on close
+                      Direct history of approved outbound escalations &amp; public LLM responses
                     </p>
                   </div>
                 </div>
@@ -6619,7 +6679,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
               </div>
 
               <div className="p-6 overflow-y-auto flex flex-col gap-5">
-                {!escalationsAuditUnlocked ? (
+                {false ? (
                   <div className="max-w-lg mx-auto w-full flex flex-col gap-4 py-2">
                     <div className="flex items-start gap-3">
                       <Lock className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" aria-hidden="true" />
@@ -6710,23 +6770,9 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                   </div>
                 ) : (
                   <>
-                    <div className="flex flex-wrap items-center justify-between gap-3">
-                      <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-teal-800">
-                        <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>One-time OTP visit unlocked · Auto-locks when closing this window</span>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setEscalationsAuditUnlocked(false);
-                          setEscalationsTotpCode('');
-                          setExpandedAuditIds([]);
-                        }}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-800 glass-subpanel hover:bg-white/80 rounded-lg cursor-pointer"
-                      >
-                        <Lock className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>Lock Escalations</span>
-                      </button>
+                    <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-teal-800">
+                      <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Direct view · No OTP required for Escalations</span>
                     </div>
 
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">

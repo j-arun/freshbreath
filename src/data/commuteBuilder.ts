@@ -1,3 +1,5 @@
+import { appendQuickReadFormat } from './quickReadFormat';
+
 export type CommuteDayOption = 'today' | 'tomorrow' | 'custom';
 
 export type CommutePriority = 'critical' | 'routine' | 'leisure';
@@ -246,5 +248,5 @@ export function buildCommutePrompt(
   const tmpl =
     COMMUTE_PROMPT_TEMPLATES.find((t) => t.id === state.promptTemplateId) ||
     COMMUTE_PROMPT_TEMPLATES[0];
-  return tmpl.buildPrompt(narrative.trim(), state);
+  return appendQuickReadFormat(tmpl.buildPrompt(narrative.trim(), state));
 }

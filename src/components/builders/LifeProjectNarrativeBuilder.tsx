@@ -18,6 +18,7 @@ import {
   LIFE_PROJECT_BUILDERS,
   getInitialBuilderValues,
 } from '../../data/lifeProjectBuilders';
+import { appendQuickReadFormat } from '../../data/quickReadFormat';
 import { LifeProjectTemplateId } from '../../types/planner';
 
 interface LifeProjectNarrativeBuilderProps {
@@ -51,7 +52,7 @@ export function LifeProjectNarrativeBuilder({
     [spec.templates, templateChoiceId],
   );
   const assembledPrompt = useMemo(
-    () => activeTemplate.buildPrompt(activeNarrative.trim()),
+    () => appendQuickReadFormat(activeTemplate.buildPrompt(activeNarrative.trim())),
     [activeNarrative, activeTemplate],
   );
   const suggestedTitle = useMemo(() => spec.buildTitle(values), [spec, values]);
