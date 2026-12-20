@@ -488,7 +488,8 @@ export async function draftSanitizedEscalationLocally(
 - Category prompt blueprint: ${
         activeTemplate?.escalationStructure ||
         'Ask specifically for distinct options or categories compared with clear pros/cons, budget-realistic choices, and verified local shops/venues.'
-      }`
+      }
+- Wherever applicable, ask Gemini to return verified public URLs (never invented), exact location details, opening & closing hours, public contact/WhatsApp numbers if listed, how to approach each place/service, current offers/deals, and (for gifts, trips, grocery, diet & meals, or products) direct public image URLs ONLY when genuinely returned by search.`
     : `TO-DO CORRELATION FRAMING:
 - Ask ONLY a narrow, factual question (timing, hours, route window, or scheduling trade-off) that plugs cleanly back into a personal To-Do schedule.`;
 
@@ -639,13 +640,21 @@ Create:
 2. "appliedLayout": Structured visual cards preserving ALL details cleanly:
    - "bestPickTitle": Clear title of the top recommended option/strategy for the user.
    - "bestPickReasoning": Full multi-sentence local reasoning explaining discreetly WHY it aligns with their constraints, buying capability, or trip priority.
-   - "optionCards": Array of detailed cards (one per major mode, tier, category, or pillar) each with:
+   - "optionCards": Array of detailed cards (one per major mode, tier, shop, hotel/eatery, pharmacy, market, category, or pillar) each with:
      * "title": Clear card heading
-     * "tierLabel": Short category/tier label (e.g. "Fastest / Any-Cost", "Smart Mixed-Mode", "Mid-Range Sweet Spot")
+     * "tierLabel": Short category/tier label (e.g. "Fastest / Any-Cost", "Smart Mixed-Mode", "Mid-Range Sweet Spot", "Nearby Dining Hall")
      * "isRecommended": boolean
+     * "imageUrl": Optional direct public image URL (https://...) ONLY if explicitly present in ${providerName}'s response or search sources — NEVER invent or guess an image URL
+     * "location": Optional exact area/address/landmark details (omit if not stated)
+     * "hours": Optional opening & closing hours (e.g. "7:00 AM – 10:30 PM" or "Open 24×7")
+     * "contact": Optional public phone or WhatsApp number (e.g. "Call / WhatsApp: +91 ...")
+     * "howToApproach": Optional practical instructions on how to approach/reach/book/order (e.g. walk-in, call ahead, WhatsApp pre-order, gate/parking, prescription desk)
+     * "highlight": Optional short note on what is best about it (e.g. signature dishes, hygiene, freshness, top value)
+     * "bestTime": Optional best time to eat, visit, or shop (e.g. "12:15 PM fresh lunch batch; quiet before 1 PM")
+     * "offer": Optional current offer, combo, or discount (only if mentioned — never fabricate)
      * "metrics": Array of concrete metrics (time, fare/price range, rating/score)
      * "summary": Complete explanation and local fit reasoning for this option (never abbreviated)
-     * "details": Array of specific store names, routes, timings, ratings, or tips in full detail
+     * "details": Array of additional specific facts, routes, timings, ratings, or tips in full detail (preserve inline URLs when present)
      * "linkIndices": Optional 1-based numbers matching relevant items from [VERIFIED SEARCH LOCATIONS & SOURCES]
    - "backupAndWatchOuts": Array of full fallback options, weather/traffic contingencies, or watch-outs.
 3. "updatedBiggerPicture": Zoomed-out Bigger Picture updated with this escalation outcome (2-3 sentences).
@@ -666,9 +675,17 @@ Respond ONLY with valid JSON:
     "bestPickReasoning": "Full discreet reasoning why this wins for the user",
     "optionCards": [
       {
-        "title": "Option or Category Title",
-        "tierLabel": "Tier or Pillar Label",
+        "title": "Option or Place Title",
+        "tierLabel": "Tier or Category Label",
         "isRecommended": true,
+        "imageUrl": "",
+        "location": "Area / address / landmark if provided",
+        "hours": "Opening & closing hours if provided",
+        "contact": "Phone or WhatsApp number if provided",
+        "howToApproach": "How to visit, book, order, or reach",
+        "highlight": "What is best about this option or venue",
+        "bestTime": "Best time to visit, shop, or eat",
+        "offer": "Verified current offer or combo if any",
         "metrics": ["Metric 1", "Metric 2"],
         "summary": "Full reasoning and context for this option",
         "details": ["Specific full detail 1", "Specific full detail 2"],
@@ -709,6 +726,14 @@ Interpret and embed ${providerName}'s full real-time findings and locations into
         title?: string;
         tierLabel?: string;
         isRecommended?: boolean;
+        imageUrl?: string;
+        location?: string;
+        hours?: string;
+        contact?: string;
+        howToApproach?: string;
+        highlight?: string;
+        bestTime?: string;
+        offer?: string;
         metrics?: string[];
         summary?: string;
         details?: string[];
@@ -788,10 +813,51 @@ Interpret and embed ${providerName}'s full real-time findings and locations into
           }
         }
 
+        const sanitizeOptionalText = (value: unknown): string | undefined => {
+          if (typeof value !== 'string') return undefined;
+          const trimmed = value.trim();
+          return trimmed.length > 0 ? trimmed : undefined;
+        };
+
+        const sanitizePublicImageUrl = (value: unknown): string | undefined => {
+          if (typeof value !== 'string') return undefined;
+          const trimmed = value.trim();
+          if (!trimmed) return undefined;
+          try {
+            const parsedUrl = new URL(trimmed);
+            if (parsedUrl.protocol !== 'https:' && parsedUrl.protocol !== 'http:') return undefined;
+            const host = parsedUrl.hostname.toLowerCase();
+            if (
+              host === 'localhost' ||
+              host === '127.0.0.1' ||
+              host === '::1' ||
+              host.startsWith('10.') ||
+              host.startsWith('192.168.') ||
+              host.startsWith('169.254.') ||
+              /^172\.(1[6-9]|2\d|3[0-1])\./.test(host) ||
+              host.endsWith('.local') ||
+              host.endsWith('.internal')
+            ) {
+              return undefined;
+            }
+            return parsedUrl.toString();
+          } catch {
+            return undefined;
+          }
+        };
+
         return {
           title: card.title?.trim() || `Option ${idx + 1}`,
-          tierLabel: typeof card.tierLabel === 'string' && card.tierLabel.trim() ? card.tierLabel.trim() : undefined,
+          tierLabel: sanitizeOptionalText(card.tierLabel),
           isRecommended: Boolean(card.isRecommended),
+          imageUrl: sanitizePublicImageUrl(card.imageUrl),
+          location: sanitizeOptionalText(card.location),
+          hours: sanitizeOptionalText(card.hours),
+          contact: sanitizeOptionalText(card.contact),
+          howToApproach: sanitizeOptionalText(card.howToApproach),
+          highlight: sanitizeOptionalText(card.highlight),
+          bestTime: sanitizeOptionalText(card.bestTime),
+          offer: sanitizeOptionalText(card.offer),
           metrics: cleanStrings(card.metrics),
           summary,
           details,

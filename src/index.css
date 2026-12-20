@@ -188,6 +188,70 @@
     will-change: transform, opacity;
     animation: fanBoxSweepGlide 3.2s cubic-bezier(0.37, 0, 0.63, 1) infinite;
   }
+
+  .fb-wave-drift-a {
+    will-change: transform;
+    animation: fbWaveDriftA 26s ease-in-out infinite alternate;
+  }
+
+  .fb-wave-drift-b {
+    will-change: transform;
+    animation: fbWaveDriftB 32s ease-in-out infinite alternate;
+  }
+
+  .fb-marquee-viewport {
+    position: relative;
+    overflow: hidden;
+    -webkit-mask-image: linear-gradient(90deg, transparent 0%, black 6%, black 94%, transparent 100%);
+    mask-image: linear-gradient(90deg, transparent 0%, black 6%, black 94%, transparent 100%);
+  }
+
+  .fb-marquee-track-left {
+    display: flex;
+    width: max-content;
+    gap: 0.875rem;
+    will-change: transform;
+    animation: fbMarqueeLeft 38s linear infinite;
+  }
+
+  .fb-marquee-track-right {
+    display: flex;
+    width: max-content;
+    gap: 0.875rem;
+    will-change: transform;
+    animation: fbMarqueeRight 42s linear infinite;
+  }
+
+  .fb-marquee-viewport:hover .fb-marquee-track-left,
+  .fb-marquee-viewport:hover .fb-marquee-track-right,
+  .fb-marquee-viewport:focus-within .fb-marquee-track-left,
+  .fb-marquee-viewport:focus-within .fb-marquee-track-right {
+    animation-play-state: paused;
+  }
+
+  .fb-card-float {
+    animation: fbCardFloat 6.5s ease-in-out infinite;
+  }
+
+  [data-app-mode='test'] .glass-header {
+    background-color: rgba(255, 249, 240, 0.64);
+    border-bottom-color: rgba(217, 169, 108, 0.42);
+  }
+
+  [data-app-mode='test'] .glass-panel {
+    background-color: rgba(255, 250, 243, 0.68);
+    border-color: rgba(226, 187, 138, 0.55);
+  }
+
+  [data-app-mode='prod'] .glass-header {
+    background-color: rgba(247, 242, 249, 0.64);
+    border-bottom-color: rgba(164, 130, 166, 0.38);
+  }
+
+  [data-app-mode='prod'] .glass-panel {
+    background-color: rgba(249, 245, 250, 0.68);
+    border-color: rgba(186, 155, 186, 0.5);
+  }
 }
 
 @keyframes fanCardGlide {
@@ -220,12 +284,66 @@
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .fan-card-sweep,
-  .fan-box-sweep::before {
-    animation: none;
-    transform: none;
-    opacity: 0.45;
+@keyframes fbWaveDriftA {
+  0% {
+    transform: translate3d(-4%, 0, 0);
+  }
+  100% {
+    transform: translate3d(4%, -1.5%, 0);
   }
 }
 
+@keyframes fbWaveDriftB {
+  0% {
+    transform: translate3d(4%, 1%, 0);
+  }
+  100% {
+    transform: translate3d(-4%, -1%, 0);
+  }
+}
+
+@keyframes fbMarqueeLeft {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+@keyframes fbMarqueeRight {
+  0% {
+    transform: translate3d(-50%, 0, 0);
+  }
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes fbCardFloat {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-4px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fan-card-sweep,
+  .fan-box-sweep::before,
+  .fb-wave-drift-a,
+  .fb-wave-drift-b,
+  .fb-marquee-track-left,
+  .fb-marquee-track-right,
+  .fb-card-float {
+    animation: none;
+    transform: none;
+  }
+
+  .fb-marquee-viewport {
+    overflow-x: auto;
+    -webkit-mask-image: none;
+    mask-image: none;
+  }
+}

@@ -147,8 +147,8 @@ export default function App() {
   };
 
   return (
-    <div className="relative min-h-screen flex flex-col">
-      <GeometricFanBackdrop />
+    <div data-app-mode={appMode} className="relative min-h-screen flex flex-col">
+      <GeometricFanBackdrop appMode={appMode} />
       <div className="relative z-10 min-h-screen flex flex-col">
         {!session ? (
           <AuthVaultScreen

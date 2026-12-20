@@ -35,7 +35,6 @@ import {
   RefreshCw,
   RotateCcw,
   Settings,
-  Shield,
   ShieldCheck,
   ShoppingBag,
   ShoppingCart,
@@ -122,14 +121,7 @@ import { EscalationGateModal } from './EscalationGateModal';
 import { GoogleSignInButton } from './GoogleSignInButton';
 import { GoogleTasksSyncModal } from './GoogleTasksSyncModal';
 import { ProfileUpdateModal } from './ProfileUpdateModal';
-import {
-  formatVaultOwnerName,
-  ProfileAvatar,
-} from './ProfileAvatar';
-import {
-  AuthenticatorEnrollmentPanel,
-  SensitiveModeUnlockModal,
-} from './SensitiveModeUnlockModal';
+import { AuthenticatorEnrollmentPanel } from './SensitiveModeUnlockModal';
 import { SetupGuideModal } from './SetupGuide';
 import {
   clearCachedGoogleAccessToken,
@@ -215,12 +207,8 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
 }) => {
   const isTestMode = appMode === 'test';
   const [view, setView] = useState<WorkspaceView>('challenges');
-  const ownerName = formatVaultOwnerName(username);
-  // Prod Mode opens directly in unfiltered Sensitive Mode; Dev & Test run Protected (Standard Profile) Mode
-  const [operatingMode, setOperatingMode] = useState<AppOperatingMode>(() =>
-    appMode === 'prod' ? 'sensitive' : 'normal',
-  );
-  const [showSensitiveUnlockModal, setShowSensitiveUnlockModal] = useState(false);
+  // App operating mode is driven directly by login mode (Prod = Sensitive, Dev & Test = Standard Protected)
+  const operatingMode: AppOperatingMode = appMode === 'prod' ? 'sensitive' : 'normal';
   const [showEscalationsModal, setShowEscalationsModal] = useState(false);
   const [showSetupGuideModal, setShowSetupGuideModal] = useState(false);
 
@@ -243,8 +231,10 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
   const [lockedThreadIds, setLockedThreadIds] = useState<string[]>(() =>
     payload.challenges.map((c) => c.id),
   );
+  // Always open on creating a new thread (separate from viewing existing/resolved threads)
   const [activeChallengeId, setActiveChallengeId] = useState<string | null>(null);
-  const [creatingNew, setCreatingNew] = useState(payload.challenges.length === 0);
+  const [creatingNew, setCreatingNew] = useState(true);
+  const [intakeStage, setIntakeStage] = useState<'pick' | 'compose'>('pick');
 
   // Authenticator OTP prompt state for unlocking an old encrypted thread
   const [threadUnlockCode, setThreadUnlockCode] = useState('');
@@ -940,7 +930,6 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
     setSummarizingThread(false);
     setGeneratingEvents(false);
     setPausedNotice(null);
-    setOperatingMode('normal');
     setEscalationsAuditUnlocked(false);
     setEscalationsTotpCode('');
     setEscalationsUnlockError(null);
@@ -1088,6 +1077,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
       });
       setActiveChallengeId(saved.id);
       setCreatingNew(false);
+      setIntakeStage('pick');
       setResolvedLockerOpen(false);
       setNewTitle('');
       setNewContext('');
@@ -1130,15 +1120,6 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
     if (forceFill || isDefaultOrEmptyContext) {
       setNewContext(tmpl.starterPrompt);
     }
-  };
-
-  const handleLoadVaranasiChallengeSample = () => {
-    setNewTitle('Relocating from Varanasi to Kumudipundi');
-    setNewKind('project');
-    setNewTemplateId('trips');
-    setNewContext(
-      'I am currently staying in Varanasi and planning to shift back to my native place Kumudipundi. Help me identify all dependencies, notice/closure steps, household shifting, two-wheeler handling, and what I need to take care of.',
-    );
   };
 
   const handleResolveBubbleAndThinkNext = async () => {
@@ -1924,30 +1905,52 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
 
   return (
     <div className="min-h-screen flex flex-col text-[#0F172A]">
-      {/* Top Bar Contract: Zone 1 Wordmark — Zone 2 Views — Zone 3 Corner Log Out icon */}
+      {/* Clean Top Bar: Views (left) — Settings & Log Out icons (right) */}
       <header className="sticky top-0 z-30 glass-header px-6 py-3.5">
-        <div className="max-w-[1440px] mx-auto flex items-center justify-between gap-8">
-          <div className="flex items-center gap-2.5 whitespace-nowrap shrink-0">
-            <ProfileAvatar
-              avatarId={operatingMode === 'sensitive' ? 'compass' : 'breeze'}
-              size="sm"
-            />
-            <span className="text-lg font-bold tracking-tight text-slate-900">
-              Fresh Breath
-            </span>
-          </div>
-
-          <nav aria-label="Workspace views" className="flex items-center gap-6 text-sm font-medium text-slate-700">
+        <div className="max-w-[1440px] mx-auto flex items-center justify-between gap-6">
+          <nav aria-label="Workspace views" className="flex items-center gap-6 text-sm font-medium text-slate-700 overflow-x-auto">
             <button
               type="button"
-              onClick={() => navigateToView('challenges')}
+              onClick={() => {
+                navigateToView('challenges');
+                setCreatingNew(true);
+                setActiveChallengeId(null);
+                setIntakeStage('pick');
+                setNewKind('project');
+                setNewTemplateId('custom');
+                setNewTitle('');
+                setNewContext('');
+                setConfirmDeleteThreadId(null);
+                setPausedNotice(null);
+                setError(null);
+              }}
               className={`whitespace-nowrap shrink-0 pb-0.5 transition-colors cursor-pointer ${
-                view === 'challenges'
+                view === 'challenges' && creatingNew
                   ? 'text-teal-800 border-b-2 border-teal-700'
                   : 'hover:text-slate-900 border-b-2 border-transparent'
               }`}
             >
-              Threads
+              New Thread
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                navigateToView('challenges');
+                setCreatingNew(false);
+                setActiveChallengeId(null);
+                setConfirmDeleteThreadId(null);
+                setThreadUnlockCode('');
+                setThreadUnlockError(null);
+                setPausedNotice(null);
+                setError(null);
+              }}
+              className={`whitespace-nowrap shrink-0 pb-0.5 transition-colors cursor-pointer ${
+                view === 'challenges' && !creatingNew
+                  ? 'text-teal-800 border-b-2 border-teal-700'
+                  : 'hover:text-slate-900 border-b-2 border-transparent'
+              }`}
+            >
+              Threads ({payload.challenges.length})
             </button>
             <button
               type="button"
@@ -1962,42 +1965,8 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
             </button>
           </nav>
 
-          {/* Mode Toggle & Log Out */}
+          {/* Settings & Log Out */}
           <div className="shrink-0 flex items-center gap-2">
-
-            <button
-              type="button"
-              onClick={() => {
-                if (operatingMode === 'sensitive') {
-                  setOperatingMode('normal');
-                } else {
-                  setShowSensitiveUnlockModal(true);
-                }
-              }}
-              aria-pressed={operatingMode === 'sensitive'}
-              aria-label={
-                operatingMode === 'sensitive'
-                  ? 'Security Sensitive Mode active — click to switch to Normal Mode'
-                  : 'You are going to run on a security sensitive mode'
-              }
-              title={
-                operatingMode === 'sensitive'
-                  ? 'Security Sensitive Mode active — click to switch to Normal Mode'
-                  : 'You are going to run on a security sensitive mode'
-              }
-              className={`inline-flex items-center justify-center p-2 rounded-lg border transition-colors cursor-pointer ${
-                operatingMode === 'sensitive'
-                  ? 'border-amber-600/80 bg-amber-100/85 text-amber-900 hover:bg-amber-200/80'
-                  : 'border-white/75 bg-white/60 text-slate-700 hover:bg-white/85'
-              }`}
-            >
-              {operatingMode === 'sensitive' ? (
-                <ShieldCheck className="w-4 h-4 text-amber-800" aria-hidden="true" />
-              ) : (
-                <Shield className="w-4 h-4" aria-hidden="true" />
-              )}
-            </button>
-
             <button
               type="button"
               onClick={() => navigateToView('settings')}
@@ -2026,207 +1995,10 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
         </div>
       </header>
 
-      <main className="flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 pt-6 pb-20">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          {/* Left Navigation Rail */}
-          <aside className="lg:col-span-3 flex flex-col gap-4 lg:sticky lg:top-20">
-            {/* Encrypted Threads Stored as Part of Profile */}
-            <div className="glass-panel rounded-2xl p-3 flex flex-col gap-1">
-              <div className="px-2 py-1 flex items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-slate-600 truncate">
-                  Fresh Breath of {ownerName} ({payload.challenges.length})
-                </span>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  {payload.challenges.some((c) => !lockedThreadIds.includes(c.id)) && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setLockedThreadIds(payload.challenges.map((c) => c.id));
-                        setThreadUnlockCode('');
-                        setThreadUnlockError(null);
-                      }}
-                      className="text-[11px] font-medium text-slate-500 hover:text-slate-800 cursor-pointer"
-                    >
-                      Lock all
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      navigateToView('challenges');
-                      setCreatingNew(true);
-                      setConfirmDeleteThreadId(null);
-                      setPausedNotice(null);
-                      setError(null);
-                    }}
-                    aria-label="Start new thread"
-                    title="Start new thread"
-                    className={`inline-flex items-center justify-center w-6 h-6 rounded-lg border transition-colors cursor-pointer ${
-                      view === 'challenges' && creatingNew
-                        ? 'bg-teal-700 border-teal-700 text-white shadow-xs'
-                        : 'bg-teal-50/85 border-teal-200/80 text-teal-800 hover:bg-teal-700 hover:border-teal-700 hover:text-white'
-                    }`}
-                  >
-                    <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-                  </button>
-                </div>
-              </div>
-              {payload.challenges.length === 0 ? (
-                <div className="px-2 py-3 text-xs text-slate-400">
-                  No threads yet. Start one to open your first reasoning bubble.
-                </div>
-              ) : (
-                payload.challenges.map((ch, idx) => {
-                  const selected = view === 'challenges' && !creatingNew && activeChallengeId === ch.id;
-                  const isLocked = lockedThreadIds.includes(ch.id);
-                  const isConfirmingDelete = confirmDeleteThreadId === ch.id;
-                  const isDeleting = deletingThreadId === ch.id;
-                  const displayTitle = isLocked
-                    ? `Encrypted Thread #${String(idx + 1).padStart(2, '0')}`
-                    : ch.title;
-
-                  return (
-                    <div
-                      key={ch.id}
-                      className={`rounded-xl transition-colors ${
-                        selected ? 'bg-teal-50/80 border border-teal-200/70' : 'hover:bg-white/55'
-                      }`}
-                    >
-                      <div className="flex items-start gap-1">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            navigateToView('challenges');
-                            setCreatingNew(false);
-                            setActiveChallengeId(ch.id);
-                            setResolvedLockerOpen(false);
-                            setThreadUnlockCode('');
-                            setThreadUnlockError(null);
-                            setConfirmDeleteThreadId(null);
-                            setPausedNotice(null);
-                            setError(null);
-                          }}
-                          className={`flex-1 min-w-0 text-left px-2.5 py-2 rounded-lg text-xs cursor-pointer ${
-                            selected ? 'text-teal-950 font-semibold' : 'text-slate-700'
-                          }`}
-                        >
-                          <div className="flex items-center gap-1.5 min-w-0">
-                            {isLocked && (
-                              <Lock className="w-3 h-3 text-amber-700 shrink-0" aria-hidden="true" />
-                            )}
-                            <span className="truncate">{displayTitle}</span>
-                          </div>
-                          <div className="text-[11px] text-slate-500 mt-0.5">
-                            {isLocked
-                              ? `Authenticator code required · ${new Date(ch.updatedAt).toLocaleDateString()}`
-                              : `${
-                                  ch.kind === 'daily'
-                                    ? 'To-Do'
-                                    : ch.templateLabel
-                                      ? `Life / Project · ${ch.templateLabel}`
-                                      : 'Life / Project'
-                                } · ${
-                                  ch.tasks.length > 0
-                                    ? `${ch.tasks.filter((t) => t.completed).length}/${ch.tasks.length} events · `
-                                    : ''
-                                }${ch.bubbles.filter((b) => b.resolved).length} iterations${
-                                  ch.isLive === false ? ' · Live Off' : ''
-                                }`}
-                          </div>
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setConfirmDeleteThreadId(isConfirmingDelete ? null : ch.id);
-                          }}
-                          aria-label={`Delete ${displayTitle}`}
-                          title={`Delete ${displayTitle}`}
-                          className="mt-1.5 mr-1 p-1.5 rounded-md text-slate-400 hover:text-red-700 hover:bg-red-50 transition-colors shrink-0 cursor-pointer"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                        </button>
-                      </div>
-
-                      {isConfirmingDelete && (
-                        <div className="mx-2 mb-2 px-2.5 py-2 rounded-lg bg-red-50/80 backdrop-blur-md border border-red-200/80 flex items-center justify-between gap-2 text-[11px]">
-                          <span className="text-red-900 font-medium">Delete thread?</span>
-                          <div className="flex items-center gap-1.5 shrink-0">
-                            <button
-                              type="button"
-                              disabled={isDeleting}
-                              onClick={() => setConfirmDeleteThreadId(null)}
-                              className="px-2 py-0.5 text-slate-700 hover:text-slate-900 bg-white/80 border border-white/80 rounded cursor-pointer"
-                            >
-                              Cancel
-                            </button>
-                            <button
-                              type="button"
-                              disabled={isDeleting}
-                              onClick={() => void handleDeleteThread(ch.id)}
-                              className="px-2 py-0.5 font-semibold text-white bg-red-700 hover:bg-red-800 disabled:opacity-50 rounded cursor-pointer"
-                            >
-                              {isDeleting ? 'Deleting...' : 'Delete'}
-                            </button>
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  );
-                })
-              )}
-            </div>
-
-            {isPendingAlertDue && view !== 'settings' && (
-              <div
-                role="status"
-                className="rounded-2xl bg-amber-50/90 backdrop-blur-md border border-amber-300/85 p-3.5 shadow-[0_10px_24px_-12px_rgba(180,83,9,0.28)] flex flex-col gap-2"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1.5 text-xs font-bold text-amber-950">
-                    <Sparkles className="w-3.5 h-3.5 text-amber-700 shrink-0" aria-hidden="true" />
-                    <span>Profile update pending</span>
-                  </span>
-                  <span className="font-mono text-[10px] font-semibold text-amber-900 tabular-nums">
-                    {oldestPendingDays}d
-                  </span>
-                </div>
-                <p className="text-[11px] text-amber-950/90 leading-snug">
-                  {inferablePendingQueue.length} item(s) waiting to be inferred or discarded.
-                </p>
-                <ul className="flex flex-col gap-1 text-[11px] text-slate-800">
-                  {inferablePendingQueue.slice(0, 3).map((item) => (
-                    <li key={item.id} className="truncate">
-                      <span className="font-semibold text-slate-900">
-                        {formatPendingSourceLabel(item.source)}:
-                      </span>{' '}
-                      {summarizePendingPrompt(item, 42)}
-                    </li>
-                  ))}
-                  {inferablePendingQueue.length > 3 && (
-                    <li className="text-[10px] text-slate-600">
-                      +{inferablePendingQueue.length - 3} more pending
-                    </li>
-                  )}
-                </ul>
-                <button
-                  type="button"
-                  onClick={() => {
-                    navigateToView('settings');
-                    window.scrollTo({ top: 0, behavior: 'smooth' });
-                  }}
-                  className="mt-0.5 w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-amber-700 hover:bg-amber-800 rounded-lg transition-colors cursor-pointer"
-                >
-                  <span>Merge or Discard in Settings</span>
-                  <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
-                </button>
-              </div>
-            )}
-          </aside>
-
+      <main className="flex-1 max-w-5xl w-full mx-auto px-4 sm:px-6 pt-8 pb-24">
+        <div className="flex flex-col gap-6 items-center w-full">
           {/* Main Workspace Area */}
-          <section className="lg:col-span-9 flex flex-col gap-5">
+          <section className="w-full flex flex-col gap-5 items-center">
             {inferenceNotice && (
               <div className="rounded-2xl bg-teal-50/80 backdrop-blur-md border border-teal-200/80 px-4 py-3 text-xs text-teal-950 flex items-start justify-between gap-3">
                 <div>{inferenceNotice}</div>
@@ -2310,283 +2082,406 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
             )}
 
             {view === 'challenges' && creatingNew && (
-              <div className="glass-panel rounded-2xl p-6 max-w-3xl relative overflow-hidden">
-                {thinking && <div aria-hidden="true" className="fan-card-sweep" />}
-                <div className="relative z-10">
-                  <div className="flex flex-wrap items-center justify-between gap-3 mb-3 pb-2 border-b border-white/60">
-                    <div className="text-xs font-semibold text-slate-600 underline underline-offset-4">
-                      Thread
-                    </div>
-                    {newTitle.trim() ? (
+              <div className="w-full max-w-4xl flex flex-col gap-6">
+                {intakeStage === 'pick' ? (
+                  <div className="flex flex-col items-center text-center gap-6 py-4 sm:py-6">
+                    <div className="flex flex-col items-center gap-3">
+                      <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-slate-900 text-balance">
+                        What are we thinking through today?
+                      </h1>
                       <div
-                        className="text-xs font-semibold text-teal-800 truncate max-w-sm"
-                        title={newTitle.trim()}
+                        role="group"
+                        aria-label="Thread Type"
+                        className="inline-flex items-center gap-1 p-1 rounded-xl glass-panel mt-1"
                       >
-                        {newTitle.trim()}
+                        <button
+                          type="button"
+                          aria-pressed={newKind === 'project'}
+                          onClick={() => setNewKind('project')}
+                          className={`px-4 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+                            newKind === 'project'
+                              ? 'bg-teal-700 text-white shadow-xs'
+                              : 'text-slate-700 hover:text-slate-950'
+                          }`}
+                        >
+                          Life / Project
+                        </button>
+                        <button
+                          type="button"
+                          aria-pressed={newKind === 'daily'}
+                          onClick={() => setNewKind('daily')}
+                          className={`px-4 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+                            newKind === 'daily'
+                              ? 'bg-teal-700 text-white shadow-xs'
+                              : 'text-slate-700 hover:text-slate-950'
+                          }`}
+                        >
+                          To-Do
+                        </button>
+                      </div>
+                    </div>
+
+                    {newKind === 'project' ? (
+                      <div className="w-full flex flex-col gap-3.5 text-left">
+                        <div className="fb-marquee-viewport py-2">
+                          <div className="fb-marquee-track-left">
+                            {[...LIFE_PROJECT_TEMPLATES.slice(0, 5), ...LIFE_PROJECT_TEMPLATES.slice(0, 5)].map(
+                              (tmpl, idx) => {
+                                const TemplateIcon =
+                                  tmpl.id === 'commute'
+                                    ? Navigation
+                                    : tmpl.id === 'shopping'
+                                      ? ShoppingBag
+                                      : tmpl.id === 'trips'
+                                        ? Compass
+                                        : tmpl.id === 'party'
+                                          ? PartyPopper
+                                          : Ticket;
+                                return (
+                                  <button
+                                    key={`r1-${tmpl.id}-${idx}`}
+                                    type="button"
+                                    onClick={() => {
+                                      handleSelectLifeTemplate(tmpl.id, true);
+                                      setIntakeStage('compose');
+                                    }}
+                                    className="fb-card-float w-56 shrink-0 text-left rounded-2xl glass-panel hover:bg-white/90 hover:border-teal-600/60 p-4 transition-all hover:-translate-y-1 cursor-pointer flex flex-col gap-2"
+                                  >
+                                    <div className="flex items-center gap-2">
+                                      <TemplateIcon
+                                        className="w-4 h-4 text-teal-800 shrink-0"
+                                        aria-hidden="true"
+                                      />
+                                      <span className="text-sm font-bold text-slate-900 truncate">
+                                        {tmpl.label}
+                                      </span>
+                                    </div>
+                                    <p className="text-[11px] text-slate-600 line-clamp-2 leading-relaxed">
+                                      {tmpl.description}
+                                    </p>
+                                  </button>
+                                );
+                              },
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="fb-marquee-viewport py-2">
+                          <div className="fb-marquee-track-right">
+                            {[...LIFE_PROJECT_TEMPLATES.slice(5), ...LIFE_PROJECT_TEMPLATES.slice(5)].map(
+                              (tmpl, idx) => {
+                                const TemplateIcon =
+                                  tmpl.id === 'gifts'
+                                    ? Gift
+                                    : tmpl.id === 'medicines'
+                                      ? Pill
+                                      : tmpl.id === 'grocery'
+                                        ? ShoppingCart
+                                        : tmpl.id === 'diet'
+                                          ? Utensils
+                                          : Layers;
+                                return (
+                                  <button
+                                    key={`r2-${tmpl.id}-${idx}`}
+                                    type="button"
+                                    onClick={() => {
+                                      handleSelectLifeTemplate(tmpl.id, true);
+                                      setIntakeStage('compose');
+                                    }}
+                                    className="fb-card-float w-56 shrink-0 text-left rounded-2xl glass-panel hover:bg-white/90 hover:border-teal-600/60 p-4 transition-all hover:-translate-y-1 cursor-pointer flex flex-col gap-2"
+                                  >
+                                    <div className="flex items-center gap-2">
+                                      <TemplateIcon
+                                        className="w-4 h-4 text-teal-800 shrink-0"
+                                        aria-hidden="true"
+                                      />
+                                      <span className="text-sm font-bold text-slate-900 truncate">
+                                        {tmpl.label}
+                                      </span>
+                                    </div>
+                                    <p className="text-[11px] text-slate-600 line-clamp-2 leading-relaxed">
+                                      {tmpl.description}
+                                    </p>
+                                  </button>
+                                );
+                              },
+                            )}
+                          </div>
+                        </div>
+                        <p className="text-center text-xs text-slate-500 pt-1">
+                          Hover to pause · Click any template to start
+                        </p>
                       </div>
                     ) : (
-                      <button
-                        type="button"
-                        onClick={handleLoadVaranasiChallengeSample}
-                        className="inline-flex items-center gap-1.5 text-xs font-medium text-teal-800 hover:underline cursor-pointer"
-                      >
-                        <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>Try Varanasi → Kumudipundi Example</span>
-                      </button>
+                      <div className="w-full max-w-md pt-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setNewKind('daily');
+                            setNewTemplateId('custom');
+                            setNewTitle('');
+                            setNewContext('');
+                            setIntakeStage('compose');
+                          }}
+                          className="w-full rounded-2xl glass-panel hover:bg-white/90 hover:border-teal-600/60 p-6 text-left transition-all hover:-translate-y-0.5 cursor-pointer flex flex-col gap-2"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="inline-flex items-center gap-2 text-base font-bold text-slate-900">
+                              <CheckSquare className="w-5 h-5 text-teal-800" aria-hidden="true" />
+                              <span>Standard To-Do</span>
+                            </span>
+                            <ArrowRight className="w-4 h-4 text-teal-800" aria-hidden="true" />
+                          </div>
+                          <p className="text-xs text-slate-600 leading-relaxed">
+                            Start a focused task thread and turn it cleanly into Daily Focus events.
+                          </p>
+                        </button>
+                      </div>
                     )}
                   </div>
-
-                  <h1 className="text-2xl font-bold text-slate-900 text-balance mb-1.5">
-                    What are we thinking through today?
-                  </h1>
-                  <p className="text-sm text-slate-600 mb-5">
-                    Choose <span className="font-semibold text-slate-800">Life / Project</span> to explore suggestions and real-time Gemini feeds from templates, or <span className="font-semibold text-slate-800">To-Do</span> for focused local task planning.
-                  </p>
-
-                  <form onSubmit={handleCreateChallenge} className="flex flex-col gap-4">
-                    {/* Thread Mode Selector: Life / Project vs To-Do */}
-                    <div>
-                      <div className="text-xs font-semibold text-slate-700 mb-2">
-                        Thread Mode
-                      </div>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                ) : (
+                  <div className="glass-panel rounded-2xl p-6 max-w-3xl w-full mx-auto relative overflow-hidden">
+                    {thinking && <div aria-hidden="true" className="fan-card-sweep" />}
+                    <div className="relative z-10 flex flex-col gap-4">
+                      <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-white/60">
                         <button
                           type="button"
                           disabled={thinking}
-                          onClick={() => setNewKind('project')}
-                          aria-pressed={newKind === 'project'}
-                          className={`text-left rounded-xl border p-3.5 transition-colors cursor-pointer ${
-                            newKind === 'project'
-                              ? 'border-teal-700/75 bg-teal-50/80 text-teal-950'
-                              : 'border-white/75 bg-white/50 text-slate-700 hover:bg-white/80'
-                          }`}
+                          onClick={() => setIntakeStage('pick')}
+                          className="inline-flex items-center gap-1.5 text-xs font-semibold text-teal-800 hover:underline cursor-pointer"
                         >
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-xs font-bold">Life / Project</span>
-                            <span className="text-[11px] font-medium text-teal-800 whitespace-nowrap">
-                              Explore &amp; Live Feeds
-                            </span>
-                          </div>
-                          <p className="text-[11px] text-slate-600 mt-1 leading-relaxed">
-                            Interactive ideas, product &amp; store suggestions, trip probabilities, and light to-do wrap-up (~10–20%).
-                          </p>
+                          <span>← Change template</span>
                         </button>
-
-                        <button
-                          type="button"
-                          disabled={thinking}
-                          onClick={() => setNewKind('daily')}
-                          aria-pressed={newKind === 'daily'}
-                          className={`text-left rounded-xl border p-3.5 transition-colors cursor-pointer ${
-                            newKind === 'daily'
-                              ? 'border-teal-700/75 bg-teal-50/80 text-teal-950'
-                              : 'border-white/75 bg-white/50 text-slate-700 hover:bg-white/80'
-                          }`}
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-xs font-bold">To-Do</span>
-                            <span className="text-[11px] font-medium text-slate-600 whitespace-nowrap">
-                              Task Execution
-                            </span>
-                          </div>
-                          <p className="text-[11px] text-slate-600 mt-1 leading-relaxed">
-                            Focused daily execution handled primarily by your Private LLM, converting cleanly into Daily Focus events.
-                          </p>
-                        </button>
+                        <span className="text-xs font-semibold text-slate-700">
+                          {newKind === 'daily'
+                            ? 'Standard To-Do'
+                            : `Life / Project · ${getLifeProjectTemplate(newTemplateId)?.label || 'Custom Project'}`}
+                        </span>
                       </div>
-                    </div>
 
-                    {/* Life / Project Templates Grid */}
-                    {newKind === 'project' && (
-                      <div className="rounded-2xl glass-subpanel p-3.5 flex flex-col gap-2.5">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="text-xs font-semibold text-slate-800">
-                            Life / Project Templates
-                          </span>
-                          {newTemplateId !== 'custom' && (
+                      <form onSubmit={handleCreateChallenge} className="flex flex-col gap-4">
+                        <div>
+                          <label htmlFor="ch-title" className="block text-xs font-semibold text-slate-700 mb-1.5">
+                            Goal or Thread Title
+                          </label>
+                          <input
+                            id="ch-title"
+                            type="text"
+                            required
+                            autoFocus
+                            readOnly={thinking}
+                            value={newTitle}
+                            onChange={(e) => setNewTitle(e.target.value)}
+                            placeholder={
+                              newKind === 'project'
+                                ? 'e.g., Birthday Gift & Shopping Options Under Budget'
+                                : 'e.g., Today’s Errands, Bank Follow-Up & Refill Schedule'
+                            }
+                            className="w-full rounded-xl glass-input px-3.5 py-2.5 text-sm"
+                          />
+                        </div>
+
+                        <div>
+                          <label htmlFor="ch-context" className="block text-xs font-semibold text-slate-700 mb-1.5">
+                            Describe your situation in detail
+                          </label>
+                          <div className="relative rounded-xl overflow-hidden">
+                            <textarea
+                              id="ch-context"
+                              rows={5}
+                              required
+                              readOnly={thinking}
+                              value={newContext}
+                              onChange={(e) => setNewContext(e.target.value)}
+                              placeholder={
+                                newKind === 'project'
+                                  ? 'Share budget, city/area, options you want compared, or real-world details to explore...'
+                                  : 'Explain the tasks you want sequenced, deadlines, or personal constraints to work around...'
+                              }
+                              className="w-full rounded-xl glass-input px-3.5 py-2.5 text-sm block"
+                            />
+                            {thinking && <div aria-hidden="true" className="fan-box-sweep" />}
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center justify-end gap-3">
+                          {thinking && (
                             <button
                               type="button"
-                              disabled={thinking}
-                              onClick={() => handleSelectLifeTemplate(newTemplateId, true)}
-                              className="text-[11px] font-semibold text-teal-800 hover:underline cursor-pointer whitespace-nowrap"
+                              onClick={handlePauseLocalLlm}
+                              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-amber-950 bg-amber-50/90 hover:bg-amber-100 border border-amber-300/80 rounded-lg cursor-pointer whitespace-nowrap"
                             >
-                              Reset template starter fields
+                              <Pause className="w-3.5 h-3.5" aria-hidden="true" />
+                              <span>Pause</span>
                             </button>
                           )}
+                          <button
+                            type="submit"
+                            disabled={thinking}
+                            className="inline-flex items-center gap-2 px-5 py-2.5 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-50 rounded-lg transition-colors cursor-pointer"
+                          >
+                            <span className="tabular-nums">{thinking ? thinkingLabel : 'Reason it'}</span>
+                            <ArrowRight className="w-4 h-4" aria-hidden="true" />
+                          </button>
                         </div>
-                        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2">
-                          {LIFE_PROJECT_TEMPLATES.map((tmpl) => {
-                            const selected = newTemplateId === tmpl.id;
-                            const TemplateIcon =
-                              tmpl.id === 'commute'
-                                ? Navigation
-                                : tmpl.id === 'shopping'
-                                  ? ShoppingBag
-                                  : tmpl.id === 'trips'
-                                    ? Compass
-                                    : tmpl.id === 'party'
-                                      ? PartyPopper
-                                      : tmpl.id === 'outing'
-                                        ? Ticket
-                                        : tmpl.id === 'gifts'
-                                          ? Gift
-                                          : tmpl.id === 'medicines'
-                                            ? Pill
-                                            : tmpl.id === 'grocery'
-                                              ? ShoppingCart
-                                              : tmpl.id === 'diet'
-                                                ? Utensils
-                                                : Layers;
-                            return (
-                              <button
-                                key={tmpl.id}
-                                type="button"
-                                disabled={thinking}
-                                onClick={() => handleSelectLifeTemplate(tmpl.id)}
-                                aria-pressed={selected}
-                                className={`text-left rounded-xl border px-3 py-2.5 transition-colors cursor-pointer ${
-                                  selected
-                                    ? 'border-teal-700/75 bg-teal-50/90 text-teal-950'
-                                    : 'border-white/75 bg-white/55 text-slate-700 hover:bg-white/85'
-                                }`}
-                              >
-                                <div className="flex items-center gap-1.5">
-                                  <TemplateIcon
-                                    className={`w-3.5 h-3.5 shrink-0 ${
-                                      selected ? 'text-teal-800' : 'text-slate-600'
-                                    }`}
-                                    aria-hidden="true"
-                                  />
-                                  <span className="text-xs font-semibold truncate">{tmpl.label}</span>
-                                </div>
-                                <div className="text-[11px] text-slate-500 mt-0.5 truncate">
-                                  {tmpl.shortTag}
-                                </div>
-                              </button>
-                            );
-                          })}
-                        </div>
-                        {(() => {
-                          const activeTemplate = getLifeProjectTemplate(newTemplateId);
-                          return activeTemplate ? (
-                            <div className="text-[11px] text-slate-600 leading-relaxed pt-0.5">
-                              <span className="font-semibold text-slate-800">
-                                {activeTemplate.label}:
-                              </span>{' '}
-                              {activeTemplate.description}
-                            </div>
-                          ) : null;
-                        })()}
-                      </div>
-                    )}
-
-                    <div>
-                      <label htmlFor="ch-title" className="block text-xs font-semibold text-slate-700 mb-1.5">
-                        Goal or Thread Title
-                      </label>
-                      <input
-                        id="ch-title"
-                        type="text"
-                        required
-                        readOnly={thinking}
-                        value={newTitle}
-                        onChange={(e) => setNewTitle(e.target.value)}
-                        placeholder={
-                          newKind === 'project'
-                            ? 'e.g., Birthday Gift & Shopping Options Under Budget'
-                            : 'e.g., Today’s Errands, Bank Follow-Up & Refill Schedule'
-                        }
-                        className="w-full rounded-xl glass-input px-3.5 py-2.5 text-sm"
-                      />
+                        {pausedNotice && (
+                          <div className="rounded-xl bg-amber-50/80 border border-amber-200/80 px-3.5 py-2 text-xs font-medium text-amber-950 flex items-center justify-between gap-2">
+                            <span>{pausedNotice}</span>
+                            <button
+                              type="button"
+                              onClick={() => setPausedNotice(null)}
+                              aria-label="Dismiss paused notice"
+                              className="p-0.5 text-amber-800 hover:text-amber-950 cursor-pointer"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        )}
+                      </form>
                     </div>
-
-                    <div>
-                      <label htmlFor="ch-context" className="block text-xs font-semibold text-slate-700 mb-1.5">
-                        Describe your situation in detail
-                      </label>
-                      <div className="relative rounded-xl overflow-hidden">
-                        <textarea
-                          id="ch-context"
-                          rows={4}
-                          required
-                          readOnly={thinking}
-                          value={newContext}
-                          onChange={(e) => setNewContext(e.target.value)}
-                          placeholder={
-                            newKind === 'project'
-                              ? 'Share budget, city/area, options you want compared, or real-world details to explore...'
-                              : 'Explain the tasks you want sequenced, deadlines, or personal constraints to work around...'
-                          }
-                          className="w-full rounded-xl glass-input px-3.5 py-2.5 text-sm block"
-                        />
-                        {thinking && <div aria-hidden="true" className="fan-box-sweep" />}
-                      </div>
-                    </div>
-
-                    <div className="flex flex-wrap items-center justify-end gap-3">
-                      {payload.challenges.length > 0 && !thinking && (
-                        <button
-                          type="button"
-                          onClick={() => setCreatingNew(false)}
-                          className="px-4 py-2 text-xs font-medium text-slate-600 hover:text-slate-900 cursor-pointer"
-                        >
-                          Cancel
-                        </button>
-                      )}
-                      {thinking && (
-                        <button
-                          type="button"
-                          onClick={handlePauseLocalLlm}
-                          className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-amber-950 bg-amber-50/90 hover:bg-amber-100 border border-amber-300/80 rounded-lg cursor-pointer whitespace-nowrap"
-                        >
-                          <Pause className="w-3.5 h-3.5" aria-hidden="true" />
-                          <span>Pause</span>
-                        </button>
-                      )}
-                      <button
-                        type="submit"
-                        disabled={thinking}
-                        className="inline-flex items-center gap-2 px-5 py-2.5 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-50 rounded-lg transition-colors cursor-pointer"
-                      >
-                        <span className="tabular-nums">{thinking ? thinkingLabel : 'Reason it'}</span>
-                        <ArrowRight className="w-4 h-4" aria-hidden="true" />
-                      </button>
-                    </div>
-                    {pausedNotice && (
-                      <div className="rounded-xl bg-amber-50/80 border border-amber-200/80 px-3.5 py-2 text-xs font-medium text-amber-950 flex items-center justify-between gap-2">
-                        <span>{pausedNotice}</span>
-                        <button
-                          type="button"
-                          onClick={() => setPausedNotice(null)}
-                          aria-label="Dismiss paused notice"
-                          className="p-0.5 text-amber-800 hover:text-amber-950 cursor-pointer"
-                        >
-                          <X className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    )}
-                  </form>
-                </div>
+                  </div>
+                )}
               </div>
             )}
 
             {view === 'challenges' && !creatingNew && !activeChallenge && (
-              <div className="glass-panel rounded-2xl p-8 max-w-3xl text-center flex flex-col items-center gap-3">
-                <Lock className="w-6 h-6 text-teal-800" aria-hidden="true" />
-                <h1 className="text-lg font-bold text-slate-900">
-                  Fresh Breath of {ownerName}
-                </h1>
-                <p className="text-xs text-slate-600 max-w-md leading-relaxed">
-                  Your saved threads are stored encrypted inside your profile vault on the left. Click any encrypted thread and enter your 6-digit Authenticator code to view what was discussed, or start a new thread.
-                </p>
-                <button
-                  type="button"
-                  onClick={() => setCreatingNew(true)}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-lg cursor-pointer"
-                >
-                  <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>New Thread</span>
-                </button>
+              <div className="w-full max-w-4xl flex flex-col gap-5">
+                <div className="glass-panel rounded-2xl p-6 flex flex-wrap items-center justify-between gap-4">
+                  <div>
+                    <h1 className="text-xl font-bold text-slate-900">
+                      Saved &amp; Resolved Threads ({payload.challenges.length})
+                    </h1>
+                    <p className="text-xs text-slate-600 mt-1">
+                      All stored threads stay encrypted until unlocked with your Authenticator code.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {payload.challenges.some((c) => !lockedThreadIds.includes(c.id)) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setLockedThreadIds(payload.challenges.map((c) => c.id));
+                          setThreadUnlockCode('');
+                          setThreadUnlockError(null);
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 glass-subpanel hover:bg-white/85 rounded-lg cursor-pointer"
+                      >
+                        <Lock className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>Lock all</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCreatingNew(true);
+                        setIntakeStage('pick');
+                        setNewKind('project');
+                      }}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-lg cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>New Thread</span>
+                    </button>
+                  </div>
+                </div>
+
+                {payload.challenges.length === 0 ? (
+                  <div className="glass-panel rounded-2xl p-10 text-center flex flex-col items-center gap-3">
+                    <p className="text-sm font-semibold text-slate-800">No threads saved yet</p>
+                    <p className="text-xs text-slate-600 max-w-sm">
+                      Start a new Life / Project or To-Do thread and it will appear here once created.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                    {payload.challenges.map((ch, idx) => {
+                      const isLocked = lockedThreadIds.includes(ch.id);
+                      const isConfirmingDelete = confirmDeleteThreadId === ch.id;
+                      const isDeleting = deletingThreadId === ch.id;
+                      const displayTitle = isLocked
+                        ? `Encrypted Thread #${String(idx + 1).padStart(2, '0')}`
+                        : ch.title;
+
+                      return (
+                        <div
+                          key={ch.id}
+                          className="glass-panel rounded-2xl p-4 flex flex-col justify-between gap-3 hover:bg-white/80 transition-colors"
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setActiveChallengeId(ch.id);
+                                setResolvedLockerOpen(false);
+                                setThreadUnlockCode('');
+                                setThreadUnlockError(null);
+                                setConfirmDeleteThreadId(null);
+                                setPausedNotice(null);
+                                setError(null);
+                              }}
+                              className="flex-1 min-w-0 text-left cursor-pointer"
+                            >
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                {isLocked && (
+                                  <Lock className="w-3.5 h-3.5 text-amber-700 shrink-0" aria-hidden="true" />
+                                )}
+                                <span className="text-sm font-bold text-slate-900 truncate">
+                                  {displayTitle}
+                                </span>
+                              </div>
+                              <div className="text-[11px] text-slate-600 mt-1">
+                                {isLocked
+                                  ? `Authenticator code required · ${new Date(ch.updatedAt).toLocaleDateString()}`
+                                  : `${
+                                      ch.kind === 'daily'
+                                        ? 'To-Do'
+                                        : ch.templateLabel
+                                          ? `Life / Project · ${ch.templateLabel}`
+                                          : 'Life / Project'
+                                    } · ${ch.bubbles.filter((b) => b.resolved).length} resolved · ${
+                                      ch.isLive === false ? 'Resolved / Live Off' : 'Live'
+                                    }`}
+                              </div>
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteThreadId(isConfirmingDelete ? null : ch.id)}
+                              aria-label={`Delete ${displayTitle}`}
+                              className="p-1.5 rounded-md text-slate-400 hover:text-red-700 hover:bg-red-50 transition-colors shrink-0 cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                            </button>
+                          </div>
+
+                          {isConfirmingDelete && (
+                            <div className="px-3 py-2 rounded-xl bg-red-50/85 border border-red-200/80 flex items-center justify-between gap-2 text-[11px]">
+                              <span className="text-red-900 font-medium">Delete thread?</span>
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <button
+                                  type="button"
+                                  disabled={isDeleting}
+                                  onClick={() => setConfirmDeleteThreadId(null)}
+                                  className="px-2 py-0.5 text-slate-700 bg-white/85 rounded cursor-pointer"
+                                >
+                                  Cancel
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isDeleting}
+                                  onClick={() => void handleDeleteThread(ch.id)}
+                                  className="px-2 py-0.5 font-semibold text-white bg-red-700 hover:bg-red-800 disabled:opacity-50 rounded cursor-pointer"
+                                >
+                                  {isDeleting ? 'Deleting...' : 'Delete'}
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             )}
 
@@ -2672,7 +2567,16 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
             )}
 
             {view === 'challenges' && !creatingNew && activeChallenge && !isActiveThreadLocked && (
-              <div className="flex flex-col gap-5 max-w-4xl">
+              <div className="flex flex-col gap-5 max-w-4xl w-full">
+                <div className="flex items-center justify-start">
+                  <button
+                    type="button"
+                    onClick={() => setActiveChallengeId(null)}
+                    className="text-xs font-semibold text-teal-800 hover:underline cursor-pointer"
+                  >
+                    ← Back to Threads
+                  </button>
+                </div>
                 {/* Active Thread Header */}
                 <div className="glass-panel rounded-2xl p-6">
                   <div className="flex flex-wrap items-start justify-between gap-4">
@@ -5933,20 +5837,6 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
         />
       )}
 
-      {/* Authenticator Sensitive Mode Unlock Modal */}
-      {showSensitiveUnlockModal && (
-        <SensitiveModeUnlockModal
-          token={token}
-          totpEnabled={totpEnabled}
-          onTotpEnrolled={onTotpEnrolled}
-          onUnlocked={() => {
-            setOperatingMode('sensitive');
-            setShowSensitiveUnlockModal(false);
-          }}
-          onClose={() => setShowSensitiveUnlockModal(false)}
-        />
-      )}
-
       {/* Bottom-Left Corner Escalations Audit Trigger */}
       <button
         type="button"
@@ -5964,6 +5854,55 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
         <History className="w-3.5 h-3.5 text-teal-800 shrink-0" aria-hidden="true" />
         <span>Escalations</span>
       </button>
+
+      {/* Bottom-Right Corner 8-Day Pending Inferred Profile Alert */}
+      {isPendingAlertDue && view !== 'settings' && (
+        <aside
+          aria-live="polite"
+          aria-label="Pending inferred profile updates"
+          className="fixed bottom-4 right-4 z-40 w-80 max-w-[calc(100vw-2rem)] rounded-2xl bg-amber-50/95 backdrop-blur-md border border-amber-300/90 shadow-[0_14px_32px_-12px_rgba(180,83,9,0.28)] p-4 flex flex-col gap-2.5"
+        >
+          <div className="flex items-start gap-2">
+            <Sparkles className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" aria-hidden="true" />
+            <div className="min-w-0">
+              <div className="text-xs font-bold text-amber-950">
+                Pending profile inference ({oldestPendingDays} days)
+              </div>
+              <p className="text-[11px] text-amber-900/90 mt-0.5 leading-relaxed">
+                {inferablePendingQueue.length} item(s) waiting to merge into your Inferred Profile. Merge or discard in Settings?
+              </p>
+            </div>
+          </div>
+
+          <ul className="rounded-xl bg-white/75 border border-amber-200/80 px-3 py-2 flex flex-col gap-1.5 text-[11px] text-slate-800">
+            {inferablePendingQueue.slice(0, 3).map((item) => (
+              <li key={item.id} className="truncate">
+                <span className="font-semibold text-slate-900">
+                  {item.threadTitle || formatPendingSourceLabel(item.source)}:
+                </span>{' '}
+                <span className="text-slate-600">{summarizePendingPrompt(item, 56)}</span>
+              </li>
+            ))}
+            {inferablePendingQueue.length > 3 && (
+              <li className="text-[10px] font-medium text-amber-800">
+                +{inferablePendingQueue.length - 3} more pending update(s)
+              </li>
+            )}
+          </ul>
+
+          <button
+            type="button"
+            onClick={() => {
+              navigateToView('settings');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-amber-700 hover:bg-amber-800 text-white text-xs font-semibold transition-colors cursor-pointer"
+          >
+            <Settings className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <span>Merge or Discard in Settings</span>
+          </button>
+        </aside>
+      )}
 
       {/* Dedicated Escalations Audit Window (Modal) */}
       {showEscalationsModal && (() => {

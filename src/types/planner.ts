@@ -31,6 +31,14 @@ export interface AppliedOptionCard {
   title: string;
   tierLabel?: string;
   isRecommended?: boolean;
+  imageUrl?: string;
+  location?: string;
+  hours?: string;
+  contact?: string;
+  howToApproach?: string;
+  highlight?: string;
+  bestTime?: string;
+  offer?: string;
   metrics?: string[];
   summary: string;
   details: string[];

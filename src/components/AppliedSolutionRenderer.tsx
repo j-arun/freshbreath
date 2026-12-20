@@ -1,15 +1,22 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
+  CalendarClock,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  Clock,
   ExternalLink,
   FileText,
   Globe,
   Hourglass,
+  MapPin,
+  Navigation,
+  Phone,
   Sparkles,
   Square,
+  Star,
+  Tag,
   Volume2,
 } from 'lucide-react';
 import { AppliedEscalationView, GroundingLink } from '../types/planner';
@@ -175,6 +182,56 @@ function getHostname(uri: string): string {
     return uri;
   }
 }
+
+function isSafeHttpUrl(uri?: string): string | null {
+  if (!uri || !uri.trim()) return null;
+  try {
+    const parsed = new URL(uri.trim());
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
+    const host = parsed.hostname.toLowerCase();
+    if (
+      host === 'localhost' ||
+      host === '127.0.0.1' ||
+      host === '::1' ||
+      host.startsWith('10.') ||
+      host.startsWith('192.168.') ||
+      host.startsWith('169.254.') ||
+      /^172\.(1[6-9]|2\d|3[0-1])\./.test(host) ||
+      host.endsWith('.local') ||
+      host.endsWith('.internal')
+    ) {
+      return null;
+    }
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
+const SafeOptionCardImage: React.FC<{ src?: string; alt: string }> = ({ src, alt }) => {
+  const [failed, setFailed] = useState(false);
+  const safeSrc = useMemo(() => isSafeHttpUrl(src), [src]);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [safeSrc]);
+
+  if (!safeSrc || failed) return null;
+
+  return (
+    <div className="overflow-hidden rounded-lg border border-slate-200/80 bg-slate-100/70 aspect-[16/9]">
+      <img
+        src={safeSrc}
+        alt={alt}
+        loading="lazy"
+        decoding="async"
+        referrerPolicy="no-referrer"
+        onError={() => setFailed(true)}
+        className="w-full h-full object-cover"
+      />
+    </div>
+  );
+};
 
 /**
  * Safely renders inline Markdown (**bold**, `code`, [label](https://...), and bare https://... URLs)
@@ -519,6 +576,10 @@ export const AppliedSolutionRenderer: React.FC<AppliedSolutionRendererProps> = (
                   }`}
                 >
                   <div className="flex flex-col gap-2.5">
+                    {card.imageUrl && (
+                      <SafeOptionCardImage src={card.imageUrl} alt={card.title} />
+                    )}
+
                     <div className="flex flex-wrap items-start justify-between gap-2">
                       <div>
                         {card.tierLabel && (
@@ -547,6 +608,79 @@ export const AppliedSolutionRenderer: React.FC<AppliedSolutionRendererProps> = (
                             {metric}
                           </span>
                         ))}
+                      </div>
+                    )}
+
+                    {(card.highlight || card.offer || card.bestTime) && (
+                      <div className="flex flex-col gap-1.5 rounded-lg bg-amber-50/75 border border-amber-200/75 px-3 py-2 text-[11px] text-slate-800">
+                        {card.highlight && (
+                          <div className="flex items-start gap-1.5 leading-relaxed">
+                            <Star className="w-3.5 h-3.5 text-amber-700 shrink-0 mt-0.5" aria-hidden="true" />
+                            <span>
+                              <strong className="font-semibold text-amber-950">Best about it: </strong>
+                              {renderInlineRichText(card.highlight)}
+                            </span>
+                          </div>
+                        )}
+                        {card.bestTime && (
+                          <div className="flex items-start gap-1.5 leading-relaxed">
+                            <CalendarClock className="w-3.5 h-3.5 text-teal-700 shrink-0 mt-0.5" aria-hidden="true" />
+                            <span>
+                              <strong className="font-semibold text-slate-900">Best time: </strong>
+                              {renderInlineRichText(card.bestTime)}
+                            </span>
+                          </div>
+                        )}
+                        {card.offer && (
+                          <div className="flex items-start gap-1.5 leading-relaxed">
+                            <Tag className="w-3.5 h-3.5 text-emerald-700 shrink-0 mt-0.5" aria-hidden="true" />
+                            <span>
+                              <strong className="font-semibold text-emerald-950">Offer: </strong>
+                              {renderInlineRichText(card.offer)}
+                            </span>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {(card.location || card.hours || card.contact || card.howToApproach) && (
+                      <div className="flex flex-col gap-1.5 rounded-lg bg-slate-50/90 border border-slate-200/80 px-3 py-2 text-[11px] text-slate-700">
+                        {card.location && (
+                          <div className="flex items-start gap-1.5 leading-relaxed">
+                            <MapPin className="w-3.5 h-3.5 text-teal-700 shrink-0 mt-0.5" aria-hidden="true" />
+                            <span>
+                              <strong className="font-semibold text-slate-900">Location: </strong>
+                              {renderInlineRichText(card.location)}
+                            </span>
+                          </div>
+                        )}
+                        {card.hours && (
+                          <div className="flex items-start gap-1.5 leading-relaxed">
+                            <Clock className="w-3.5 h-3.5 text-teal-700 shrink-0 mt-0.5" aria-hidden="true" />
+                            <span>
+                              <strong className="font-semibold text-slate-900">Hours: </strong>
+                              {renderInlineRichText(card.hours)}
+                            </span>
+                          </div>
+                        )}
+                        {card.contact && (
+                          <div className="flex items-start gap-1.5 leading-relaxed">
+                            <Phone className="w-3.5 h-3.5 text-teal-700 shrink-0 mt-0.5" aria-hidden="true" />
+                            <span>
+                              <strong className="font-semibold text-slate-900">Contact / WhatsApp: </strong>
+                              {renderInlineRichText(card.contact)}
+                            </span>
+                          </div>
+                        )}
+                        {card.howToApproach && (
+                          <div className="flex items-start gap-1.5 leading-relaxed">
+                            <Navigation className="w-3.5 h-3.5 text-teal-700 shrink-0 mt-0.5" aria-hidden="true" />
+                            <span>
+                              <strong className="font-semibold text-slate-900">How to approach: </strong>
+                              {renderInlineRichText(card.howToApproach)}
+                            </span>
+                          </div>
+                        )}
                       </div>
                     )}
 

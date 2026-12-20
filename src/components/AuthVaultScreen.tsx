@@ -213,14 +213,6 @@ export const AuthVaultScreen: React.FC<AuthVaultScreenProps> = ({
             Fresh Breath
           </span>
           <div className="flex items-center gap-2.5">
-            <button
-              type="button"
-              onClick={() => setShowGuide(true)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-teal-900 glass-subpanel hover:bg-white/85 rounded-xl transition-colors whitespace-nowrap cursor-pointer"
-            >
-              <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Setup Guide</span>
-            </button>
             <div className="flex items-center gap-1 p-1 glass-subpanel rounded-xl">
               <button
                 type="button"
@@ -252,6 +244,14 @@ export const AuthVaultScreen: React.FC<AuthVaultScreenProps> = ({
                 First-Time Setup
               </button>
             </div>
+            <button
+              type="button"
+              onClick={() => setShowGuide(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-teal-900 glass-subpanel hover:bg-white/85 rounded-xl transition-colors whitespace-nowrap cursor-pointer"
+            >
+              <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Setup Guide</span>
+            </button>
           </div>
         </div>
       </header>
@@ -511,15 +511,15 @@ export const AuthVaultScreen: React.FC<AuthVaultScreenProps> = ({
                   >
                     <button
                       type="button"
-                      aria-pressed={appMode === 'prod'}
-                      onClick={() => onChangeAppMode('prod')}
+                      aria-pressed={appMode === 'test'}
+                      onClick={() => onChangeAppMode('test')}
                       className={`px-3 py-1 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
-                        appMode === 'prod'
-                          ? 'bg-rose-700 text-white shadow-xs'
+                        appMode === 'test'
+                          ? 'bg-amber-700 text-white shadow-xs'
                           : 'text-slate-600 hover:text-slate-900'
                       }`}
                     >
-                      Prod
+                      Test
                     </button>
                     <button
                       type="button"
@@ -535,15 +535,15 @@ export const AuthVaultScreen: React.FC<AuthVaultScreenProps> = ({
                     </button>
                     <button
                       type="button"
-                      aria-pressed={appMode === 'test'}
-                      onClick={() => onChangeAppMode('test')}
+                      aria-pressed={appMode === 'prod'}
+                      onClick={() => onChangeAppMode('prod')}
                       className={`px-3 py-1 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
-                        appMode === 'test'
-                          ? 'bg-amber-700 text-white shadow-xs'
+                        appMode === 'prod'
+                          ? 'bg-rose-700 text-white shadow-xs'
                           : 'text-slate-600 hover:text-slate-900'
                       }`}
                     >
-                      Test
+                      Prod
                     </button>
                   </div>
                 </div>
