@@ -244,17 +244,39 @@ const TRIPS_FIELDS: BuilderFieldDef[] = [
     defaultValue: 'moderate',
   },
   {
+    key: 'maxNightlyBudget',
+    label: 'Stay Budget / Night (optional)',
+    kind: 'text',
+    placeholder: 'e.g., ₹3,500–₹6,000 / night',
+    defaultValue: '',
+  },
+  {
+    key: 'stayTypes',
+    label: 'Stay Types to Price',
+    kind: 'chips',
+    fullWidth: true,
+    options: [
+      { id: 'budget_stay', label: 'Budget stays / hostels' },
+      { id: 'apartments', label: 'Serviced apartments / homestays' },
+      { id: 'hotels', label: 'Mid-range hotels' },
+      { id: 'resorts', label: 'Resorts' },
+    ],
+    defaultValue: ['budget_stay', 'apartments', 'hotels', 'resorts'],
+  },
+  {
     key: 'priorities',
     label: 'Focus Areas',
     kind: 'chips',
     fullWidth: true,
     options: [
+      { id: 'live_alerts', label: 'New restrictions & e-passes' },
+      { id: 'transit', label: 'Transit fares (cab/bus/train)' },
+      { id: 'stays', label: 'Stay ranges & market reality' },
       { id: 'weather', label: 'Weather & crowd odds' },
-      { id: 'stays', label: 'Stay neighborhoods' },
-      { id: 'transit', label: 'Transit comparisons' },
+      { id: 'food', label: 'Food & dining watch-outs' },
       { id: 'backup', label: 'Rain / delay backup' },
     ],
-    defaultValue: ['weather', 'stays', 'transit'],
+    defaultValue: ['live_alerts', 'transit', 'stays', 'weather', 'food'],
   },
   {
     key: 'note',
@@ -813,12 +835,20 @@ export const LIFE_PROJECT_BUILDERS: Record<
       const count = getNum(v, 'groupCount', 2);
       const pace = labelFor(TRIPS_FIELDS, 'pace', getStr(v, 'pace')).toLowerCase();
       const budget = labelFor(TRIPS_FIELDS, 'budgetTier', getStr(v, 'budgetTier')).toLowerCase();
+      const nightlyBudget = getStr(v, 'maxNightlyBudget');
+      const stayTypes = labelsFor(TRIPS_FIELDS, 'stayTypes', getArr(v, 'stayTypes'));
       const priorities = labelsFor(TRIPS_FIELDS, 'priorities', getArr(v, 'priorities'));
       const note = getStr(v, 'note');
+      const checkedOn = new Date().toLocaleDateString('en-US', {
+        month: 'long',
+        day: 'numeric',
+        year: 'numeric',
+      });
       return [
-        `I am planning a ${days}-day trip from ${origin} to ${dest}${start ? ` starting ${start}` : ''} for ${count} ${count === 1 ? 'traveler' : 'travelers'}.`,
-        `Preferred pace is ${pace} with a ${budget} spend tier.`,
-        priorities.length > 0 ? `Please cover: ${priorities.join(', ')}.` : '',
+        `I am planning a ${days}-day trip from ${origin} to ${dest}${start ? ` starting ${start}` : ''} for ${count} ${count === 1 ? 'traveler' : 'travelers'} (real-time check as of ${checkedOn}).`,
+        `Preferred pace is ${pace} with a ${budget} spend tier${nightlyBudget ? ` and target stay budget around ${nightlyBudget}` : ''}.`,
+        stayTypes.length > 0 ? `Compare approximate nightly rates for: ${stayTypes.join(', ')}.` : '',
+        priorities.length > 0 ? `Must cover: ${priorities.join(', ')}.` : '',
         note ? `Additional preference: ${note.replace(/\.$/, '')}.` : '',
       ]
         .filter(Boolean)
@@ -828,23 +858,46 @@ export const LIFE_PROJECT_BUILDERS: Record<
       {
         id: 'full_reality',
         label: 'Full Reality Check',
-        shortHint: 'Transit · Weather/odds · Stays · Day flow',
+        shortHint: 'Fares · Stay market · Live passes · Weather & food · Reads',
         buildPrompt: (n) =>
-          `${n}\n\nProvide: (1) best transit modes with timings, reliability, and official booking URLs, (2) realistic seasonal weather, road, and crowd odds, (3) 2–3 well-located stay areas with public URLs, location notes, and public contacts if listed, (4) a smooth day-by-day flow with opening/closing hours, approach tips, and best visit windows, plus (5) contingencies and genuine public image URLs where available.`,
+          `${n}
+
+Include every section below as its own === CARD: ... === block with concrete numbers and live web checks:
+1) LIVE ALERTS & PASSES (TAG: Live Alert): Check the latest real-time updates (including rules added in the last few days/weeks) for the destination and every suggested site—mandatory e-passes, vehicle/entry permits, timed slot bookings, road closures, maintenance, festivals, strikes, or new local restrictions on these travel dates. Clearly state if a pass must be carried/booked in advance with its official portal URL.
+2) TRANSIT & APPROXIMATE PRICES (separate card per viable mode—cab, bus, train, flight, self-drive): Attach an approximate fare range (per person AND group total when relevant), duration, reliability, weekend surge note, and official booking URL to every single option.
+3) STAY AREAS & MARKET REALITY (separate card per recommended area): Give approximate nightly rent/price ranges (low to high) for budget stays/hostels, serviced apartments/homestays, mid-range hotels, and resorts. Explicitly compare what my budget tier can realistically afford vs. what the area is actually charging right now (floor, ceiling, peak spikes), with public links/contacts if verified.
+4) DAY-BY-DAY FLOW: Smooth itinerary with opening/closing hours, approximate entry/activity costs, crowd-avoidance windows, and travel buffers.
+5) WEATHER & FOOD REALITY: Expected weather/conditions and packing cues for those exact dates, plus local food availability, typical meal cost ranges, water/hygiene notes, and early closing times.
+6) WATCH-OUTS: Practical ground warnings (cash-only stretches, weak mobile signal, steep/rough roads, parking rules, local scams).
+7) ADDITIONAL READS (TAG: Reads): End with ONLY verified, official, trusted HTTPS links (e.g., government/e-pass portals, official tourism boards, transit operators, reputable major news outlets). Never append untrusted blogs, shortened links, affiliate URLs, or guessed URLs—omit the link if unsure.`,
       },
       {
         id: 'transit_stays',
-        label: 'Transit & Stays First',
-        shortHint: 'Best connections & well-connected areas',
+        label: 'Fares, Stays & Passes',
+        shortHint: 'Transit prices · Apartments vs resorts · Live pass check',
         buildPrompt: (n) =>
-          `${n}\n\nPrioritize the smartest door-to-door transit combinations (reliability, timings, fares, official URLs) and compare the top 2–3 stay neighborhoods for convenience, safety, and local access—with a simple backup option.`,
+          `${n}
+
+Focus on actionable pricing and live rules using separate === CARD: ... === blocks:
+1) LIVE ALERTS & PASSES (TAG: Live Alert): Check recent changes (last few days/weeks) for mandatory e-passes, permits, entry restrictions, or road closures affecting the travel dates, with official HTTPS portal links only if verified.
+2) TRANSIT OPTIONS WITH PRICES: Compare cab, bus, train, flight, and self-drive options—include approximate fare range, travel time, reliability, and official HTTPS booking URL for EVERY option (omit if unverified).
+3) STAY & RENT COMPARISON: For the top 2–3 areas, list approximate nightly rates (low–high) across budget stays, serviced apartments/homestays, mid-range hotels, and resorts. Explicitly explain what fits my budget vs. what is actually happening in the local market right now.
+4) WEATHER, FOOD & WATCH-OUTS: Brief snapshot of expected weather, typical meal prices, key cautions, and backup options.
+5) ADDITIONAL READS (TAG: Reads): End with ONLY verified official/trusted HTTPS portals and major-outlet advisories (never untrusted blogs, shorteners, affiliate links, or fabricated URLs).`,
       },
       {
         id: 'relaxed_flow',
         label: 'Unhurried Day Flow',
-        shortHint: 'Low-fatigue schedule with clear buffers',
+        shortHint: 'Low-fatigue schedule · Costs · Live restrictions & weather',
         buildPrompt: (n) =>
-          `${n}\n\nDesign a calm, low-fatigue day-by-day itinerary with realistic travel buffers, opening/closing hours, crowd-avoidance windows, meal pauses, and easy indoor or rain backups.`,
+          `${n}
+
+Design a calm, low-fatigue day-by-day plan using separate === CARD: ... === blocks:
+- LIVE ALERTS & PASSES (TAG: Live Alert): Verify any newly introduced e-passes, timed entries, closures, or restrictions for these dates.
+- TRANSIT & STAY COST SNAPSHOT: Approximate fares for each recommended transit mode (cab/bus/train) and nightly stay ranges across apartments, budget stays, hotels, and resorts—comparing affordability vs. current market rates.
+- DAY-BY-DAY FLOW: Realistic buffers, opening/closing hours, approximate entry fees, quiet visit windows, and meal breaks with typical meal cost.
+- WEATHER, FOOD & WATCH-OUTS: Dates-specific weather, food/water tips, rain/delay indoor swaps, and ground cautions.
+- ADDITIONAL READS (TAG: Reads): End with ONLY verified official/trusted HTTPS pass portals, advisories, and major-outlet reads (never untrusted, shortened, affiliate, or fabricated URLs).`,
       },
     ],
   },

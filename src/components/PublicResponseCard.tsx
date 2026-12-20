@@ -1,24 +1,30 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  BookOpen,
   Brain,
   Check,
   Clock,
+  CloudSun,
   Copy,
   ExternalLink,
   FileText,
+  Home,
   Layers,
   MapPin,
   Pause,
   Phone,
+  ShieldAlert,
   ShieldCheck,
   Sparkles,
   Tag,
+  Utensils,
   Wallet,
   Zap,
 } from 'lucide-react';
 import { EscalationRecord, LifeProjectTemplateId } from '../types/planner';
 import { formatProviderDisplayName } from '../utils/outboundProviders';
+import { evaluateUrlTrust } from '../utils/urlTrust';
 import { formatElapsedDuration, useElapsedSeconds } from '../utils/useElapsedTimer';
 
 interface QuickMetric {
@@ -38,7 +44,7 @@ interface QuickCard {
   bullets: string[];
   paragraphs: string[];
   tables: QuickTable[];
-  links: Array<{ label: string; uri: string }>;
+  links: Array<{ label: string; uri: string; official?: boolean }>;
 }
 
 interface ParsedQuickRead {
@@ -78,29 +84,65 @@ const KNOWN_METRIC_KEYS = new Set([
   'TIER',
   'WHEN',
   'BEST TIME',
+  'PASS',
+  'PERMIT',
+  'ALERT',
+  'RESTRICTION',
+  'RESTRICTIONS',
+  'ENTRY FEE',
+  'WEATHER',
+  'FOOD',
+  'MEALS',
+  'MEAL COST',
+  'STAY RANGE',
+  'MARKET',
+  'MARKET RANGE',
+  'RENT',
+  'APARTMENT',
+  'APARTMENTS',
+  'HOMESTAY',
+  'HOTEL',
+  'RESORT',
+  'RESORTS',
+  'BUDGET STAY',
+  'HOSTEL',
+  'CAB',
+  'BUS',
+  'TRAIN',
+  'FLIGHT',
+  'SELF-DRIVE',
+  'READS',
 ]);
 
-function extractLinksFromText(raw: string): Array<{ label: string; uri: string }> {
-  const out: Array<{ label: string; uri: string }> = [];
+function extractLinksFromText(
+  raw: string,
+): Array<{ label: string; uri: string; official: boolean }> {
+  const out: Array<{ label: string; uri: string; official: boolean }> = [];
   const seen = new Set<string>();
   const mdRegex = /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g;
   for (const m of raw.matchAll(mdRegex)) {
-    const uri = m[2].replace(/[.,;!?]+$/, '');
-    if (!seen.has(uri)) {
-      seen.add(uri);
-      out.push({ label: m[1].trim() || uri, uri });
+    const check = evaluateUrlTrust(m[2]);
+    if (!check.trusted || !check.href) continue;
+    if (!seen.has(check.href)) {
+      seen.add(check.href);
+      out.push({
+        label: m[1].trim() || check.hostname || 'Official Link',
+        uri: check.href,
+        official: check.level === 'official',
+      });
     }
   }
   const urlRegex = /https?:\/\/[^\s<>"')\]]+/g;
   for (const m of raw.matchAll(urlRegex)) {
-    const uri = m[0].replace(/[.,;!?]+$/, '');
-    if (!seen.has(uri)) {
-      seen.add(uri);
-      try {
-        out.push({ label: new URL(uri).hostname.replace(/^www\./, ''), uri });
-      } catch {
-        out.push({ label: 'Open Link', uri });
-      }
+    const check = evaluateUrlTrust(m[0]);
+    if (!check.trusted || !check.href) continue;
+    if (!seen.has(check.href)) {
+      seen.add(check.href);
+      out.push({
+        label: check.hostname || 'Open Link',
+        uri: check.href,
+        official: check.level === 'official',
+      });
     }
   }
   return out;
@@ -378,17 +420,30 @@ function renderInlineMarkdown(line: string): React.ReactNode {
     const token = match[0];
     const mdLink = token.match(/^\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)$/);
     if (mdLink) {
-      parts.push(
-        <a
-          key={key++}
-          href={mdLink[2]}
-          target="_blank"
-          rel="noreferrer"
-          className="text-teal-800 font-semibold underline underline-offset-2 hover:text-teal-950"
-        >
-          {mdLink[1]}
-        </a>,
-      );
+      const check = evaluateUrlTrust(mdLink[2]);
+      if (check.trusted && check.href) {
+        parts.push(
+          <a
+            key={key++}
+            href={check.href}
+            target="_blank"
+            rel="noopener noreferrer nofollow"
+            className="text-teal-800 font-semibold underline underline-offset-2 hover:text-teal-950"
+          >
+            {mdLink[1]}
+          </a>,
+        );
+      } else {
+        parts.push(
+          <span
+            key={key++}
+            title={check.reason || 'Untrusted URL blocked'}
+            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-100 text-slate-500 text-[11px] font-medium"
+          >
+            {mdLink[1]} (untrusted link blocked)
+          </span>,
+        );
+      }
     } else if (token.startsWith('**') && token.endsWith('**')) {
       parts.push(
         <strong key={key++} className="font-semibold text-slate-900">
@@ -396,17 +451,30 @@ function renderInlineMarkdown(line: string): React.ReactNode {
         </strong>,
       );
     } else if (token.startsWith('http')) {
-      parts.push(
-        <a
-          key={key++}
-          href={token}
-          target="_blank"
-          rel="noreferrer"
-          className="text-teal-800 font-medium underline underline-offset-2 hover:text-teal-950 break-all"
-        >
-          {token}
-        </a>,
-      );
+      const check = evaluateUrlTrust(token);
+      if (check.trusted && check.href) {
+        parts.push(
+          <a
+            key={key++}
+            href={check.href}
+            target="_blank"
+            rel="noopener noreferrer nofollow"
+            className="text-teal-800 font-medium underline underline-offset-2 hover:text-teal-950 break-all"
+          >
+            {check.hostname || token}
+          </a>,
+        );
+      } else {
+        parts.push(
+          <span
+            key={key++}
+            title={check.reason || 'Untrusted URL blocked'}
+            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-100 text-slate-500 text-[11px] font-medium"
+          >
+            [untrusted link blocked]
+          </span>,
+        );
+      }
     } else {
       parts.push(token);
     }
@@ -421,10 +489,46 @@ function renderInlineMarkdown(line: string): React.ReactNode {
 
 function getMetricIcon(label: string): React.ReactNode {
   const upper = label.toUpperCase();
+  if (upper.includes('PASS') || upper.includes('PERMIT') || upper.includes('ALERT') || upper.includes('RESTRICT')) {
+    return <ShieldAlert className="w-3 h-3 text-rose-700 shrink-0" aria-hidden="true" />;
+  }
+  if (upper.includes('WEATHER')) {
+    return <CloudSun className="w-3 h-3 text-sky-700 shrink-0" aria-hidden="true" />;
+  }
+  if (upper.includes('FOOD') || upper.includes('MEAL')) {
+    return <Utensils className="w-3 h-3 text-orange-700 shrink-0" aria-hidden="true" />;
+  }
+  if (
+    upper.includes('STAY') ||
+    upper.includes('RENT') ||
+    upper.includes('APARTMENT') ||
+    upper.includes('HOMESTAY') ||
+    upper.includes('HOTEL') ||
+    upper.includes('RESORT') ||
+    upper.includes('HOSTEL') ||
+    upper.includes('MARKET')
+  ) {
+    return <Home className="w-3 h-3 text-indigo-700 shrink-0" aria-hidden="true" />;
+  }
+  if (upper.includes('READ')) {
+    return <BookOpen className="w-3 h-3 text-teal-700 shrink-0" aria-hidden="true" />;
+  }
   if (upper.includes('TIME') || upper.includes('HOUR') || upper.includes('DURATION') || upper.includes('DEPART') || upper.includes('ARRIVE') || upper.includes('CUT')) {
     return <Clock className="w-3 h-3 text-teal-700 shrink-0" aria-hidden="true" />;
   }
-  if (upper.includes('COST') || upper.includes('FARE') || upper.includes('PRICE') || upper.includes('BUDGET') || upper.includes('OFFER') || upper.includes('DEAL')) {
+  if (
+    upper.includes('COST') ||
+    upper.includes('FARE') ||
+    upper.includes('PRICE') ||
+    upper.includes('FEE') ||
+    upper.includes('BUDGET') ||
+    upper.includes('OFFER') ||
+    upper.includes('DEAL') ||
+    upper.includes('CAB') ||
+    upper.includes('BUS') ||
+    upper.includes('TRAIN') ||
+    upper.includes('FLIGHT')
+  ) {
     return <Wallet className="w-3 h-3 text-amber-700 shrink-0" aria-hidden="true" />;
   }
   if (upper.includes('LOCATION') || upper.includes('AREA') || upper.includes('ADDRESS') || upper.includes('STOP') || upper.includes('BOARDING')) {
@@ -444,6 +548,15 @@ function getTagAccent(tag?: string): {
   edge: string;
 } {
   const t = (tag || '').toLowerCase();
+  if (t.includes('alert') || t.includes('pass') || t.includes('restrict') || t.includes('permit') || t.includes('watch')) {
+    return {
+      ribbon: 'from-rose-500 via-amber-500 to-rose-600',
+      badge: 'bg-gradient-to-b from-rose-50 to-rose-100/90 text-rose-950 border-rose-300/80 shadow-[0_2px_6px_-2px_rgba(225,29,72,0.28),inset_0_1px_0_rgba(255,255,255,0.9)]',
+      bullet: 'bg-rose-600 shadow-[0_0_0_3px_rgba(244,63,94,0.16)]',
+      glow: 'rgba(244, 63, 94, 0.14)',
+      edge: 'border-b-rose-700/20',
+    };
+  }
   if (t.includes('fastest') || t.includes('top') || t.includes('recommend') || t.includes('best') || t.includes('critical')) {
     return {
       ribbon: 'from-teal-500 via-emerald-500 to-teal-700',
@@ -453,7 +566,16 @@ function getTagAccent(tag?: string): {
       edge: 'border-b-teal-700/20',
     };
   }
-  if (t.includes('balance') || t.includes('mixed') || t.includes('mid') || t.includes('smart')) {
+  if (t.includes('weather') || t.includes('food') || t.includes('read')) {
+    return {
+      ribbon: 'from-sky-500 via-cyan-500 to-teal-600',
+      badge: 'bg-gradient-to-b from-sky-50 to-sky-100/90 text-sky-950 border-sky-300/80 shadow-[0_2px_6px_-2px_rgba(2,132,199,0.24),inset_0_1px_0_rgba(255,255,255,0.9)]',
+      bullet: 'bg-sky-600 shadow-[0_0_0_3px_rgba(14,165,233,0.16)]',
+      glow: 'rgba(14, 165, 233, 0.14)',
+      edge: 'border-b-sky-700/20',
+    };
+  }
+  if (t.includes('balance') || t.includes('mixed') || t.includes('mid') || t.includes('smart') || t.includes('stay') || t.includes('resort') || t.includes('apartment')) {
     return {
       ribbon: 'from-indigo-500 via-sky-500 to-indigo-700',
       badge: 'bg-gradient-to-b from-indigo-50 to-indigo-100/90 text-indigo-950 border-indigo-300/80 shadow-[0_2px_6px_-2px_rgba(79,70,229,0.26),inset_0_1px_0_rgba(255,255,255,0.9)]',
@@ -881,7 +1003,7 @@ export const PublicResponseCard: React.FC<PublicResponseCardProps> = ({
                         </div>
                       ))}
 
-                      {/* Lifted Actionable Link Pills */}
+                      {/* Lifted Actionable Trusted Link Pills */}
                       {card.links.length > 0 && (
                         <div className="flex flex-wrap gap-1.5 pt-2.5 mt-auto border-t border-slate-200/65">
                           {card.links.slice(0, 4).map((l, lIdx) => (
@@ -889,10 +1011,15 @@ export const PublicResponseCard: React.FC<PublicResponseCardProps> = ({
                               key={`${l.uri}-${lIdx}`}
                               href={l.uri}
                               target="_blank"
-                              rel="noreferrer"
+                              rel="noopener noreferrer nofollow"
+                              title={l.official ? 'Verified official/trusted HTTPS domain' : 'Safe HTTPS link'}
                               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-gradient-to-b from-teal-50 to-teal-100/85 hover:from-white hover:to-teal-50 border border-teal-200/90 border-b-teal-300 text-[11px] font-semibold text-teal-900 shadow-[0_3px_8px_-3px_rgba(15,118,110,0.28),inset_0_1px_0_rgba(255,255,255,0.95)] hover:-translate-y-0.5 transition-all max-w-full"
                             >
-                              <ExternalLink className="w-3 h-3 shrink-0" aria-hidden="true" />
+                              {l.official ? (
+                                <ShieldCheck className="w-3 h-3 text-emerald-700 shrink-0" aria-hidden="true" />
+                              ) : (
+                                <ExternalLink className="w-3 h-3 shrink-0" aria-hidden="true" />
+                              )}
                               <span className="truncate max-w-[190px]">{l.label}</span>
                             </a>
                           ))}
@@ -931,28 +1058,50 @@ export const PublicResponseCard: React.FC<PublicResponseCardProps> = ({
         </pre>
       )}
 
-      {/* Verified Source Links */}
-      {record.groundingLinks && record.groundingLinks.length > 0 && (
-        <div className="rounded-xl bg-white/50 border border-white/75 p-3.5 flex flex-col gap-1.5">
-          <div className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
-            Verified Sources ({record.groundingLinks.length})
+      {/* Verified Source Links (filtered to trusted HTTPS only) */}
+      {record.groundingLinks && record.groundingLinks.length > 0 && (() => {
+        const evaluated = record.groundingLinks.map((link) => ({
+          link,
+          check: evaluateUrlTrust(link.uri),
+        }));
+        const safeLinks = evaluated.filter((item) => item.check.trusted && item.check.href);
+        const blockedCount = evaluated.length - safeLinks.length;
+        if (safeLinks.length === 0 && blockedCount === 0) return null;
+        return (
+          <div className="rounded-xl bg-white/50 border border-white/75 p-3.5 flex flex-col gap-1.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+              <span className="font-bold uppercase tracking-wider text-slate-600">
+                Verified Sources ({safeLinks.length})
+              </span>
+              {blockedCount > 0 && (
+                <span className="text-slate-500 font-medium">
+                  {blockedCount} untrusted link{blockedCount === 1 ? '' : 's'} blocked
+                </span>
+              )}
+            </div>
+            {safeLinks.length > 0 && (
+              <div className="flex flex-wrap gap-2">
+                {safeLinks.map(({ link, check }, idx) => (
+                  <a
+                    key={`${check.href}-${idx}`}
+                    href={check.href}
+                    target="_blank"
+                    rel="noopener noreferrer nofollow"
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/80 hover:bg-white border border-white/90 text-xs font-medium text-teal-800 hover:underline max-w-full"
+                  >
+                    {check.level === 'official' ? (
+                      <ShieldCheck className="w-3 h-3 text-emerald-700 shrink-0" aria-hidden="true" />
+                    ) : (
+                      <ExternalLink className="w-3 h-3 shrink-0" aria-hidden="true" />
+                    )}
+                    <span className="truncate max-w-[220px]">{link.title || check.hostname}</span>
+                  </a>
+                ))}
+              </div>
+            )}
           </div>
-          <div className="flex flex-wrap gap-2">
-            {record.groundingLinks.map((link, idx) => (
-              <a
-                key={`${link.uri}-${idx}`}
-                href={link.uri}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/80 hover:bg-white border border-white/90 text-xs font-medium text-teal-800 hover:underline max-w-full"
-              >
-                <ExternalLink className="w-3 h-3 shrink-0" aria-hidden="true" />
-                <span className="truncate max-w-[220px]">{link.title || link.uri}</span>
-              </a>
-            ))}
-          </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* On-Demand Private LLM Second-Level Judgment */}
       <div className="rounded-2xl border border-teal-700/30 bg-teal-50/45 p-4 flex flex-col gap-3 relative overflow-hidden">

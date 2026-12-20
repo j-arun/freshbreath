@@ -25,7 +25,11 @@ LINK: <verified official URL, omit if none>
 - <short, concrete action or highlight under 18 words>
 - <short, concrete highlight or trade-off under 18 words>
 
-(Repeat === CARD: ... === for every viable option, venue, or section. Never fabricate URLs, offers, or phone numbers.)
+(Repeat === CARD: ... === for every viable option, venue, or section.)
+
+URL SAFETY (STRICT):
+- Only include verified, official, trusted HTTPS URLs (government/e-pass portals like .gov/.nic.in, official tourism boards, official transit/rail/bus/airline sites, established booking/maps platforms, or reputable major news outlets).
+- NEVER include shortened links (bit.ly, tinyurl, etc.), non-HTTPS http:// links, affiliate/redirect URLs, personal blogs, unknown aggregators, or fabricated URLs. If no verified official URL exists, omit LINK completely and just name the official portal.
 
 === BACKUP ===
 - <1-2 short fallback options or watch-outs if plans shift>`;
