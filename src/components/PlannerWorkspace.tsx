@@ -328,6 +328,24 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
     message: string;
   } | null>(null);
   const [testingConn, setTestingConn] = useState(false);
+  const [detectedOllamaModels, setDetectedOllamaModels] = useState<string[]>([]);
+  const [openSettingsSections, setOpenSettingsSections] = useState<{
+    profile: boolean;
+    localLlm: boolean;
+    outbound: boolean;
+    googleSync: boolean;
+    background: boolean;
+  }>({
+    profile: false,
+    localLlm: true,
+    outbound: true,
+    googleSync: false,
+    background: false,
+  });
+  const [showLocalLlmInfo, setShowLocalLlmInfo] = useState(false);
+  const [outboundInfoOpen, setOutboundInfoOpen] = useState<
+    Partial<Record<OutboundProviderId, boolean>>
+  >({});
 
   // Settings > Authenticator one-liner toggle, Standard & Inferred Profiles (OTP-protected)
   const [showAuthenticatorSetupInSettings, setShowAuthenticatorSetupInSettings] = useState(false);
@@ -1470,12 +1488,47 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
     URL.revokeObjectURL(url);
   };
 
+  const effectiveOllamaBaseUrl = llmDraft.baseUrl?.trim() || 'http://localhost:11434';
+  const effectiveOllamaPort = (() => {
+    try {
+      const parsed = new URL(effectiveOllamaBaseUrl);
+      return parsed.port || (parsed.protocol === 'https:' ? '443' : '11434');
+    } catch {
+      return '11434';
+    }
+  })();
+
+  useEffect(() => {
+    if (view !== 'settings') return;
+    let cancelled = false;
+    void (async () => {
+      const res = await testLocalLlmConnection({
+        providerType: 'ollama',
+        baseUrl: effectiveOllamaBaseUrl,
+        model: llmDraft.model,
+      });
+      if (cancelled) return;
+      if (res.ok && res.models.length > 0) {
+        setDetectedOllamaModels(res.models);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [view, effectiveOllamaBaseUrl, llmDraft.model]);
+
   const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
     setSettingsSavedNotice(null);
+    const normalizedLocalConfig: LocalLlmConfig = {
+      providerType: 'ollama',
+      baseUrl: effectiveOllamaBaseUrl,
+      model: llmDraft.model.trim() || 'llama3.2',
+    };
+    setLlmDraft(normalizedLocalConfig);
     await onUpdatePayload((prev) => ({
       ...prev,
-      localLlmConfig: llmDraft,
+      localLlmConfig: normalizedLocalConfig,
       outboundProviders: outboundDraft,
       updatedAt: new Date().toISOString(),
     }));
@@ -1484,8 +1537,16 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
 
   const handleTestConnection = async () => {
     setTestingConn(true);
-    const res = await testLocalLlmConnection(llmDraft);
+    const normalizedLocalConfig: LocalLlmConfig = {
+      providerType: 'ollama',
+      baseUrl: effectiveOllamaBaseUrl,
+      model: llmDraft.model,
+    };
+    const res = await testLocalLlmConnection(normalizedLocalConfig);
     setConnectionStatus(res);
+    if (res.models.length > 0) {
+      setDetectedOllamaModels(res.models);
+    }
     setTestingConn(false);
   };
 
@@ -4255,39 +4316,66 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                   )}
                 </div>
 
-                {/* Settings > Profile & Encrypted Vault */}
-                <div className="glass-panel rounded-2xl p-6 flex flex-col gap-5">
-                  <div className="flex flex-wrap items-start justify-between gap-4">
-                    <div>
-                      <h1 className="text-xl font-bold text-slate-900">
-                        Profile & Encrypted Vault
-                      </h1>
-                      <p className="text-xs text-slate-600 mt-1 leading-relaxed">
-                        Account <span className="font-mono text-slate-700">{username}</span> ·{' '}
+                {/* Settings > Profile & Encrypted Vault (Collapsible) */}
+                <div className="glass-panel rounded-2xl overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setOpenSettingsSections((prev) => ({ ...prev, profile: !prev.profile }))
+                    }
+                    aria-expanded={openSettingsSections.profile}
+                    className="w-full px-6 py-4 flex items-center justify-between gap-4 text-left hover:bg-white/30 transition-colors cursor-pointer"
+                  >
+                    <div className="min-w-0">
+                      <h2 className="text-base font-bold text-slate-900">
+                        Profile &amp; Encrypted Vault
+                      </h2>
+                      <p className="text-xs text-slate-600 mt-0.5 truncate">
+                        <span className="font-mono text-slate-700">{username}</span> · Authenticator:{' '}
+                        <span
+                          className={`font-semibold ${
+                            totpEnabled ? 'text-teal-800' : 'text-amber-800'
+                          }`}
+                        >
+                          {totpEnabled ? 'Paired' : 'Not paired'}
+                        </span>{' '}
+                        · {Object.keys(payload.profile.answers).length} answers · {payload.challenges.length} thread(s)
+                      </p>
+                    </div>
+                    {openSettingsSections.profile ? (
+                      <ChevronDown className="w-4 h-4 text-slate-500 shrink-0" aria-hidden="true" />
+                    ) : (
+                      <ChevronRight className="w-4 h-4 text-slate-500 shrink-0" aria-hidden="true" />
+                    )}
+                  </button>
+
+                  {openSettingsSections.profile && (
+                  <div className="px-6 pb-6 pt-1 border-t border-white/60 flex flex-col gap-5">
+                    <div className="flex flex-wrap items-center justify-between gap-3 pt-3">
+                      <p className="text-xs text-slate-600 leading-relaxed">
                         {Object.keys(payload.profile.answers).length} Standard Profile answers ·{' '}
                         {payload.profile.customFacts.length} custom facts ·{' '}
                         {payload.challenges.length} thread(s) encrypted on disk.
                       </p>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={handleDownloadEncryptedVault}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-700 glass-subpanel hover:bg-white/80 rounded-lg cursor-pointer whitespace-nowrap"
+                        >
+                          <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>Backup Encrypted Vault (.fbvault)</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setShowProfileUpdateModal(true)}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-teal-900 bg-teal-50/80 backdrop-blur-sm hover:bg-teal-100/85 border border-teal-200/80 rounded-lg cursor-pointer whitespace-nowrap"
+                        >
+                          <UserCog className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>Upgrade Standard Profile</span>
+                        </button>
+                      </div>
                     </div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={handleDownloadEncryptedVault}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-700 glass-subpanel hover:bg-white/80 rounded-lg cursor-pointer whitespace-nowrap"
-                      >
-                        <Download className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>Backup Encrypted Vault (.fbvault)</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setShowProfileUpdateModal(true)}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-teal-900 bg-teal-50/80 backdrop-blur-sm hover:bg-teal-100/85 border border-teal-200/80 rounded-lg cursor-pointer whitespace-nowrap"
-                      >
-                        <UserCog className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>Upgrade Standard Profile</span>
-                      </button>
-                    </div>
-                  </div>
 
                   {/* One-Liner Authenticator App Status */}
                   <div className="pt-4 border-t border-white/60 flex flex-col gap-3">
@@ -4856,256 +4944,297 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                       )
                     )}
                   </div>
+                  </div>
+                  )}
                 </div>
 
-                {/* Private Local LLM & Outbound Endpoint Settings */}
+                {/* Settings > Private Local LLM (Ollama only) */}
                 <form
                   onSubmit={handleSaveSettings}
-                  className="glass-panel rounded-2xl p-6 flex flex-col gap-5"
+                  className="glass-panel rounded-2xl p-6 flex flex-col gap-4"
                 >
-                  <div>
-                    <h2 className="text-lg font-bold text-slate-900">
-                      Private Local LLM & Outbound Endpoint Settings
-                    </h2>
-                    <p className="text-xs text-slate-600 mt-1 leading-relaxed">
-                      Your Local Private LLM is always the first point of contact for bubbles, Profile Update parsing, and consolidation. Start Ollama locally with{' '}
-                      <code className="font-mono bg-white/70 px-1.5 py-0.5 rounded text-slate-800">
-                        OLLAMA_ORIGINS=&quot;*&quot; ollama serve
-                      </code>{' '}
-                      so your browser can talk to it directly.
-                    </p>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div>
-                      <label htmlFor="llm-type" className="block text-xs font-semibold text-slate-700 mb-1.5">
-                        Local Runtime Type
-                      </label>
-                      <select
-                        id="llm-type"
-                        value={llmDraft.providerType}
-                        onChange={(e) =>
-                          setLlmDraft({
-                            ...llmDraft,
-                            providerType: e.target.value as 'ollama' | 'openai-compatible',
-                          })
-                        }
-                        className="w-full rounded-xl glass-input px-3 py-2 text-sm"
-                      >
-                        <option value="ollama">Ollama (localhost:11434)</option>
-                        <option value="openai-compatible">LM Studio / OpenAI-Compatible Local</option>
-                      </select>
-                    </div>
-
-                    <div>
-                      <label htmlFor="llm-url" className="block text-xs font-semibold text-slate-700 mb-1.5">
-                        Local Endpoint URL
-                      </label>
-                      <input
-                        id="llm-url"
-                        type="text"
-                        value={llmDraft.baseUrl}
-                        onChange={(e) => setLlmDraft({ ...llmDraft, baseUrl: e.target.value })}
-                        placeholder="http://localhost:11434"
-                        className="w-full rounded-xl glass-input px-3 py-2 text-sm font-mono"
-                      />
-                    </div>
-
-                    <div className="sm:col-span-2">
-                      <label htmlFor="llm-model" className="block text-xs font-semibold text-slate-700 mb-1.5">
-                        Local Model Name
-                      </label>
-                      <input
-                        id="llm-model"
-                        type="text"
-                        value={llmDraft.model}
-                        onChange={(e) => setLlmDraft({ ...llmDraft, model: e.target.value })}
-                        placeholder="llama3.2"
-                        className="w-full rounded-xl glass-input px-3 py-2 text-sm font-mono"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-3">
-                    <button
-                      type="button"
-                      disabled={testingConn}
-                      onClick={handleTestConnection}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-teal-900 bg-teal-50/80 backdrop-blur-sm hover:bg-teal-100/85 border border-teal-200/80 rounded-lg cursor-pointer"
-                    >
-                      <RefreshCw className={`w-3.5 h-3.5 ${testingConn ? 'animate-spin' : ''}`} />
-                      <span>{testingConn ? 'Testing...' : 'Test Local Connection'}</span>
-                    </button>
-                    {connectionStatus && (
-                      <span
-                        className={`text-xs font-medium ${
-                          connectionStatus.ok ? 'text-teal-800' : 'text-red-700'
-                        }`}
-                      >
-                        {connectionStatus.message}
-                      </span>
-                    )}
-                  </div>
-
-                  {connectionStatus?.models && connectionStatus.models.length > 0 && (
-                    <div className="flex flex-wrap gap-1.5">
-                      {connectionStatus.models.map((m) => (
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex flex-col gap-0.5 min-w-0">
+                      <div className="flex items-center gap-2">
+                        <h2 className="text-base font-bold text-slate-900">
+                          Private Local LLM
+                        </h2>
                         <button
-                          key={m}
                           type="button"
-                          onClick={() => setLlmDraft({ ...llmDraft, model: m })}
-                          className={`px-2.5 py-1 rounded-lg border text-xs font-mono cursor-pointer ${
-                            llmDraft.model === m
-                              ? 'border-teal-700/75 bg-teal-50/80 text-teal-950'
-                              : 'border-white/75 bg-white/55 text-slate-700 hover:bg-white/80'
+                          onClick={() => setShowLocalLlmInfo((prev) => !prev)}
+                          aria-expanded={showLocalLlmInfo}
+                          aria-label="Toggle Private Local LLM details"
+                          title="Know the details"
+                          className={`p-1 rounded-full border transition-colors cursor-pointer ${
+                            showLocalLlmInfo
+                              ? 'bg-teal-700 border-teal-700 text-white'
+                              : 'bg-white/70 border-slate-200/90 text-slate-600 hover:text-teal-800 hover:bg-white'
                           }`}
                         >
-                          {m}
+                          <Info className="w-3.5 h-3.5" aria-hidden="true" />
                         </button>
-                      ))}
-                    </div>
-                  )}
-
-                  <div className="pt-4 border-t border-white/60 flex flex-col gap-4">
-                    <div>
-                      <h3 className="text-sm font-bold text-slate-900">
-                        Secondary Outbound Providers
-                      </h3>
-                      <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">
-                        Google&apos;s Gemini and Anthropic&apos;s Claude (Fable). Configure direct or proxy URLs so your application can connect through each adapter, and run live connection tests below with formatted output.
+                      </div>
+                      <p className="text-xs text-slate-600">
+                        Local model{' '}
+                        <span className="font-mono font-semibold text-slate-900">
+                          {llmDraft.model || 'llama3.2'}
+                        </span>{' '}
+                        listening on port{' '}
+                        <span className="font-mono font-semibold text-slate-900">
+                          {effectiveOllamaPort}
+                        </span>{' '}
+                        <span className="text-slate-500">(Ollama)</span>
                       </p>
                     </div>
 
-                    <div className="flex flex-col gap-4">
-                      {OUTBOUND_PROVIDER_ORDER.map((providerId) => {
-                        const meta = OUTBOUND_PROVIDER_CATALOG[providerId];
-                        const cfg = outboundDraft[providerId];
-                        const isDefault = outboundDraft.activeProvider === providerId;
-                        const testResult = adapterTestResults[providerId];
-                        const isTesting = testingAdapterId === providerId;
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <label htmlFor="llm-model-select" className="sr-only">
+                        Ollama Model Name
+                      </label>
+                      <select
+                        id="llm-model-select"
+                        value={llmDraft.model}
+                        onChange={(e) => {
+                          setLlmDraft({
+                            ...llmDraft,
+                            providerType: 'ollama',
+                            baseUrl: effectiveOllamaBaseUrl,
+                            model: e.target.value,
+                          });
+                          setSettingsSavedNotice(null);
+                        }}
+                        className="rounded-xl glass-input px-3 py-2 text-xs font-mono min-w-[168px]"
+                      >
+                        {Array.from(
+                          new Set(
+                            [llmDraft.model.trim(), ...detectedOllamaModels].filter(Boolean),
+                          ),
+                        ).map((modelName) => (
+                          <option key={modelName} value={modelName}>
+                            {modelName}
+                          </option>
+                        ))}
+                      </select>
 
-                        const categoryAccent =
-                          providerId === 'gemini'
-                            ? 'border-teal-300/80 bg-teal-50/60 text-teal-950'
-                            : 'border-indigo-300/80 bg-indigo-50/60 text-indigo-950';
+                      <button
+                        type="button"
+                        disabled={testingConn}
+                        onClick={handleTestConnection}
+                        className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-teal-900 bg-teal-50/85 hover:bg-teal-100/90 border border-teal-200/85 rounded-lg cursor-pointer whitespace-nowrap"
+                      >
+                        <RefreshCw
+                          className={`w-3.5 h-3.5 ${testingConn ? 'animate-spin' : ''}`}
+                          aria-hidden="true"
+                        />
+                        <span>{testingConn ? 'Testing...' : 'Test Local Connection'}</span>
+                      </button>
+                    </div>
+                  </div>
 
-                        const ProviderIcon = providerId === 'gemini' ? Zap : Brain;
+                  {showLocalLlmInfo && (
+                    <div className="rounded-xl glass-subpanel px-4 py-3 text-xs text-slate-700 leading-relaxed flex flex-col gap-1.5">
+                      <div>
+                        <span className="font-semibold text-slate-900">Runtime:</span> Ollama is the only configured local engine (always at{' '}
+                        <code className="font-mono bg-white/75 px-1 py-0.5 rounded text-slate-900">
+                          {effectiveOllamaBaseUrl}
+                        </code>
+                        ). Start it with{' '}
+                        <code className="font-mono bg-white/75 px-1.5 py-0.5 rounded text-slate-900">
+                          OLLAMA_ORIGINS=&quot;*&quot; ollama serve
+                        </code>{' '}
+                        so your browser can connect directly.
+                      </div>
+                      <div className="text-[11px] text-slate-600">
+                        {detectedOllamaModels.length > 0
+                          ? `Detected ${detectedOllamaModels.length} local Ollama model(s): ${detectedOllamaModels.join(', ')}.`
+                          : 'Click Test Local Connection when Ollama is running to automatically list all pulled local models in the dropdown.'}
+                      </div>
+                    </div>
+                  )}
 
-                        return (
-                          <div
-                            key={providerId}
-                            className={`rounded-2xl glass-subpanel p-4 flex flex-col gap-3 border transition-colors ${
-                              isDefault ? 'border-teal-700/60 bg-white/65' : 'border-white/75'
-                            }`}
-                          >
-                            <div className="flex flex-wrap items-start justify-between gap-3">
-                              <div className="flex flex-col gap-1">
-                                <div className="flex flex-wrap items-center gap-2">
-                                  <span className="inline-flex items-center gap-1.5 text-sm font-bold text-slate-900">
-                                    <ProviderIcon className="w-4 h-4 text-teal-800 shrink-0" aria-hidden="true" />
-                                    <span>{meta.name}</span>
-                                  </span>
-                                  <span
-                                    className={`text-[11px] font-semibold px-2 py-0.5 rounded-md border ${categoryAccent}`}
-                                  >
-                                    {meta.category}
-                                  </span>
-                                  <span className="text-[11px] font-medium text-slate-600">
-                                    · {meta.badge}
-                                  </span>
-                                </div>
-                                <div className="text-[11px] font-mono text-slate-500">
-                                  Adapter: {meta.adapterLabel}
-                                </div>
+                  {connectionStatus && (
+                    <div
+                      className={`text-xs font-medium ${
+                        connectionStatus.ok ? 'text-teal-800' : 'text-red-700'
+                      }`}
+                    >
+                      {connectionStatus.message}
+                    </div>
+                  )}
+
+                  <div className="pt-2 border-t border-white/60 flex flex-wrap items-center justify-between gap-3">
+                    {settingsSavedNotice ? (
+                      <span className="text-xs font-medium text-teal-800">
+                        {settingsSavedNotice}
+                      </span>
+                    ) : (
+                      <span />
+                    )}
+                    <button
+                      type="submit"
+                      disabled={savingVault}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-lg cursor-pointer"
+                    >
+                      <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>{savingVault ? 'Saving...' : 'Save Local LLM'}</span>
+                    </button>
+                  </div>
+                </form>
+
+                {/* Settings > Outbound LLM Settings (Separate Section) */}
+                <form
+                  onSubmit={handleSaveSettings}
+                  className="glass-panel rounded-2xl p-6 flex flex-col gap-4"
+                >
+                  <div className="flex items-center justify-between gap-3">
+                    <h2 className="text-base font-bold text-slate-900">
+                      Outbound LLM Settings
+                    </h2>
+                  </div>
+
+                  <div className="flex flex-col gap-3">
+                    {OUTBOUND_PROVIDER_ORDER.map((providerId) => {
+                      const meta = OUTBOUND_PROVIDER_CATALOG[providerId];
+                      const cfg = outboundDraft[providerId];
+                      const testResult = adapterTestResults[providerId];
+                      const isTesting = testingAdapterId === providerId;
+                      const infoOpen = Boolean(outboundInfoOpen[providerId]);
+
+                      const categoryAccent =
+                        providerId === 'gemini'
+                          ? 'border-teal-300/80 bg-teal-50/65 text-teal-950'
+                          : 'border-indigo-300/80 bg-indigo-50/65 text-indigo-950';
+
+                      const ProviderIcon = providerId === 'gemini' ? Zap : Brain;
+
+                      return (
+                        <div
+                          key={providerId}
+                          className="rounded-2xl glass-subpanel p-4 flex flex-col gap-3 border border-white/75"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-3">
+                            <div className="flex flex-wrap items-center gap-2 min-w-0">
+                              <span className="inline-flex items-center gap-1.5 text-sm font-bold text-slate-900">
+                                <ProviderIcon className="w-4 h-4 text-teal-800 shrink-0" aria-hidden="true" />
+                                <span>{meta.name}</span>
+                              </span>
+                              <span
+                                className={`text-[11px] font-mono font-semibold px-2 py-0.5 rounded-md border ${categoryAccent}`}
+                              >
+                                {cfg.model || meta.defaultModel}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setOutboundInfoOpen((prev) => ({
+                                    ...prev,
+                                    [providerId]: !prev[providerId],
+                                  }))
+                                }
+                                aria-expanded={infoOpen}
+                                aria-label={`Toggle ${meta.name} details`}
+                                title="Know the details"
+                                className={`p-1 rounded-full border transition-colors cursor-pointer ${
+                                  infoOpen
+                                    ? 'bg-teal-700 border-teal-700 text-white'
+                                    : 'bg-white/75 border-slate-200/90 text-slate-600 hover:text-teal-800 hover:bg-white'
+                                }`}
+                              >
+                                <Info className="w-3.5 h-3.5" aria-hidden="true" />
+                              </button>
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-3 shrink-0">
+                              <label className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 cursor-pointer select-none">
+                                <input
+                                  type="checkbox"
+                                  checked={cfg.enabled}
+                                  onChange={(e) =>
+                                    updateOutboundProviderDraft(providerId, {
+                                      enabled: e.target.checked,
+                                    })
+                                  }
+                                  className="rounded border-slate-300 text-teal-700"
+                                />
+                                <span>{cfg.enabled ? 'Enabled' : 'Disabled'}</span>
+                              </label>
+                              <button
+                                type="button"
+                                disabled={isTesting}
+                                onClick={() => void handleTestOutboundAdapter(providerId)}
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-900 bg-white/85 hover:bg-white border border-white/95 rounded-lg cursor-pointer whitespace-nowrap"
+                              >
+                                <RefreshCw
+                                  className={`w-3.5 h-3.5 ${isTesting ? 'animate-spin' : ''}`}
+                                  aria-hidden="true"
+                                />
+                                <span>{isTesting ? 'Testing...' : 'Test'}</span>
+                              </button>
+                            </div>
+                          </div>
+
+                          {infoOpen && (
+                            <div className="pt-3 border-t border-white/65 flex flex-col gap-3">
+                              <div className={`rounded-xl border px-3 py-2 text-xs leading-relaxed ${categoryAccent}`}>
+                                <span className="font-semibold">{meta.category}: </span>
+                                {meta.suggestion}
+                              </div>
+                              <div className="text-[11px] font-mono text-slate-500">
+                                Adapter: {meta.adapterLabel} · Route:{' '}
+                                {cfg.endpointUrl.trim() ||
+                                  (providerId === 'gemini'
+                                    ? 'Native @google/genai SDK'
+                                    : meta.defaultEndpointUrl)}
                               </div>
 
-                              <div className="flex flex-wrap items-center gap-3 shrink-0">
-                                <label className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 cursor-pointer select-none">
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                <div>
+                                  <label
+                                    htmlFor={`outbound-url-${providerId}`}
+                                    className="block text-[11px] font-semibold text-slate-700 mb-1"
+                                  >
+                                    {providerId === 'gemini'
+                                      ? 'Proxy / Cyber Gateway URL (optional)'
+                                      : 'Anthropic / Cyber Proxy URL'}
+                                  </label>
                                   <input
-                                    type="checkbox"
-                                    checked={cfg.enabled}
+                                    id={`outbound-url-${providerId}`}
+                                    type="text"
+                                    value={cfg.endpointUrl}
                                     onChange={(e) =>
                                       updateOutboundProviderDraft(providerId, {
-                                        enabled: e.target.checked,
+                                        endpointUrl: e.target.value,
                                       })
                                     }
-                                    className="rounded border-slate-300 text-teal-700"
+                                    placeholder={meta.endpointPlaceholder}
+                                    className="w-full rounded-xl glass-input px-3 py-2 text-xs font-mono"
                                   />
-                                  <span>Enabled</span>
-                                </label>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setOutboundDraft((prev) => ({
-                                      ...prev,
-                                      activeProvider: providerId,
-                                    }));
-                                    setSettingsSavedNotice(null);
-                                  }}
-                                  className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer ${
-                                    isDefault
-                                      ? 'border-teal-700 bg-teal-700 text-white'
-                                      : 'border-white/80 bg-white/70 text-slate-700 hover:bg-white'
-                                  }`}
-                                >
-                                  {isDefault ? 'Default Outbound' : 'Set as Default'}
-                                </button>
-                              </div>
-                            </div>
+                                </div>
 
-                            <div className={`rounded-xl border px-3 py-2 text-xs leading-relaxed ${categoryAccent}`}>
-                              {meta.suggestion}
-                            </div>
-
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                              <div>
-                                <label
-                                  htmlFor={`outbound-url-${providerId}`}
-                                  className="block text-[11px] font-semibold text-slate-700 mb-1"
-                                >
-                                  {providerId === 'gemini'
-                                    ? 'Proxy / Cyber Gateway URL (optional)'
-                                    : 'Anthropic / Cyber Proxy URL'}
-                                </label>
-                                <input
-                                  id={`outbound-url-${providerId}`}
-                                  type="text"
-                                  value={cfg.endpointUrl}
-                                  onChange={(e) =>
-                                    updateOutboundProviderDraft(providerId, {
-                                      endpointUrl: e.target.value,
-                                    })
-                                  }
-                                  placeholder={meta.endpointPlaceholder}
-                                  className="w-full rounded-xl glass-input px-3 py-2 text-xs font-mono"
-                                />
+                                <div>
+                                  <label
+                                    htmlFor={`outbound-model-${providerId}`}
+                                    className="block text-[11px] font-semibold text-slate-700 mb-1"
+                                  >
+                                    Model Name
+                                  </label>
+                                  <input
+                                    id={`outbound-model-${providerId}`}
+                                    type="text"
+                                    value={cfg.model}
+                                    onChange={(e) =>
+                                      updateOutboundProviderDraft(providerId, {
+                                        model: e.target.value,
+                                      })
+                                    }
+                                    placeholder={meta.defaultModel}
+                                    className="w-full rounded-xl glass-input px-3 py-2 text-xs font-mono"
+                                  />
+                                </div>
                               </div>
 
-                              <div>
-                                <label
-                                  htmlFor={`outbound-model-${providerId}`}
-                                  className="block text-[11px] font-semibold text-slate-700 mb-1"
-                                >
-                                  Model Name
-                                </label>
-                                <input
-                                  id={`outbound-model-${providerId}`}
-                                  type="text"
-                                  value={cfg.model}
-                                  onChange={(e) =>
-                                    updateOutboundProviderDraft(providerId, {
-                                      model: e.target.value,
-                                    })
-                                  }
-                                  placeholder={meta.defaultModel}
-                                  className="w-full rounded-xl glass-input px-3 py-2 text-xs font-mono"
-                                />
-                              </div>
-                            </div>
-
-                            <div className="flex flex-col gap-1.5">
                               <div className="flex flex-wrap items-center gap-1.5">
-                                <span className="text-[11px] text-slate-500 mr-1">Models:</span>
+                                <span className="text-[11px] text-slate-500 mr-1">Presets:</span>
                                 {meta.recommendedModels.map((presetModel) => (
                                   <button
                                     key={presetModel}
@@ -5125,162 +5254,144 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                                   </button>
                                 ))}
                               </div>
-                              <p className="text-[11px] text-slate-500">{meta.modelHint}</p>
-                            </div>
 
-                            {providerId === 'gemini' && (
-                              <label className="inline-flex items-center gap-2 text-xs text-slate-800 cursor-pointer select-none">
-                                <input
-                                  type="checkbox"
-                                  checked={cfg.useSearchGrounding !== false}
-                                  onChange={(e) =>
-                                    updateOutboundProviderDraft('gemini', {
-                                      useSearchGrounding: e.target.checked,
-                                    })
-                                  }
-                                  className="rounded border-slate-300 text-teal-700"
-                                />
-                                <span>
-                                  Enable live Google Search grounding for real-time schedules, rules, and solutions
-                                </span>
-                              </label>
-                            )}
-
-                            {meta.supportsTransientSessionKey && (
-                              <div>
-                                <label
-                                  htmlFor={`outbound-key-${providerId}`}
-                                  className="block text-[11px] font-semibold text-slate-700 mb-1"
-                                >
-                                  {meta.sessionKeyLabel}
-                                </label>
-                                <input
-                                  id={`outbound-key-${providerId}`}
-                                  type="password"
-                                  autoComplete="off"
-                                  value={sessionProviderKeys[providerId] ?? ''}
-                                  onChange={(e) =>
-                                    setSessionProviderKeys((prev) => ({
-                                      ...prev,
-                                      [providerId]: e.target.value,
-                                    }))
-                                  }
-                                  placeholder={`Optional memory-only key for testing ${meta.name}`}
-                                  className="w-full rounded-xl glass-input px-3 py-2 text-xs font-mono"
-                                />
-                              </div>
-                            )}
-
-                            <div className="flex flex-col gap-2.5 pt-1">
-                              <div className="flex flex-wrap items-center justify-between gap-3">
-                                <button
-                                  type="button"
-                                  disabled={isTesting}
-                                  onClick={() => void handleTestOutboundAdapter(providerId)}
-                                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-slate-900 bg-white/80 hover:bg-white border border-white/90 rounded-lg cursor-pointer"
-                                >
-                                  <RefreshCw
-                                    className={`w-3.5 h-3.5 ${isTesting ? 'animate-spin' : ''}`}
-                                    aria-hidden="true"
+                              {providerId === 'gemini' && (
+                                <label className="inline-flex items-center gap-2 text-xs text-slate-800 cursor-pointer select-none">
+                                  <input
+                                    type="checkbox"
+                                    checked={cfg.useSearchGrounding !== false}
+                                    onChange={(e) =>
+                                      updateOutboundProviderDraft('gemini', {
+                                        useSearchGrounding: e.target.checked,
+                                      })
+                                    }
+                                    className="rounded border-slate-300 text-teal-700"
                                   />
                                   <span>
-                                    {isTesting
-                                      ? `Testing ${meta.name} Adapter...`
-                                      : `Test ${meta.name} Adapter`}
+                                    Enable live Google Search grounding for real-time schedules, URLs, and solutions
                                   </span>
-                                </button>
-                                <span className="text-[11px] font-mono text-slate-500">
-                                  Route:{' '}
-                                  {cfg.endpointUrl.trim() ||
-                                    (providerId === 'gemini'
-                                      ? 'Native @google/genai SDK'
-                                      : meta.defaultEndpointUrl)}
-                                </span>
-                              </div>
+                                </label>
+                              )}
 
-                              {testResult && (
-                                <div
-                                  className={`rounded-xl border p-3.5 flex flex-col gap-2.5 ${
-                                    testResult.ok
-                                      ? 'border-teal-300/80 bg-teal-50/70 text-teal-950'
-                                      : 'border-red-300/80 bg-red-50/75 text-red-950'
-                                  }`}
-                                >
-                                  <div className="flex flex-wrap items-center justify-between gap-2">
-                                    <div className="inline-flex items-center gap-1.5 text-xs font-bold">
-                                      {testResult.ok ? (
-                                        <CheckCircle2 className="w-4 h-4 text-teal-700 shrink-0" aria-hidden="true" />
-                                      ) : (
-                                        <AlertTriangle className="w-4 h-4 text-red-700 shrink-0" aria-hidden="true" />
-                                      )}
-                                      <span>
-                                        {testResult.ok ? 'Adapter Connected & Verified' : 'Adapter Test Failed'}
-                                      </span>
-                                    </div>
-                                    <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono opacity-80">
-                                      <span>Model: {testResult.model}</span>
-                                      <span>·</span>
-                                      <span>{testResult.latencyMs}ms</span>
-                                    </div>
-                                  </div>
-
-                                  <div className="text-xs leading-relaxed">
-                                    {testResult.message}
-                                  </div>
-
-                                  <div className="text-[11px] font-mono text-slate-600 break-all">
-                                    Proxy / Target Route: {testResult.targetRoute || 'Default adapter route'}
-                                  </div>
-
-                                  {testResult.sampleOutput && (
-                                    <div className="flex flex-col gap-1">
-                                      <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-600">
-                                        Formatted Adapter Output
-                                      </div>
-                                      <pre className="rounded-lg bg-white/80 border border-white/90 px-3 py-2.5 text-xs font-mono text-slate-900 whitespace-pre-wrap break-words leading-relaxed max-h-48 overflow-y-auto">
-                                        {testResult.sampleOutput}
-                                      </pre>
-                                    </div>
-                                  )}
+                              {meta.supportsTransientSessionKey && (
+                                <div>
+                                  <label
+                                    htmlFor={`outbound-key-${providerId}`}
+                                    className="block text-[11px] font-semibold text-slate-700 mb-1"
+                                  >
+                                    {meta.sessionKeyLabel}
+                                  </label>
+                                  <input
+                                    id={`outbound-key-${providerId}`}
+                                    type="password"
+                                    autoComplete="off"
+                                    value={sessionProviderKeys[providerId] ?? ''}
+                                    onChange={(e) =>
+                                      setSessionProviderKeys((prev) => ({
+                                        ...prev,
+                                        [providerId]: e.target.value,
+                                      }))
+                                    }
+                                    placeholder={`Optional memory-only key for testing ${meta.name}`}
+                                    className="w-full rounded-xl glass-input px-3 py-2 text-xs font-mono"
+                                  />
                                 </div>
                               )}
                             </div>
-                          </div>
-                        );
-                      })}
-                    </div>
+                          )}
+
+                          {testResult && (
+                            <div
+                              className={`rounded-xl border p-3.5 flex flex-col gap-2 ${
+                                testResult.ok
+                                  ? 'border-teal-300/80 bg-teal-50/70 text-teal-950'
+                                  : 'border-red-300/80 bg-red-50/75 text-red-950'
+                              }`}
+                            >
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div className="inline-flex items-center gap-1.5 text-xs font-bold">
+                                  {testResult.ok ? (
+                                    <CheckCircle2 className="w-4 h-4 text-teal-700 shrink-0" aria-hidden="true" />
+                                  ) : (
+                                    <AlertTriangle className="w-4 h-4 text-red-700 shrink-0" aria-hidden="true" />
+                                  )}
+                                  <span>
+                                    {testResult.ok ? 'Connected & Verified' : 'Adapter Test Failed'}
+                                  </span>
+                                </div>
+                                <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono opacity-80">
+                                  <span>Model: {testResult.model}</span>
+                                  <span>·</span>
+                                  <span>{testResult.latencyMs}ms</span>
+                                </div>
+                              </div>
+                              <div className="text-xs leading-relaxed">{testResult.message}</div>
+                              {testResult.sampleOutput && (
+                                <pre className="rounded-lg bg-white/80 border border-white/90 px-3 py-2 text-xs font-mono text-slate-900 whitespace-pre-wrap break-words leading-relaxed max-h-40 overflow-y-auto">
+                                  {testResult.sampleOutput}
+                                </pre>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
                   </div>
 
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    {settingsSavedNotice ? (
-                      <span className="text-xs font-medium text-teal-800">
-                        {settingsSavedNotice}
-                      </span>
-                    ) : (
-                      <span />
-                    )}
+                  <div className="flex flex-wrap items-center justify-end gap-3 pt-1">
                     <button
                       type="submit"
                       disabled={savingVault}
                       className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-lg cursor-pointer"
                     >
                       <Check className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>{savingVault ? 'Encrypting & Saving...' : 'Save Settings to Encrypted Vault'}</span>
+                      <span>{savingVault ? 'Encrypting & Saving...' : 'Save Outbound Settings'}</span>
                     </button>
                   </div>
                 </form>
 
-                {/* Settings > Google Sync (Phase 1 Connection & Phase 2 Google Tasks Target) */}
-                <div className="glass-panel rounded-2xl p-6 flex flex-col gap-4">
-                  <div className="flex flex-wrap items-start justify-between gap-4">
-                    <div>
-                      <h2 className="text-lg font-bold text-slate-900">
+                {/* Settings > Google Sync (Collapsible) */}
+                <div className="glass-panel rounded-2xl overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setOpenSettingsSections((prev) => ({ ...prev, googleSync: !prev.googleSync }))
+                    }
+                    aria-expanded={openSettingsSections.googleSync}
+                    className="w-full px-6 py-4 flex items-center justify-between gap-4 text-left hover:bg-white/30 transition-colors cursor-pointer"
+                  >
+                    <div className="min-w-0">
+                      <h2 className="text-base font-bold text-slate-900">
                         Google Sync (Google Tasks)
                       </h2>
-                      <p className="text-xs text-slate-600 mt-1 leading-relaxed">
-                        Connect your Google account so Daily Focus can prompt to push sanitized to-do titles and pull Google Tasks back into your encrypted vault—always after your explicit review.
+                      <p className="text-xs text-slate-600 mt-0.5 truncate">
+                        Status:{' '}
+                        <span
+                          className={`font-semibold ${
+                            payload.googleSyncConfig?.enabled ? 'text-teal-800' : 'text-slate-700'
+                          }`}
+                        >
+                          {payload.googleSyncConfig?.enabled ? 'Enabled' : 'Disabled'}
+                        </span>
+                        {' · '}
+                        {googleAccessToken
+                          ? `Connected${googleUser?.email ? ` (${googleUser.email})` : ''}`
+                          : 'Not connected'}
                       </p>
                     </div>
+                    {openSettingsSections.googleSync ? (
+                      <ChevronDown className="w-4 h-4 text-slate-500 shrink-0" aria-hidden="true" />
+                    ) : (
+                      <ChevronRight className="w-4 h-4 text-slate-500 shrink-0" aria-hidden="true" />
+                    )}
+                  </button>
+
+                  {openSettingsSections.googleSync && (
+                  <div className="px-6 pb-6 pt-3 border-t border-white/60 flex flex-col gap-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <p className="text-xs text-slate-600 leading-relaxed">
+                      Connect your Google account to sync sanitized Daily Focus to-do titles with Google Tasks.
+                    </p>
 
                     <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-800 cursor-pointer select-none whitespace-nowrap shrink-0">
                       <input
@@ -5775,22 +5886,48 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                     <span className="font-semibold text-slate-900">Encryption &amp; Middleman Protection Note: </span>
                     All Google Tasks sync requests run over HTTPS directly from your browser so network middlemen cannot inspect them. Because the Google Tasks app cannot decrypt custom AES-256-GCM files natively, Fresh Breath sends only sanitized task titles and checkboxes (never your private how-to steps, Do&apos;s/Don&apos;ts, or vault answers), while storing everything imported back inside your encrypted Fresh Breath vault.
                   </div>
+                  </div>
+                  )}
                 </div>
 
-                {/* Settings > Background Appearance (Local Pictures/Fresh Breath) */}
-                <div className="glass-panel rounded-2xl p-5 flex flex-col gap-4">
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div>
-                      <h3 className="text-sm font-bold text-slate-900 inline-flex items-center gap-2">
+                {/* Settings > Background Appearance (Collapsible) */}
+                <div className="glass-panel rounded-2xl overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setOpenSettingsSections((prev) => ({ ...prev, background: !prev.background }))
+                    }
+                    aria-expanded={openSettingsSections.background}
+                    className="w-full px-6 py-4 flex items-center justify-between gap-4 text-left hover:bg-white/30 transition-colors cursor-pointer"
+                  >
+                    <div className="min-w-0">
+                      <h3 className="text-base font-bold text-slate-900 inline-flex items-center gap-2">
                         <ImageIcon className="w-4 h-4 text-teal-700 shrink-0" aria-hidden="true" />
                         <span>Background Appearance</span>
                       </h3>
-                      <p className="text-xs text-slate-600 mt-1 leading-relaxed">
-                        Choose between the default transparent background or a mild image from your local{' '}
-                        <span className="font-semibold text-slate-800">Pictures/Fresh Breath</span> folder. The animated{' '}
-                        <span className="font-semibold text-slate-800">Fresh Breath</span> wave watermark always stays active on top.
+                      <p className="text-xs text-slate-600 mt-0.5 truncate">
+                        {localBackgrounds.images.length === 0
+                          ? 'Transparent (Default) only'
+                          : backgroundPref.mode === 'image'
+                            ? `Custom Image · ${localBackgrounds.images.length} available`
+                            : `Transparent (Default) · ${localBackgrounds.images.length} local image(s) ready`}
                       </p>
                     </div>
+                    {openSettingsSections.background ? (
+                      <ChevronDown className="w-4 h-4 text-slate-500 shrink-0" aria-hidden="true" />
+                    ) : (
+                      <ChevronRight className="w-4 h-4 text-slate-500 shrink-0" aria-hidden="true" />
+                    )}
+                  </button>
+
+                  {openSettingsSections.background && (
+                  <div className="px-6 pb-6 pt-3 border-t border-white/60 flex flex-col gap-4">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <p className="text-xs text-slate-600 leading-relaxed max-w-xl">
+                      Choose between the default transparent background or a mild image from your local{' '}
+                      <span className="font-semibold text-slate-800">Pictures/Fresh Breath</span> folder. The animated{' '}
+                      <span className="font-semibold text-slate-800">Fresh Breath</span> wave watermark always stays active on top.
+                    </p>
                     <button
                       type="button"
                       onClick={() => void onRefreshLocalBackgrounds()}
@@ -5941,6 +6078,8 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                         </div>
                       )}
                     </div>
+                  )}
+                  </div>
                   )}
                 </div>
 
