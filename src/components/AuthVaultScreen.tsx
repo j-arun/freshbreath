@@ -17,7 +17,11 @@ import {
   loginVaultOnServer,
 } from '../utils/gatewayApi';
 
+import type { AppRunMode } from '../App';
+
 interface AuthVaultScreenProps {
+  appMode: AppRunMode;
+  onChangeAppMode: (mode: AppRunMode) => void;
   onAuthenticated: (session: {
     token: string;
     username: string;
@@ -28,7 +32,11 @@ interface AuthVaultScreenProps {
   }) => void;
 }
 
-export const AuthVaultScreen: React.FC<AuthVaultScreenProps> = ({ onAuthenticated }) => {
+export const AuthVaultScreen: React.FC<AuthVaultScreenProps> = ({
+  appMode,
+  onChangeAppMode,
+  onAuthenticated,
+}) => {
   const [mode, setMode] = useState<'login' | 'create'>('create');
   const [knownUsernames, setKnownUsernames] = useState<string[]>([]);
   const [checkingStatus, setCheckingStatus] = useState(true);
@@ -490,6 +498,63 @@ export const AuthVaultScreen: React.FC<AuthVaultScreenProps> = ({ onAuthenticate
                 <Lock className="w-4 h-4" aria-hidden="true" />
                 <span>{loading ? 'Decrypting Vault...' : 'Unlock & Enter Fresh Breath'}</span>
               </button>
+
+              <div className="pt-4 mt-1 border-t border-slate-200/75 flex flex-col gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-slate-700">
+                    Application Mode
+                  </span>
+                  <div
+                    role="group"
+                    aria-label="Application Mode"
+                    className="inline-flex items-center gap-1 p-1 rounded-xl glass-subpanel"
+                  >
+                    <button
+                      type="button"
+                      aria-pressed={appMode === 'prod'}
+                      onClick={() => onChangeAppMode('prod')}
+                      className={`px-3 py-1 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+                        appMode === 'prod'
+                          ? 'bg-rose-700 text-white shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      Prod
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={appMode === 'dev'}
+                      onClick={() => onChangeAppMode('dev')}
+                      className={`px-3 py-1 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+                        appMode === 'dev'
+                          ? 'bg-teal-700 text-white shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      Dev
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={appMode === 'test'}
+                      onClick={() => onChangeAppMode('test')}
+                      className={`px-3 py-1 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+                        appMode === 'test'
+                          ? 'bg-amber-700 text-white shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      Test
+                    </button>
+                  </div>
+                </div>
+                <p className="text-[11px] text-slate-600 leading-relaxed">
+                  {appMode === 'prod'
+                    ? 'Prod Mode runs real, unfiltered Sensitive Mode (Standard + Inferred Profile) with direct OTP-gated escalation.'
+                    : appMode === 'test'
+                      ? 'Test Mode runs Protected Mode (Standard Profile only) with copy-paste escalation (no cloud API calls).'
+                      : 'Dev Mode runs Protected Mode (Standard Profile only) with direct OTP-gated escalation.'}
+                </p>
+              </div>
             </form>
           )}
         </div>

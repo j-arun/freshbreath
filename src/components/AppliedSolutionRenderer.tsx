@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
@@ -9,18 +9,164 @@ import {
   Globe,
   Hourglass,
   Sparkles,
+  Square,
+  Volume2,
 } from 'lucide-react';
 import { AppliedEscalationView, GroundingLink } from '../types/planner';
 import { formatElapsedDuration } from '../utils/useElapsedTimer';
 
 interface AppliedSolutionRendererProps {
   title?: string;
+  biggerPicture?: string;
   appliedNarrative?: string;
   appliedLayout?: AppliedEscalationView;
   groundingLinks?: GroundingLink[];
   durationSeconds?: number;
   compact?: boolean;
 }
+
+function cleanTextForSpeech(input: string): string {
+  return input
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '$1')
+    .replace(/https?:\/\/[^\s<>"')\]]+/g, '')
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/^#{1,6}\s+/gm, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function buildResolutionSpeechScript(params: {
+  biggerPicture?: string;
+  bestPickTitle?: string;
+  bestPickReasoning?: string;
+  backupAndWatchOuts?: string[];
+}): string {
+  const sections: string[] = [];
+
+  if (params.biggerPicture?.trim()) {
+    const cleaned = cleanTextForSpeech(params.biggerPicture);
+    if (cleaned) {
+      sections.push(`Bigger Picture. ${cleaned}`);
+    }
+  }
+
+  const verdictParts: string[] = [];
+  if (params.bestPickTitle?.trim()) {
+    const cleanedTitle = cleanTextForSpeech(params.bestPickTitle);
+    if (cleanedTitle) verdictParts.push(cleanedTitle);
+  }
+  if (params.bestPickReasoning?.trim()) {
+    const cleanedReason = cleanTextForSpeech(params.bestPickReasoning);
+    if (cleanedReason) verdictParts.push(cleanedReason);
+  }
+  if (verdictParts.length > 0) {
+    sections.push(`Personal Fit Verdict. ${verdictParts.join('. ')}`);
+  }
+
+  const fallbacks = (params.backupAndWatchOuts ?? [])
+    .map((item) => cleanTextForSpeech(item))
+    .filter(Boolean);
+  if (fallbacks.length > 0) {
+    sections.push(`Fallbacks, Contingencies and Watch-Outs. ${fallbacks.join('. ')}`);
+  }
+
+  return sections.join('. ');
+}
+
+function pickPreferredVoice(): SpeechSynthesisVoice | null {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return null;
+  const voices = window.speechSynthesis.getVoices();
+  if (!voices.length) return null;
+  return (
+    voices.find((v) => /microsoft/i.test(v.name) && /^en/i.test(v.lang)) ||
+    voices.find((v) => /^en-US/i.test(v.lang)) ||
+    voices.find((v) => /^en/i.test(v.lang)) ||
+    null
+  );
+}
+
+export const VoiceOutButton: React.FC<{
+  text: string;
+  label?: string;
+  ariaLabel?: string;
+  className?: string;
+}> = ({
+  text,
+  label = 'Read aloud',
+  ariaLabel = 'Read resolution aloud using system speaker',
+  className = '',
+}) => {
+  const [speaking, setSpeaking] = useState(false);
+  const supported =
+    typeof window !== 'undefined' &&
+    'speechSynthesis' in window &&
+    typeof SpeechSynthesisUtterance !== 'undefined';
+
+  useEffect(() => {
+    return () => {
+      if (supported) {
+        window.speechSynthesis.cancel();
+      }
+    };
+  }, [supported]);
+
+  useEffect(() => {
+    // Stop active speech if the underlying text changes
+    if (speaking && supported) {
+      window.speechSynthesis.cancel();
+      setSpeaking(false);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [text]);
+
+  if (!supported || !text.trim()) return null;
+
+  const handleToggleSpeak = () => {
+    if (speaking) {
+      window.speechSynthesis.cancel();
+      setSpeaking(false);
+      return;
+    }
+    window.speechSynthesis.cancel();
+    const utterance = new SpeechSynthesisUtterance(text);
+    const voice = pickPreferredVoice();
+    if (voice) utterance.voice = voice;
+    utterance.rate = 1;
+    utterance.pitch = 1;
+    utterance.onend = () => setSpeaking(false);
+    utterance.onerror = () => setSpeaking(false);
+    setSpeaking(true);
+    window.speechSynthesis.speak(utterance);
+  };
+
+  return (
+    <button
+      type="button"
+      onClick={handleToggleSpeak}
+      aria-pressed={speaking}
+      aria-label={speaking ? 'Stop reading aloud' : ariaLabel}
+      title={speaking ? 'Stop playback' : 'Play Bigger Picture, Personal Fit Verdict, and Fallbacks'}
+      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+        speaking
+          ? 'bg-teal-700 border-teal-800 text-white hover:bg-teal-800'
+          : 'bg-white/85 border-teal-200/85 text-teal-900 hover:bg-teal-50'
+      } ${className}`}
+    >
+      {speaking ? (
+        <>
+          <Square className="w-3 h-3 fill-current shrink-0" aria-hidden="true" />
+          <span>Stop</span>
+        </>
+      ) : (
+        <>
+          <Volume2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+          <span>{label}</span>
+        </>
+      )}
+    </button>
+  );
+};
 
 function getHostname(uri: string): string {
   try {
@@ -259,6 +405,7 @@ const RichMarkdownBlockLines: React.FC<{ lines: string[] }> = ({ lines }) => {
 
 export const AppliedSolutionRenderer: React.FC<AppliedSolutionRendererProps> = ({
   title = 'Applied Solution from Escalation',
+  biggerPicture,
   appliedNarrative,
   appliedLayout,
   groundingLinks,
@@ -273,6 +420,22 @@ export const AppliedSolutionRenderer: React.FC<AppliedSolutionRendererProps> = (
   const parsedMarkdownSections =
     !hasStructuredView && appliedNarrative ? splitMarkdownSections(appliedNarrative) : [];
 
+  const speechScript = useMemo(
+    () =>
+      buildResolutionSpeechScript({
+        biggerPicture,
+        bestPickTitle: appliedLayout?.bestPickTitle,
+        bestPickReasoning: appliedLayout?.bestPickReasoning,
+        backupAndWatchOuts: appliedLayout?.backupAndWatchOuts,
+      }),
+    [
+      appliedLayout?.backupAndWatchOuts,
+      appliedLayout?.bestPickReasoning,
+      appliedLayout?.bestPickTitle,
+      biggerPicture,
+    ],
+  );
+
   return (
     <div className="rounded-2xl bg-gradient-to-br from-amber-50/75 via-white/75 to-teal-50/65 border border-amber-200/80 p-4 sm:p-5 shadow-[0_14px_34px_-14px_rgba(15,23,42,0.14),inset_0_1px_0_rgba(255,255,255,0.95)] flex flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-amber-200/70">
@@ -280,26 +443,35 @@ export const AppliedSolutionRenderer: React.FC<AppliedSolutionRendererProps> = (
           <Sparkles className="w-4 h-4 text-amber-700 shrink-0" aria-hidden="true" />
           <span>{title}</span>
         </div>
-        {(durationSeconds !== undefined || (groundingLinks && groundingLinks.length > 0)) && (
-          <div className="flex flex-wrap items-center gap-2 text-[11px] font-medium text-teal-900 tabular-nums">
-            {durationSeconds !== undefined && (
-              <span className="inline-flex items-center gap-1 text-amber-900">
-                <Hourglass className="w-3 h-3 text-amber-700 shrink-0" aria-hidden="true" />
-                <span>Applied in {formatElapsedDuration(durationSeconds)}</span>
-              </span>
-            )}
-            {durationSeconds !== undefined && groundingLinks && groundingLinks.length > 0 && (
-              <span aria-hidden="true" className="text-slate-400">
-                ·
-              </span>
-            )}
-            {groundingLinks && groundingLinks.length > 0 && (
-              <span>
-                {groundingLinks.length} verified source{groundingLinks.length === 1 ? '' : 's'} linked
-              </span>
-            )}
-          </div>
-        )}
+        <div className="flex flex-wrap items-center gap-2.5">
+          {(durationSeconds !== undefined || (groundingLinks && groundingLinks.length > 0)) && (
+            <div className="flex flex-wrap items-center gap-2 text-[11px] font-medium text-teal-900 tabular-nums">
+              {durationSeconds !== undefined && (
+                <span className="inline-flex items-center gap-1 text-amber-900">
+                  <Hourglass className="w-3 h-3 text-amber-700 shrink-0" aria-hidden="true" />
+                  <span>Applied in {formatElapsedDuration(durationSeconds)}</span>
+                </span>
+              )}
+              {durationSeconds !== undefined && groundingLinks && groundingLinks.length > 0 && (
+                <span aria-hidden="true" className="text-slate-400">
+                  ·
+                </span>
+              )}
+              {groundingLinks && groundingLinks.length > 0 && (
+                <span>
+                  {groundingLinks.length} verified source{groundingLinks.length === 1 ? '' : 's'} linked
+                </span>
+              )}
+            </div>
+          )}
+          {speechScript && (
+            <VoiceOutButton
+              text={speechScript}
+              label="Read aloud"
+              ariaLabel="Read Bigger Picture, Personal Fit Verdict, and Fallbacks aloud"
+            />
+          )}
+        </div>
       </div>
 
       {/* 1. Structured Elevated Presentation (when Local LLM returned optionCards / bestPick) */}

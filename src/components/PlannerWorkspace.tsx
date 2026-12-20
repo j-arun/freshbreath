@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
+  BookOpen,
   Brain,
   CalendarCheck,
   Check,
@@ -33,6 +34,7 @@ import {
   Plus,
   RefreshCw,
   RotateCcw,
+  Settings,
   Shield,
   ShieldCheck,
   ShoppingBag,
@@ -48,7 +50,7 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import type { PayloadUpdater } from '../App';
+import type { AppRunMode, PayloadUpdater } from '../App';
 import { PROFILE_QUESTIONS, PROFILE_SECTIONS } from '../data/profileQuestions';
 import {
   getLifeProjectTemplate,
@@ -115,7 +117,7 @@ import {
   WrappedPendingQueueBlob,
   WrappedVaultBlob,
 } from '../utils/vaultCrypto';
-import { AppliedSolutionRenderer } from './AppliedSolutionRenderer';
+import { AppliedSolutionRenderer, VoiceOutButton } from './AppliedSolutionRenderer';
 import { EscalationGateModal } from './EscalationGateModal';
 import { GoogleSignInButton } from './GoogleSignInButton';
 import { GoogleTasksSyncModal } from './GoogleTasksSyncModal';
@@ -128,7 +130,7 @@ import {
   AuthenticatorEnrollmentPanel,
   SensitiveModeUnlockModal,
 } from './SensitiveModeUnlockModal';
-import { SetupGuideContent } from './SetupGuide';
+import { SetupGuideModal } from './SetupGuide';
 import {
   clearCachedGoogleAccessToken,
   getDefaultGoogleOAuthClientId,
@@ -159,6 +161,7 @@ interface PlannerWorkspaceProps {
   username: string;
   masterKey: CryptoKey;
   totpEnabled: boolean;
+  appMode: AppRunMode;
   payload: EncryptedVaultPayload;
   vaultBlob: WrappedVaultBlob;
   savingVault: boolean;
@@ -168,13 +171,40 @@ interface PlannerWorkspaceProps {
   onDeleteVault: (code: string) => Promise<void>;
 }
 
-type WorkspaceView = 'challenges' | 'daily' | 'escalations' | 'settings' | 'guide';
+type WorkspaceView = 'challenges' | 'daily' | 'settings';
+
+const PENDING_INFER_ALERT_DAYS = 8;
+
+function formatPendingSourceLabel(source: PendingInferencePrompt['source']): string {
+  switch (source) {
+    case 'thread_goal':
+      return 'New goal';
+    case 'bubble_answer':
+      return 'Thread answer';
+    case 'path_selection':
+      return 'Chosen path';
+    case 'manual_profile_update':
+      return 'Profile upgrade';
+    default:
+      return 'Update';
+  }
+}
+
+function summarizePendingPrompt(item: PendingInferencePrompt, maxLen = 72): string {
+  const raw = item.promptText
+    .replace(/\s+/g, ' ')
+    .replace(/^(Goal|Context|User manually upgraded Standard Profile with):\s*/i, '')
+    .trim();
+  const base = raw || item.threadTitle || formatPendingSourceLabel(item.source);
+  return base.length > maxLen ? `${base.slice(0, maxLen - 1).trimEnd()}…` : base;
+}
 
 export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
   token,
   username,
   masterKey,
   totpEnabled,
+  appMode,
   payload,
   vaultBlob,
   savingVault,
@@ -183,11 +213,24 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
   onLockVault,
   onDeleteVault,
 }) => {
+  const isTestMode = appMode === 'test';
   const [view, setView] = useState<WorkspaceView>('challenges');
   const ownerName = formatVaultOwnerName(username);
-  // Session operating mode always starts cleanly in Normal Mode (Copy 1 only)
-  const [operatingMode, setOperatingMode] = useState<AppOperatingMode>('normal');
+  // Prod Mode opens directly in unfiltered Sensitive Mode; Dev & Test run Protected (Standard Profile) Mode
+  const [operatingMode, setOperatingMode] = useState<AppOperatingMode>(() =>
+    appMode === 'prod' ? 'sensitive' : 'normal',
+  );
   const [showSensitiveUnlockModal, setShowSensitiveUnlockModal] = useState(false);
+  const [showEscalationsModal, setShowEscalationsModal] = useState(false);
+  const [showSetupGuideModal, setShowSetupGuideModal] = useState(false);
+
+  const handleCloseEscalationsModal = () => {
+    setShowEscalationsModal(false);
+    setEscalationsAuditUnlocked(false);
+    setEscalationsTotpCode('');
+    setEscalationsUnlockError(null);
+    setExpandedAuditIds([]);
+  };
 
   // Manual Inference Pipeline: RAM cache + AES-256-GCM pre-encrypted offload buffer
   const [pendingQueue, setPendingQueue] = useState<PendingInferencePrompt[]>([]);
@@ -216,7 +259,6 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
   const [newContext, setNewContext] = useState('');
   const [newKind, setNewKind] = useState<ChallengeKind>('project');
   const [newTemplateId, setNewTemplateId] = useState<LifeProjectTemplateId>('custom');
-  const [newIsTestThread, setNewIsTestThread] = useState(false);
 
   // Active bubble inputs & Reiterate & Dig Deeper
   const [bubbleAnswer, setBubbleAnswer] = useState('');
@@ -921,6 +963,18 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
   const inferablePendingQueue = pendingQueue.filter(
     (item) => !item.threadId || !nonLiveThreadIds.has(item.threadId),
   );
+  const heldPendingCount = pendingQueue.length - inferablePendingQueue.length;
+  const oldestPendingMs = inferablePendingQueue.reduce<number | null>((oldest, item) => {
+    const ms = Date.parse(item.createdAt);
+    if (!Number.isFinite(ms)) return oldest;
+    return oldest === null ? ms : Math.min(oldest, ms);
+  }, null);
+  const oldestPendingDays =
+    oldestPendingMs !== null
+      ? Math.max(0, Math.floor((Date.now() - oldestPendingMs) / (24 * 60 * 60 * 1000)))
+      : 0;
+  const isPendingAlertDue =
+    inferablePendingQueue.length > 0 && oldestPendingDays >= PENDING_INFER_ALERT_DAYS;
 
   const replaceChallenge = async (updated: ChallengeItem) => {
     await onUpdatePayload((prev) => {
@@ -1003,7 +1057,6 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
       kind: newKind,
       stage: 'discovering',
       isLive: true,
-      isTestThread: newIsTestThread,
       templateId: newKind === 'project' ? newTemplateId : undefined,
       templateLabel: selectedTemplate && selectedTemplate.id !== 'custom' ? selectedTemplate.label : undefined,
       bubbles: [],
@@ -1039,7 +1092,6 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
       setNewTitle('');
       setNewContext('');
       setNewTemplateId('custom');
-      setNewIsTestThread(false);
       setBubbleAnswer('');
       setChosenWorkaround('');
       setBackgroundReadyTitle(saved.title);
@@ -1571,6 +1623,35 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
     }
   };
 
+  const handleDiscardPendingInference = async () => {
+    if (inferablePendingQueue.length === 0 || inferringProfile) return;
+    setError(null);
+    setInferenceNotice(null);
+    const discardedIds = new Set(inferablePendingQueue.map((item) => item.id));
+    const remainingQueue = pendingQueueRef.current.filter((item) => !discardedIds.has(item.id));
+    pendingQueueRef.current = remainingQueue;
+    setPendingQueue(remainingQueue);
+    try {
+      if (remainingQueue.length > 0) {
+        const encryptedBlob = await encryptPendingQueueWithMasterKey(masterKey, remainingQueue);
+        preEncryptedPendingRef.current = encryptedBlob;
+        await savePendingInferenceBlob(token, encryptedBlob);
+      } else {
+        preEncryptedPendingRef.current = null;
+        await clearPendingInferenceBlob(token);
+      }
+      setInferenceNotice(
+        `Discarded ${discardedIds.size} pending profile update(s). Your Standard and Inferred Profiles were unchanged.`,
+      );
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'Cleared pending updates locally, but failed to update the encrypted queue.',
+      );
+    }
+  };
+
   const handleRevertToWeek = async (weekKey: string) => {
     setCopy2Notice(null);
     const { nextInferred, nextVersions } = revertInferredToWeek(currentWeeklyVersions, weekKey);
@@ -1671,15 +1752,6 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
     await replaceChallenge({
       ...activeChallenge,
       isLive: nextIsLive,
-      updatedAt: new Date().toISOString(),
-    });
-  };
-
-  const handleToggleThreadTestMode = async () => {
-    if (!activeChallenge) return;
-    await replaceChallenge({
-      ...activeChallenge,
-      isTestThread: !activeChallenge.isTestThread,
       updatedAt: new Date().toISOString(),
     });
   };
@@ -1888,77 +1960,10 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
             >
               Daily Focus ({allDailyTasks.filter((x) => !x.task.completed).length})
             </button>
-            <button
-              type="button"
-              onClick={() => navigateToView('escalations')}
-              className={`whitespace-nowrap shrink-0 pb-0.5 transition-colors cursor-pointer ${
-                view === 'escalations'
-                  ? 'text-teal-800 border-b-2 border-teal-700'
-                  : 'hover:text-slate-900 border-b-2 border-transparent'
-              }`}
-            >
-              Escalations
-            </button>
-            <button
-              type="button"
-              onClick={() => navigateToView('settings')}
-              className={`whitespace-nowrap shrink-0 pb-0.5 transition-colors cursor-pointer ${
-                view === 'settings'
-                  ? 'text-teal-800 border-b-2 border-teal-700'
-                  : 'hover:text-slate-900 border-b-2 border-transparent'
-              }`}
-            >
-              Settings
-            </button>
-            <button
-              type="button"
-              onClick={() => navigateToView('guide')}
-              className={`whitespace-nowrap shrink-0 pb-0.5 transition-colors cursor-pointer ${
-                view === 'guide'
-                  ? 'text-teal-800 border-b-2 border-teal-700'
-                  : 'hover:text-slate-900 border-b-2 border-transparent'
-              }`}
-            >
-              Setup Guide
-            </button>
           </nav>
 
-          {/* Icon-only Manual Inference Trigger, Sensitive Mode Toggle & Log Out */}
+          {/* Mode Toggle & Log Out */}
           <div className="shrink-0 flex items-center gap-2">
-            {(() => {
-              const blockedByCurrentThreadOff =
-                view === 'challenges' && !creatingNew && !!activeChallenge && !isThreadLive;
-              const canInfer =
-                inferablePendingQueue.length > 0 && !inferringProfile && !blockedByCurrentThreadOff;
-              return (
-                <button
-                  type="button"
-                  disabled={!canInfer}
-                  onClick={() => void handleRunManualInference()}
-                  aria-label={
-                    blockedByCurrentThreadOff
-                      ? 'Live is OFF for this thread — turn Live ON to infer'
-                      : 'Infer the profile'
-                  }
-                  title={
-                    blockedByCurrentThreadOff
-                      ? 'Live is OFF for this thread — turn Live ON to infer'
-                      : 'Infer the profile'
-                  }
-                  className={`inline-flex items-center justify-center p-2 rounded-lg border transition-colors ${
-                    canInfer
-                      ? 'border-teal-700/75 bg-teal-50/85 text-teal-900 hover:bg-teal-100/85 cursor-pointer'
-                      : 'border-white/70 bg-white/45 text-slate-400 cursor-not-allowed'
-                  }`}
-                >
-              {inferringProfile ? (
-                <RefreshCw className="w-4 h-4 animate-spin text-teal-700" aria-hidden="true" />
-              ) : (
-                <Sparkles className="w-4 h-4" aria-hidden="true" />
-              )}
-                </button>
-              );
-            })()}
 
             <button
               type="button"
@@ -1995,6 +2000,21 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
 
             <button
               type="button"
+              onClick={() => navigateToView('settings')}
+              aria-label="Settings"
+              aria-pressed={view === 'settings'}
+              title="Settings"
+              className={`inline-flex items-center justify-center p-2 rounded-lg border transition-colors shrink-0 cursor-pointer ${
+                view === 'settings'
+                  ? 'border-teal-700/70 bg-teal-50/85 text-teal-900'
+                  : 'border-transparent text-slate-700 hover:text-slate-900 hover:bg-white/60'
+              }`}
+            >
+              <Settings className="w-4 h-4" aria-hidden="true" />
+            </button>
+
+            <button
+              type="button"
               onClick={() => void handleLockWithFlush()}
               aria-label="Lock Vault & Log Out"
               title="Lock Vault & Log Out"
@@ -2006,7 +2026,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
         </div>
       </header>
 
-      <main className="flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 py-6">
+      <main className="flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 pt-6 pb-20">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           {/* Left Navigation Rail */}
           <aside className="lg:col-span-3 flex flex-col gap-4 lg:sticky lg:top-20">
@@ -2157,6 +2177,52 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                 })
               )}
             </div>
+
+            {isPendingAlertDue && view !== 'settings' && (
+              <div
+                role="status"
+                className="rounded-2xl bg-amber-50/90 backdrop-blur-md border border-amber-300/85 p-3.5 shadow-[0_10px_24px_-12px_rgba(180,83,9,0.28)] flex flex-col gap-2"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-bold text-amber-950">
+                    <Sparkles className="w-3.5 h-3.5 text-amber-700 shrink-0" aria-hidden="true" />
+                    <span>Profile update pending</span>
+                  </span>
+                  <span className="font-mono text-[10px] font-semibold text-amber-900 tabular-nums">
+                    {oldestPendingDays}d
+                  </span>
+                </div>
+                <p className="text-[11px] text-amber-950/90 leading-snug">
+                  {inferablePendingQueue.length} item(s) waiting to be inferred or discarded.
+                </p>
+                <ul className="flex flex-col gap-1 text-[11px] text-slate-800">
+                  {inferablePendingQueue.slice(0, 3).map((item) => (
+                    <li key={item.id} className="truncate">
+                      <span className="font-semibold text-slate-900">
+                        {formatPendingSourceLabel(item.source)}:
+                      </span>{' '}
+                      {summarizePendingPrompt(item, 42)}
+                    </li>
+                  ))}
+                  {inferablePendingQueue.length > 3 && (
+                    <li className="text-[10px] text-slate-600">
+                      +{inferablePendingQueue.length - 3} more pending
+                    </li>
+                  )}
+                </ul>
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigateToView('settings');
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }}
+                  className="mt-0.5 w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-amber-700 hover:bg-amber-800 rounded-lg transition-colors cursor-pointer"
+                >
+                  <span>Merge or Discard in Settings</span>
+                  <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+              </div>
+            )}
           </aside>
 
           {/* Main Workspace Area */}
@@ -2457,48 +2523,6 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                       </div>
                     </div>
 
-                    {/* Testing Mode Switch */}
-                    <div className="rounded-xl glass-subpanel px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-3">
-                      <div className="max-w-xl">
-                        <div className="text-xs font-semibold text-slate-800">
-                          Testing Mode (Manual Consumer Gemini / Claude Response Paste)
-                        </div>
-                        <p className="text-[11px] text-slate-600 mt-0.5 leading-relaxed">
-                          Copy the sanitized prompt to run in your consumer Gemini app and paste the reply straight back into Fresh Breath to test embedding &amp; UI without waiting on live API timeouts.
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        role="switch"
-                        aria-checked={newIsTestThread}
-                        aria-label="Create thread in testing mode"
-                        disabled={thinking}
-                        onClick={() => setNewIsTestThread((prev) => !prev)}
-                        className={`inline-flex items-center gap-2 px-3 py-1.5 text-xs font-semibold rounded-lg border transition-colors whitespace-nowrap cursor-pointer ${
-                          newIsTestThread
-                            ? 'bg-amber-50/90 border-amber-300/85 text-amber-950'
-                            : 'bg-white/60 border-slate-300/80 text-slate-700 hover:bg-white/85'
-                        }`}
-                      >
-                        <span>Test Mode</span>
-                        <span
-                          aria-hidden="true"
-                          className={`relative inline-flex h-4 w-7 items-center rounded-full transition-colors ${
-                            newIsTestThread ? 'bg-amber-700' : 'bg-slate-400'
-                          }`}
-                        >
-                          <span
-                            className={`inline-block h-3 w-3 transform rounded-full bg-white transition-transform ${
-                              newIsTestThread ? 'translate-x-3.5' : 'translate-x-0.5'
-                            }`}
-                          />
-                        </span>
-                        <span className="font-mono text-[11px] uppercase tracking-wide">
-                          {newIsTestThread ? 'ON' : 'OFF'}
-                        </span>
-                      </button>
-                    </div>
-
                     <div className="flex flex-wrap items-center justify-end gap-3">
                       {payload.challenges.length > 0 && !thinking && (
                         <button
@@ -2661,7 +2685,6 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                             : 'Life / Project Thread'}{' '}
                         · {resolvedBubbles.length} resolved iteration(s) ·{' '}
                         {activeChallenge.escalationHistory.length} escalation(s)
-                        {activeChallenge.isTestThread ? ' · Testing Mode' : ''}
                       </div>
                       <h1 className="text-xl font-bold text-slate-900 text-balance">
                         {activeChallenge.title}
@@ -2706,36 +2729,6 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                           {summarizingThread
                             ? `Summarizing... (${formattedThinkingTime})`
                             : 'Thread Summary'}
-                        </span>
-                      </button>
-                      <button
-                        type="button"
-                        role="switch"
-                        aria-checked={Boolean(activeChallenge.isTestThread)}
-                        aria-label="Testing mode toggle"
-                        onClick={() => void handleToggleThreadTestMode()}
-                        title="Toggle Testing Mode to copy prompts and paste consumer Gemini/Claude replies directly"
-                        className={`inline-flex items-center gap-2 px-3 py-1.5 text-xs font-semibold rounded-lg border transition-colors whitespace-nowrap cursor-pointer ${
-                          activeChallenge.isTestThread
-                            ? 'bg-amber-50/90 border-amber-300/85 text-amber-950 hover:bg-amber-100/90'
-                            : 'bg-white/60 border-slate-300/80 text-slate-700 hover:bg-white/85'
-                        }`}
-                      >
-                        <span>Test</span>
-                        <span
-                          aria-hidden="true"
-                          className={`relative inline-flex h-4 w-7 items-center rounded-full transition-colors ${
-                            activeChallenge.isTestThread ? 'bg-amber-700' : 'bg-slate-400'
-                          }`}
-                        >
-                          <span
-                            className={`inline-block h-3 w-3 transform rounded-full bg-white transition-transform ${
-                              activeChallenge.isTestThread ? 'translate-x-3.5' : 'translate-x-0.5'
-                            }`}
-                          />
-                        </span>
-                        <span className="font-mono text-[11px] uppercase tracking-wide">
-                          {activeChallenge.isTestThread ? 'ON' : 'OFF'}
                         </span>
                       </button>
                       <button
@@ -2961,8 +2954,17 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
 
                       {activeBubble.biggerPicture && (
                         <div className="rounded-xl bg-teal-50/65 border border-teal-200/80 p-3.5 text-xs text-teal-950 leading-relaxed">
-                          <div className="font-bold text-teal-900 mb-1">
-                            Bigger Picture
+                          <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+                            <span className="font-bold text-teal-900">
+                              Bigger Picture
+                            </span>
+                            {!(activeBubble.appliedNarrative || activeBubble.appliedLayout) && (
+                              <VoiceOutButton
+                                text={`Bigger Picture. ${activeBubble.biggerPicture}`}
+                                label="Read aloud"
+                                ariaLabel="Read Bigger Picture aloud"
+                              />
+                            )}
                           </div>
                           <p>{activeBubble.biggerPicture}</p>
                         </div>
@@ -2971,6 +2973,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                       {(activeBubble.appliedNarrative || activeBubble.appliedLayout) && (
                         <AppliedSolutionRenderer
                           title="Applied Solution from Escalation"
+                          biggerPicture={activeBubble.biggerPicture}
                           appliedNarrative={activeBubble.appliedNarrative}
                           appliedLayout={activeBubble.appliedLayout}
                           groundingLinks={activeBubble.groundingLinks}
@@ -3148,7 +3151,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                               <span>Pause</span>
                             </button>
                           )}
-                          {activeChallenge.isTestThread && isThreadLive && !activeBubble.suggestEscalation && (
+                          {isTestMode && isThreadLive && !activeBubble.suggestEscalation && (
                             <button
                               type="button"
                               disabled={thinking || consolidatingThread?.threadId === activeChallenge.id}
@@ -3210,6 +3213,11 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                   const settledLinks =
                     latestAppliedBubble?.groundingLinks || latestEscalation?.groundingLinks;
 
+                  const latestBiggerPictureBubble = [...resolvedBubbles]
+                    .reverse()
+                    .find((b) => Boolean(b.biggerPicture));
+                  const settledBiggerPicture =
+                    latestAppliedBubble?.biggerPicture || latestBiggerPictureBubble?.biggerPicture;
                   const settledLayout =
                     latestAppliedBubble?.appliedLayout || latestEscalation?.appliedLayout;
 
@@ -3220,6 +3228,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                         {(settledNarrative || settledLayout) && (
                           <AppliedSolutionRenderer
                             title="Applied Guidance Summary"
+                            biggerPicture={settledBiggerPicture}
                             appliedNarrative={settledNarrative}
                             appliedLayout={settledLayout}
                             groundingLinks={settledLinks}
@@ -3228,6 +3237,19 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                               latestEscalation?.consolidationDurationSeconds
                             }
                           />
+                        )}
+                        {!settledNarrative && !settledLayout && settledBiggerPicture && (
+                          <div className="rounded-xl bg-teal-50/65 border border-teal-200/80 p-3.5 text-xs text-teal-950 leading-relaxed">
+                            <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+                              <span className="font-bold text-teal-900">Bigger Picture</span>
+                              <VoiceOutButton
+                                text={`Bigger Picture. ${settledBiggerPicture}`}
+                                label="Read aloud"
+                                ariaLabel="Read Bigger Picture aloud"
+                              />
+                            </div>
+                            <p>{settledBiggerPicture}</p>
+                          </div>
                         )}
 
                         <div className="text-center flex flex-col items-center gap-2.5">
@@ -4177,304 +4199,6 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
               </div>
             )}
 
-            {view === 'escalations' && (() => {
-              const allAuditEntries = payload.challenges
-                .flatMap((ch) =>
-                  ch.escalationHistory.map((esc) => ({
-                    challengeId: ch.id,
-                    challengeTitle: ch.title,
-                    record: esc,
-                  })),
-                )
-                .sort(
-                  (a, b) =>
-                    new Date(b.record.createdAt).getTime() - new Date(a.record.createdAt).getTime(),
-                );
-
-              const totalInputTokens = allAuditEntries.reduce(
-                (sum, item) => sum + (item.record.inputTokens ?? 0),
-                0,
-              );
-              const totalOutputTokens = allAuditEntries.reduce(
-                (sum, item) => sum + (item.record.outputTokens ?? 0),
-                0,
-              );
-              const totalAllTokens = allAuditEntries.reduce(
-                (sum, item) =>
-                  sum +
-                  (item.record.totalTokens ??
-                    (item.record.inputTokens ?? 0) + (item.record.outputTokens ?? 0)),
-                0,
-              );
-
-              if (!escalationsAuditUnlocked) {
-                return (
-                  <div className="glass-panel rounded-2xl p-6 max-w-xl flex flex-col gap-4">
-                    <div className="flex items-start gap-3">
-                      <Lock className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" aria-hidden="true" />
-                      <div>
-                        <h1 className="text-lg font-bold text-slate-900">
-                          Authenticator Code Required for Escalations Audit
-                        </h1>
-                        <p className="text-xs text-slate-600 mt-1 leading-relaxed">
-                          This audit report contains exact outbound Zero-PII prompts, provider responses, timestamps, latency, and token metrics across your vault. Unlocking grants one-time view access for this visit only—leaving the Escalations tab immediately re-locks it, and every outbound escalation still requires its own fresh 6-digit OTP verification.
-                        </p>
-                      </div>
-                    </div>
-
-                    {!totpEnabled || escalationsNeedsTotpSetup ? (
-                      <div className="flex flex-col gap-3">
-                        <div className="rounded-xl border border-amber-200/80 bg-amber-50/65 px-3.5 py-2.5 text-xs text-amber-950 leading-relaxed">
-                          <span className="font-semibold">Authenticator Setup Needed: </span>
-                          Bind your Authenticator app once below to unlock Escalations audit records with 6-digit OTP verification.
-                        </div>
-                        <AuthenticatorEnrollmentPanel
-                          token={token}
-                          totpEnabled={totpEnabled}
-                          onEnrolled={() => {
-                            onTotpEnrolled();
-                            setEscalationsNeedsTotpSetup(false);
-                          }}
-                        />
-                      </div>
-                    ) : (
-                      <form onSubmit={handleUnlockEscalationsAudit} className="flex flex-col gap-3">
-                        <div>
-                          <label
-                            htmlFor="escalations-unlock-totp"
-                            className="block text-xs font-semibold text-slate-700 mb-1.5"
-                          >
-                            6-Digit Authenticator Code
-                          </label>
-                          <div className="relative">
-                            <Smartphone
-                              className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2"
-                              aria-hidden="true"
-                            />
-                            <input
-                              id="escalations-unlock-totp"
-                              type="text"
-                              required
-                              autoFocus
-                              inputMode="numeric"
-                              autoComplete="one-time-code"
-                              maxLength={6}
-                              value={escalationsTotpCode}
-                              onChange={(e) =>
-                                setEscalationsTotpCode(e.target.value.replace(/\D/g, '').slice(0, 6))
-                              }
-                              placeholder="123456"
-                              className="w-full rounded-xl glass-input pl-9 pr-3.5 py-2.5 text-sm font-mono tracking-widest"
-                            />
-                          </div>
-                        </div>
-
-                        {escalationsUnlockError && (
-                          <div className="rounded-xl bg-red-50/75 backdrop-blur-md border border-red-200/80 px-3.5 py-2 text-xs text-red-800">
-                            {escalationsUnlockError}
-                          </div>
-                        )}
-
-                        <div className="flex items-center justify-end gap-2.5">
-                          <button
-                            type="submit"
-                            disabled={verifyingEscalations || escalationsTotpCode.length !== 6}
-                            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-50 rounded-lg cursor-pointer"
-                          >
-                            <Lock className="w-3.5 h-3.5" aria-hidden="true" />
-                            <span>
-                              {verifyingEscalations ? 'Verifying OTP...' : 'Unlock Escalations Audit'}
-                            </span>
-                          </button>
-                        </div>
-                      </form>
-                    )}
-                  </div>
-                );
-              }
-
-              return (
-                <div className="flex flex-col gap-5 max-w-4xl">
-                  <div className="glass-panel rounded-2xl p-6 flex flex-wrap items-start justify-between gap-4">
-                    <div>
-                      <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-teal-800 mb-1">
-                        <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>One-time OTP visit unlocked · Auto-locks when leaving this tab</span>
-                      </div>
-                      <h1 className="text-xl font-bold text-slate-900">
-                        Outbound Escalations Audit Report
-                      </h1>
-                      <p className="text-xs text-slate-600 mt-1 leading-relaxed">
-                        Every approved Zero-PII cloud escalation across your encrypted vault, including provider, model, exact timestamps, latency, token usage, and full prompt/response transcripts.
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEscalationsAuditUnlocked(false);
-                        setEscalationsTotpCode('');
-                        setExpandedAuditIds([]);
-                      }}
-                      className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-800 glass-subpanel hover:bg-white/80 rounded-lg cursor-pointer"
-                    >
-                      <Lock className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>Lock Escalations</span>
-                    </button>
-                  </div>
-
-                  {/* Summary Metrics */}
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                    <div className="glass-subpanel rounded-2xl px-4 py-3">
-                      <div className="text-[11px] font-medium text-slate-500">Outbound Escalations</div>
-                      <div className="text-lg font-bold text-slate-900 tabular-nums mt-0.5">
-                        {allAuditEntries.length}
-                      </div>
-                    </div>
-                    <div className="glass-subpanel rounded-2xl px-4 py-3">
-                      <div className="text-[11px] font-medium text-slate-500">Input Tokens Sent</div>
-                      <div className="text-lg font-bold text-slate-900 tabular-nums mt-0.5">
-                        {totalInputTokens.toLocaleString()}
-                      </div>
-                    </div>
-                    <div className="glass-subpanel rounded-2xl px-4 py-3">
-                      <div className="text-[11px] font-medium text-slate-500">Output Tokens Recv</div>
-                      <div className="text-lg font-bold text-slate-900 tabular-nums mt-0.5">
-                        {totalOutputTokens.toLocaleString()}
-                      </div>
-                    </div>
-                    <div className="glass-subpanel rounded-2xl px-4 py-3">
-                      <div className="text-[11px] font-medium text-slate-500">Total Cloud Tokens</div>
-                      <div className="text-lg font-bold text-teal-900 tabular-nums mt-0.5">
-                        {totalAllTokens.toLocaleString()}
-                      </div>
-                    </div>
-                  </div>
-
-                  {allAuditEntries.length === 0 ? (
-                    <div className="glass-panel rounded-2xl p-8 text-center text-xs text-slate-500">
-                      No outbound cloud escalations have been approved yet. When you approve a Zero-PII escalation to Gemini or Claude inside Explore Focused Path, its timestamp, latency, token usage, and exact transcript will appear here.
-                    </div>
-                  ) : (
-                    <div className="flex flex-col gap-3">
-                      {allAuditEntries.map(({ challengeTitle, record }) => {
-                        const isExpanded = expandedAuditIds.includes(record.id);
-                        const hasTokenTelemetry =
-                          record.inputTokens !== undefined ||
-                          record.outputTokens !== undefined ||
-                          record.totalTokens !== undefined;
-                        return (
-                          <div
-                            key={record.id}
-                            className="glass-panel rounded-2xl p-4 flex flex-col gap-3 text-xs"
-                          >
-                            <div className="flex flex-wrap items-start justify-between gap-3">
-                              <div className="flex flex-col gap-1">
-                                <div className="flex flex-wrap items-center gap-2">
-                                  <span className="font-bold text-slate-900">
-                                    {formatProviderDisplayName(record.provider)}
-                                  </span>
-                                  {record.model && (
-                                    <span className="font-mono text-[11px] px-2 py-0.5 rounded bg-white/75 border border-white/80 text-slate-700">
-                                      {record.model}
-                                    </span>
-                                  )}
-                                  <span className="text-[11px] text-slate-500">
-                                    · Thread: <span className="font-medium text-slate-700">{challengeTitle}</span>
-                                  </span>
-                                </div>
-                                <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-600 tabular-nums">
-                                  <span className="inline-flex items-center gap-1">
-                                    <Clock className="w-3 h-3 text-slate-400" aria-hidden="true" />
-                                    {new Date(record.createdAt).toLocaleString()}
-                                  </span>
-                                  <span>
-                                    Duration:{' '}
-                                    <span className="font-semibold text-slate-800">
-                                      {record.latencyMs !== undefined
-                                        ? `${(record.latencyMs / 1000).toFixed(2)}s (${record.latencyMs} ms)`
-                                        : 'Not recorded'}
-                                    </span>
-                                  </span>
-                                  <span>
-                                    Tokens:{' '}
-                                    <span className="font-semibold text-slate-800">
-                                      {hasTokenTelemetry
-                                        ? `${record.inputTokens ?? 0} in · ${record.outputTokens ?? 0} out · ${
-                                            record.totalTokens ??
-                                            (record.inputTokens ?? 0) + (record.outputTokens ?? 0)
-                                          } total${record.tokensEstimated ? ' (est.)' : ''}`
-                                        : 'Not recorded'}
-                                    </span>
-                                  </span>
-                                </div>
-                              </div>
-
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setExpandedAuditIds((prev) =>
-                                    prev.includes(record.id)
-                                      ? prev.filter((id) => id !== record.id)
-                                      : [...prev, record.id],
-                                  )
-                                }
-                                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-semibold text-slate-800 glass-subpanel hover:bg-white/80 rounded-lg cursor-pointer shrink-0"
-                              >
-                                <Eye className="w-3.5 h-3.5 text-teal-700" aria-hidden="true" />
-                                <span>{isExpanded ? 'Hide Transcript' : 'View Exact Prompt & Response'}</span>
-                              </button>
-                            </div>
-
-                            {isExpanded && (
-                              <div className="pt-2 border-t border-white/60 flex flex-col gap-3">
-                                <div>
-                                  <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 mb-1">
-                                    Exact Zero-PII Prompt Sent
-                                  </div>
-                                  <pre className="rounded-xl bg-white/75 border border-white/85 p-3 text-xs font-mono text-slate-900 whitespace-pre-wrap break-words leading-relaxed max-h-56 overflow-y-auto">
-                                    {record.literalPrompt}
-                                  </pre>
-                                </div>
-                                <div>
-                                  <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 mb-1">
-                                    Exact Provider Response Received
-                                  </div>
-                                  <pre className="rounded-xl bg-white/75 border border-white/85 p-3 text-xs text-slate-800 whitespace-pre-wrap break-words leading-relaxed max-h-64 overflow-y-auto font-sans">
-                                    {record.responseText}
-                                  </pre>
-                                </div>
-                                {record.groundingLinks && record.groundingLinks.length > 0 && (
-                                  <div className="flex flex-col gap-1">
-                                    <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-                                      Live Grounding Sources
-                                    </div>
-                                    <div className="flex flex-wrap gap-2">
-                                      {record.groundingLinks.map((link, idx) => (
-                                        <a
-                                          key={idx}
-                                          href={link.uri}
-                                          target="_blank"
-                                          rel="noopener noreferrer"
-                                          className="inline-flex items-center gap-1 text-[11px] font-medium text-teal-800 hover:underline bg-white/70 border border-white/80 rounded-md px-2 py-1"
-                                        >
-                                          <ExternalLink className="w-3 h-3 shrink-0" aria-hidden="true" />
-                                          <span className="truncate max-w-xs">{link.title || link.uri}</span>
-                                        </a>
-                                      ))}
-                                    </div>
-                                  </div>
-                                )}
-                              </div>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-              );
-            })()}
-
             {view === 'settings' && (() => {
               const customBySection = new Map<string, typeof payload.profile.customFacts>();
               for (const fact of payload.profile.customFacts) {
@@ -4525,6 +4249,94 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
 
               return (
               <div className="flex flex-col gap-5 max-w-3xl">
+                {/* Settings > Pending Inferred Profile Review (Top of Settings) */}
+                <div
+                  className={`rounded-2xl p-5 flex flex-col gap-3.5 ${
+                    isPendingAlertDue
+                      ? 'bg-amber-50/85 backdrop-blur-md border border-amber-300/85 shadow-[0_12px_28px_-14px_rgba(180,83,9,0.25)]'
+                      : 'glass-panel'
+                  }`}
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <div className="inline-flex items-center gap-1.5 text-sm font-bold text-slate-900">
+                        <Sparkles
+                          className={`w-4 h-4 shrink-0 ${
+                            isPendingAlertDue ? 'text-amber-700' : 'text-teal-700'
+                          }`}
+                          aria-hidden="true"
+                        />
+                        <span>Inferred Profile Updates</span>
+                      </div>
+                      <p className="text-xs text-slate-600 mt-1 leading-relaxed">
+                        {inferablePendingQueue.length > 0
+                          ? `${inferablePendingQueue.length} pending detail(s) ready to infer and merge into your Inferred Profile${
+                              oldestPendingDays > 0
+                                ? ` · oldest pending ${oldestPendingDays} day(s)`
+                                : ' · added today'
+                            }.${heldPendingCount > 0 ? ` (${heldPendingCount} held while thread Live is OFF.)` : ''}`
+                          : heldPendingCount > 0
+                            ? `${heldPendingCount} detail(s) held until their thread Live switch is turned back ON.`
+                            : 'No pending updates right now — your Inferred Profile is up to date.'}
+                      </p>
+                    </div>
+                    {inferablePendingQueue.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          disabled={inferringProfile}
+                          onClick={() => void handleDiscardPendingInference()}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 glass-subpanel hover:bg-white/85 disabled:opacity-45 rounded-lg cursor-pointer whitespace-nowrap"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>Discard</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={inferringProfile}
+                          onClick={() => void handleRunManualInference()}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-45 rounded-lg cursor-pointer whitespace-nowrap"
+                        >
+                          {inferringProfile ? (
+                            <RefreshCw className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                          ) : (
+                            <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+                          )}
+                          <span>{inferringProfile ? 'Inferring...' : 'Infer & Merge'}</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  {inferablePendingQueue.length > 0 && (
+                    <div className="rounded-xl bg-white/70 border border-white/85 divide-y divide-slate-200/60 px-3.5">
+                      {inferablePendingQueue.slice(0, 5).map((item) => (
+                        <div
+                          key={item.id}
+                          className="py-2 flex items-start justify-between gap-3 text-xs"
+                        >
+                          <div className="min-w-0">
+                            <span className="font-semibold text-slate-900">
+                              {item.threadTitle || formatPendingSourceLabel(item.source)}
+                            </span>
+                            <span className="text-slate-600">
+                              {' '}— {summarizePendingPrompt(item, 88)}
+                            </span>
+                          </div>
+                          <span className="text-[11px] font-mono text-slate-500 whitespace-nowrap shrink-0">
+                            {new Date(item.createdAt).toLocaleDateString()}
+                          </span>
+                        </div>
+                      ))}
+                      {inferablePendingQueue.length > 5 && (
+                        <div className="py-2 text-[11px] text-slate-500">
+                          +{inferablePendingQueue.length - 5} more pending item(s)
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+
                 {/* Settings > Profile & Encrypted Vault */}
                 <div className="glass-panel rounded-2xl p-6 flex flex-col gap-5">
                   <div className="flex flex-wrap items-start justify-between gap-4">
@@ -6046,16 +5858,21 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                     All Google Tasks sync requests run over HTTPS directly from your browser so network middlemen cannot inspect them. Because the Google Tasks app cannot decrypt custom AES-256-GCM files natively, Fresh Breath sends only sanitized task titles and checkboxes (never your private how-to steps, Do&apos;s/Don&apos;ts, or vault answers), while storing everything imported back inside your encrypted Fresh Breath vault.
                   </div>
                 </div>
+
+                {/* Settings > Last Section: Help & Setup Guide Link */}
+                <div className="pt-1 pb-2 flex items-center justify-start">
+                  <button
+                    type="button"
+                    onClick={() => setShowSetupGuideModal(true)}
+                    className="inline-flex items-center gap-2 text-xs font-semibold text-teal-800 hover:text-teal-950 hover:underline cursor-pointer"
+                  >
+                    <BookOpen className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    <span>How to set up application</span>
+                  </button>
+                </div>
               </div>
               );
             })()}
-
-            {view === 'guide' && (
-              <SetupGuideContent
-                compact
-                onNavigateToView={(nextView) => navigateToView(nextView)}
-              />
-            )}
           </section>
         </div>
       </main>
@@ -6079,6 +5896,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
         <EscalationGateModal
           token={token}
           totpEnabled={totpEnabled}
+          isTestMode={isTestMode}
           onTotpEnrolled={onTotpEnrolled}
           challenge={activeChallenge}
           profile={payload.profile}
@@ -6128,6 +5946,358 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
           onClose={() => setShowSensitiveUnlockModal(false)}
         />
       )}
+
+      {/* Bottom-Left Corner Escalations Audit Trigger */}
+      <button
+        type="button"
+        onClick={() => {
+          setEscalationsAuditUnlocked(false);
+          setEscalationsTotpCode('');
+          setEscalationsUnlockError(null);
+          setExpandedAuditIds([]);
+          setShowEscalationsModal(true);
+        }}
+        aria-label="Open Escalations Audit"
+        title="Open Escalations Audit"
+        className="fixed bottom-4 left-4 z-40 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl glass-panel hover:bg-white/90 text-xs font-semibold text-slate-800 shadow-[0_8px_22px_-8px_rgba(15,23,42,0.22)] transition-colors cursor-pointer"
+      >
+        <History className="w-3.5 h-3.5 text-teal-800 shrink-0" aria-hidden="true" />
+        <span>Escalations</span>
+      </button>
+
+      {/* Dedicated Escalations Audit Window (Modal) */}
+      {showEscalationsModal && (() => {
+        const allAuditEntries = payload.challenges
+          .flatMap((ch) =>
+            ch.escalationHistory.map((esc) => ({
+              challengeId: ch.id,
+              challengeTitle: ch.title,
+              record: esc,
+            })),
+          )
+          .sort(
+            (a, b) =>
+              new Date(b.record.createdAt).getTime() - new Date(a.record.createdAt).getTime(),
+          );
+
+        const totalInputTokens = allAuditEntries.reduce(
+          (sum, item) => sum + (item.record.inputTokens ?? 0),
+          0,
+        );
+        const totalOutputTokens = allAuditEntries.reduce(
+          (sum, item) => sum + (item.record.outputTokens ?? 0),
+          0,
+        );
+        const totalAllTokens = allAuditEntries.reduce(
+          (sum, item) =>
+            sum +
+            (item.record.totalTokens ??
+              (item.record.inputTokens ?? 0) + (item.record.outputTokens ?? 0)),
+          0,
+        );
+
+        return (
+          <div
+            className="fixed inset-0 z-50 glass-overlay flex items-center justify-center p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="escalations-audit-modal-title"
+          >
+            <div className="w-full max-w-4xl glass-modal rounded-2xl overflow-hidden flex flex-col max-h-[90vh]">
+              <div className="px-6 py-4 bg-white/60 border-b border-white/75 flex items-center justify-between gap-4">
+                <div className="flex items-center gap-2.5">
+                  <History className="w-5 h-5 text-teal-800 shrink-0" aria-hidden="true" />
+                  <div>
+                    <h2 id="escalations-audit-modal-title" className="text-base font-bold text-slate-900">
+                      Outbound Escalations Audit
+                    </h2>
+                    <p className="text-xs text-slate-600">
+                      OTP-gated audit trail of approved outbound escalations · auto-locks on close
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleCloseEscalationsModal}
+                  aria-label="Close Escalations Audit"
+                  className="p-1.5 text-slate-500 hover:text-slate-900 rounded-md cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="p-6 overflow-y-auto flex flex-col gap-5">
+                {!escalationsAuditUnlocked ? (
+                  <div className="max-w-lg mx-auto w-full flex flex-col gap-4 py-2">
+                    <div className="flex items-start gap-3">
+                      <Lock className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" aria-hidden="true" />
+                      <div>
+                        <h3 className="text-sm font-bold text-slate-900">
+                          Authenticator OTP Required
+                        </h3>
+                        <p className="text-xs text-slate-600 mt-1 leading-relaxed">
+                          Enter your 6-digit code to view outbound prompts, responses, latency, and token metrics for this visit. Closing this window immediately re-locks it.
+                        </p>
+                      </div>
+                    </div>
+
+                    {!totpEnabled || escalationsNeedsTotpSetup ? (
+                      <div className="flex flex-col gap-3">
+                        <div className="rounded-xl border border-amber-200/80 bg-amber-50/65 px-3.5 py-2.5 text-xs text-amber-950 leading-relaxed">
+                          <span className="font-semibold">Authenticator Setup Needed: </span>
+                          Bind your Authenticator app once below to unlock Escalations audit records.
+                        </div>
+                        <AuthenticatorEnrollmentPanel
+                          token={token}
+                          totpEnabled={totpEnabled}
+                          onEnrolled={() => {
+                            onTotpEnrolled();
+                            setEscalationsNeedsTotpSetup(false);
+                          }}
+                        />
+                      </div>
+                    ) : (
+                      <form onSubmit={handleUnlockEscalationsAudit} className="flex flex-col gap-3">
+                        <div>
+                          <label
+                            htmlFor="escalations-unlock-totp"
+                            className="block text-xs font-semibold text-slate-700 mb-1.5"
+                          >
+                            6-Digit Authenticator Code
+                          </label>
+                          <div className="relative">
+                            <Smartphone
+                              className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2"
+                              aria-hidden="true"
+                            />
+                            <input
+                              id="escalations-unlock-totp"
+                              type="text"
+                              required
+                              autoFocus
+                              inputMode="numeric"
+                              autoComplete="one-time-code"
+                              maxLength={6}
+                              value={escalationsTotpCode}
+                              onChange={(e) =>
+                                setEscalationsTotpCode(e.target.value.replace(/\D/g, '').slice(0, 6))
+                              }
+                              placeholder="123456"
+                              className="w-full rounded-xl glass-input pl-9 pr-3.5 py-2.5 text-sm font-mono tracking-widest"
+                            />
+                          </div>
+                        </div>
+
+                        {escalationsUnlockError && (
+                          <div className="rounded-xl bg-red-50/75 backdrop-blur-md border border-red-200/80 px-3.5 py-2 text-xs text-red-800">
+                            {escalationsUnlockError}
+                          </div>
+                        )}
+
+                        <div className="flex items-center justify-end gap-2.5">
+                          <button
+                            type="button"
+                            onClick={handleCloseEscalationsModal}
+                            className="px-3.5 py-2 text-xs font-medium text-slate-600 hover:text-slate-900 cursor-pointer"
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="submit"
+                            disabled={verifyingEscalations || escalationsTotpCode.length !== 6}
+                            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-50 rounded-lg cursor-pointer"
+                          >
+                            <Lock className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>
+                              {verifyingEscalations ? 'Verifying OTP...' : 'Unlock Audit'}
+                            </span>
+                          </button>
+                        </div>
+                      </form>
+                    )}
+                  </div>
+                ) : (
+                  <>
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-teal-800">
+                        <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>One-time OTP visit unlocked · Auto-locks when closing this window</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEscalationsAuditUnlocked(false);
+                          setEscalationsTotpCode('');
+                          setExpandedAuditIds([]);
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-800 glass-subpanel hover:bg-white/80 rounded-lg cursor-pointer"
+                      >
+                        <Lock className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>Lock Escalations</span>
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                      <div className="glass-subpanel rounded-2xl px-4 py-3">
+                        <div className="text-[11px] font-medium text-slate-500">Outbound Escalations</div>
+                        <div className="text-lg font-bold text-slate-900 tabular-nums mt-0.5">
+                          {allAuditEntries.length}
+                        </div>
+                      </div>
+                      <div className="glass-subpanel rounded-2xl px-4 py-3">
+                        <div className="text-[11px] font-medium text-slate-500">Input Tokens Sent</div>
+                        <div className="text-lg font-bold text-slate-900 tabular-nums mt-0.5">
+                          {totalInputTokens.toLocaleString()}
+                        </div>
+                      </div>
+                      <div className="glass-subpanel rounded-2xl px-4 py-3">
+                        <div className="text-[11px] font-medium text-slate-500">Output Tokens Recv</div>
+                        <div className="text-lg font-bold text-slate-900 tabular-nums mt-0.5">
+                          {totalOutputTokens.toLocaleString()}
+                        </div>
+                      </div>
+                      <div className="glass-subpanel rounded-2xl px-4 py-3">
+                        <div className="text-[11px] font-medium text-slate-500">Total Cloud Tokens</div>
+                        <div className="text-lg font-bold text-teal-900 tabular-nums mt-0.5">
+                          {totalAllTokens.toLocaleString()}
+                        </div>
+                      </div>
+                    </div>
+
+                    {allAuditEntries.length === 0 ? (
+                      <div className="glass-subpanel rounded-2xl p-8 text-center text-xs text-slate-500">
+                        No outbound escalations have been approved yet.
+                      </div>
+                    ) : (
+                      <div className="flex flex-col gap-3">
+                        {allAuditEntries.map(({ challengeTitle, record }) => {
+                          const isExpanded = expandedAuditIds.includes(record.id);
+                          const hasTokenTelemetry =
+                            record.inputTokens !== undefined ||
+                            record.outputTokens !== undefined ||
+                            record.totalTokens !== undefined;
+                          return (
+                            <div
+                              key={record.id}
+                              className="glass-subpanel rounded-2xl p-4 flex flex-col gap-3 text-xs"
+                            >
+                              <div className="flex flex-wrap items-start justify-between gap-3">
+                                <div className="flex flex-col gap-1">
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <span className="font-bold text-slate-900">
+                                      {formatProviderDisplayName(record.provider)}
+                                    </span>
+                                    {record.model && (
+                                      <span className="font-mono text-[11px] px-2 py-0.5 rounded bg-white/75 border border-white/80 text-slate-700">
+                                        {record.model}
+                                      </span>
+                                    )}
+                                    <span className="text-[11px] text-slate-500">
+                                      · Thread: <span className="font-medium text-slate-700">{challengeTitle}</span>
+                                    </span>
+                                  </div>
+                                  <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-600 tabular-nums">
+                                    <span className="inline-flex items-center gap-1">
+                                      <Clock className="w-3 h-3 text-slate-400" aria-hidden="true" />
+                                      {new Date(record.createdAt).toLocaleString()}
+                                    </span>
+                                    <span>
+                                      Duration:{' '}
+                                      <span className="font-semibold text-slate-800">
+                                        {record.latencyMs !== undefined
+                                          ? `${(record.latencyMs / 1000).toFixed(2)}s (${record.latencyMs} ms)`
+                                          : 'Not recorded'}
+                                      </span>
+                                    </span>
+                                    <span>
+                                      Tokens:{' '}
+                                      <span className="font-semibold text-slate-800">
+                                        {hasTokenTelemetry
+                                          ? `${record.inputTokens ?? 0} in · ${record.outputTokens ?? 0} out · ${
+                                              record.totalTokens ??
+                                              (record.inputTokens ?? 0) + (record.outputTokens ?? 0)
+                                            } total${record.tokensEstimated ? ' (est.)' : ''}`
+                                          : 'Not recorded'}
+                                      </span>
+                                    </span>
+                                  </div>
+                                </div>
+
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setExpandedAuditIds((prev) =>
+                                      prev.includes(record.id)
+                                        ? prev.filter((id) => id !== record.id)
+                                        : [...prev, record.id],
+                                    )
+                                  }
+                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-semibold text-slate-800 bg-white/75 hover:bg-white border border-white/85 rounded-lg cursor-pointer shrink-0"
+                                >
+                                  <Eye className="w-3.5 h-3.5 text-teal-700" aria-hidden="true" />
+                                  <span>{isExpanded ? 'Hide Transcript' : 'View Exact Prompt & Response'}</span>
+                                </button>
+                              </div>
+
+                              {isExpanded && (
+                                <div className="pt-2 border-t border-white/60 flex flex-col gap-3">
+                                  <div>
+                                    <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 mb-1">
+                                      Exact Zero-PII Prompt Sent
+                                    </div>
+                                    <pre className="rounded-xl bg-white/75 border border-white/85 p-3 text-xs font-mono text-slate-900 whitespace-pre-wrap break-words leading-relaxed max-h-56 overflow-y-auto">
+                                      {record.literalPrompt}
+                                    </pre>
+                                  </div>
+                                  <div>
+                                    <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 mb-1">
+                                      Exact Provider Response Received
+                                    </div>
+                                    <pre className="rounded-xl bg-white/75 border border-white/85 p-3 text-xs text-slate-800 whitespace-pre-wrap break-words leading-relaxed max-h-64 overflow-y-auto font-sans">
+                                      {record.responseText}
+                                    </pre>
+                                  </div>
+                                  {record.groundingLinks && record.groundingLinks.length > 0 && (
+                                    <div className="flex flex-col gap-1">
+                                      <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                                        Live Grounding Sources
+                                      </div>
+                                      <div className="flex flex-wrap gap-2">
+                                        {record.groundingLinks.map((link, idx) => (
+                                          <a
+                                            key={idx}
+                                            href={link.uri}
+                                            target="_blank"
+                                            rel="noopener noreferrer"
+                                            className="inline-flex items-center gap-1 text-[11px] font-medium text-teal-800 hover:underline bg-white/70 border border-white/80 rounded-md px-2 py-1"
+                                          >
+                                            <ExternalLink className="w-3 h-3 shrink-0" aria-hidden="true" />
+                                            <span className="truncate max-w-xs">{link.title || link.uri}</span>
+                                          </a>
+                                        ))}
+                                      </div>
+                                    </div>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Setup Guide Modal (opened from Settings last section link) */}
+      <SetupGuideModal
+        open={showSetupGuideModal}
+        onClose={() => setShowSetupGuideModal(false)}
+      />
     </div>
   );
 };

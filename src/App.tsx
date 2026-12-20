@@ -25,7 +25,22 @@ export type PayloadUpdater =
   | EncryptedVaultPayload
   | ((prev: EncryptedVaultPayload) => EncryptedVaultPayload);
 
+export type AppRunMode = 'prod' | 'dev' | 'test';
+
+const APP_MODE_STORAGE_KEY = 'fresh_breath_app_mode_v1';
+
+function readInitialAppMode(): AppRunMode {
+  try {
+    const raw = localStorage.getItem(APP_MODE_STORAGE_KEY);
+    if (raw === 'prod' || raw === 'dev' || raw === 'test') return raw;
+    return 'dev';
+  } catch {
+    return 'dev';
+  }
+}
+
 export default function App() {
+  const [appMode, setAppMode] = useState<AppRunMode>(readInitialAppMode);
   const [session, setSession] = useState<ActiveSession | null>(null);
   const sessionRef = useRef<ActiveSession | null>(null);
   sessionRef.current = session;
@@ -33,6 +48,15 @@ export default function App() {
   const writeQueueRef = useRef<Promise<void>>(Promise.resolve());
   const [savingVault, setSavingVault] = useState(false);
   const [setupError, setSetupError] = useState<string | null>(null);
+
+  const handleChangeAppMode = (nextMode: AppRunMode) => {
+    setAppMode(nextMode);
+    try {
+      localStorage.setItem(APP_MODE_STORAGE_KEY, nextMode);
+    } catch {
+      // Ignore storage access issues
+    }
+  };
 
   const persistEncryptedPayload = (nextOrUpdater: PayloadUpdater): Promise<void> => {
     const task = writeQueueRef.current.then(async () => {
@@ -128,6 +152,8 @@ export default function App() {
       <div className="relative z-10 min-h-screen flex flex-col">
         {!session ? (
           <AuthVaultScreen
+            appMode={appMode}
+            onChangeAppMode={handleChangeAppMode}
             onAuthenticated={(nextSession) => {
               sessionRef.current = nextSession;
               setSession(nextSession);
@@ -151,6 +177,7 @@ export default function App() {
             username={session.username}
             masterKey={session.masterKey}
             totpEnabled={session.totpEnabled}
+            appMode={appMode}
             payload={session.payload}
             vaultBlob={session.vaultBlob}
             savingVault={savingVault}
