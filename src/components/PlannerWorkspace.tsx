@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
@@ -61,6 +61,7 @@ import {
   getLifeProjectTemplate,
   LIFE_PROJECT_TEMPLATES,
 } from '../data/threadTemplates';
+import { CommuteNarrativeBuilder } from './builders/CommuteNarrativeBuilder';
 import {
   ActionTask,
   AdapterTestResult,
@@ -264,6 +265,16 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
   const [newContext, setNewContext] = useState('');
   const [newKind, setNewKind] = useState<ChallengeKind>('project');
   const [newTemplateId, setNewTemplateId] = useState<LifeProjectTemplateId>('custom');
+  const [commuteBuilderReady, setCommuteBuilderReady] = useState(false);
+
+  const handleCommuteBuilderSync = useCallback(
+    ({ title, prompt, isReady }: { title: string; prompt: string; isReady: boolean }) => {
+      setNewTitle(title);
+      setNewContext(prompt);
+      setCommuteBuilderReady(isReady);
+    },
+    [],
+  );
 
   // Active bubble inputs & Reiterate & Dig Deeper
   const [bubbleAnswer, setBubbleAnswer] = useState('');
@@ -1146,6 +1157,13 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
       !newTitle.trim() || LIFE_PROJECT_TEMPLATES.some((t) => t.suggestedTitle === newTitle.trim());
     const isDefaultOrEmptyContext =
       !newContext.trim() || LIFE_PROJECT_TEMPLATES.some((t) => t.starterPrompt === newContext);
+
+    if (templateId === 'commute') {
+      setCommuteBuilderReady(false);
+      setNewTitle(tmpl.suggestedTitle);
+      setNewContext('');
+      return;
+    }
 
     if (forceFill || isDefaultOrEmptyTitle) {
       setNewTitle(tmpl.suggestedTitle);
@@ -2265,7 +2283,13 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                     )}
                   </div>
                 ) : (
-                  <div className="glass-panel rounded-2xl p-6 max-w-3xl w-full mx-auto relative overflow-hidden">
+                  <div
+                    className={`glass-panel rounded-2xl p-6 w-full mx-auto relative overflow-hidden ${
+                      newKind === 'project' && newTemplateId === 'commute'
+                        ? 'max-w-4xl'
+                        : 'max-w-3xl'
+                    }`}
+                  >
                     {thinking && <div aria-hidden="true" className="fan-card-sweep" />}
                     <div className="relative z-10 flex flex-col gap-4">
                       <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-white/60">
@@ -2285,49 +2309,61 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                       </div>
 
                       <form onSubmit={handleCreateChallenge} className="flex flex-col gap-4">
-                        <div>
-                          <label htmlFor="ch-title" className="block text-xs font-semibold text-slate-700 mb-1.5">
-                            Goal or Thread Title
-                          </label>
-                          <input
-                            id="ch-title"
-                            type="text"
-                            required
-                            autoFocus
-                            readOnly={thinking}
-                            value={newTitle}
-                            onChange={(e) => setNewTitle(e.target.value)}
-                            placeholder={
-                              newKind === 'project'
-                                ? 'e.g., Birthday Gift & Shopping Options Under Budget'
-                                : 'e.g., Today’s Errands, Bank Follow-Up & Refill Schedule'
-                            }
-                            className="w-full rounded-xl glass-input px-3.5 py-2.5 text-sm"
-                          />
-                        </div>
-
-                        <div>
-                          <label htmlFor="ch-context" className="block text-xs font-semibold text-slate-700 mb-1.5">
-                            Describe your situation in detail
-                          </label>
-                          <div className="relative rounded-xl overflow-hidden">
-                            <textarea
-                              id="ch-context"
-                              rows={5}
-                              required
-                              readOnly={thinking}
-                              value={newContext}
-                              onChange={(e) => setNewContext(e.target.value)}
-                              placeholder={
-                                newKind === 'project'
-                                  ? 'Share budget, city/area, options you want compared, or real-world details to explore...'
-                                  : 'Explain the tasks you want sequenced, deadlines, or personal constraints to work around...'
-                              }
-                              className="w-full rounded-xl glass-input px-3.5 py-2.5 text-sm block"
+                        {newKind === 'project' && newTemplateId === 'commute' ? (
+                          <div className="relative rounded-2xl overflow-hidden">
+                            <CommuteNarrativeBuilder
+                              disabled={thinking}
+                              onSync={handleCommuteBuilderSync}
                             />
                             {thinking && <div aria-hidden="true" className="fan-box-sweep" />}
                           </div>
-                        </div>
+                        ) : (
+                          <>
+                            <div>
+                              <label htmlFor="ch-title" className="block text-xs font-semibold text-slate-700 mb-1.5">
+                                Goal or Thread Title
+                              </label>
+                              <input
+                                id="ch-title"
+                                type="text"
+                                required
+                                autoFocus
+                                readOnly={thinking}
+                                value={newTitle}
+                                onChange={(e) => setNewTitle(e.target.value)}
+                                placeholder={
+                                  newKind === 'project'
+                                    ? 'e.g., Birthday Gift & Shopping Options Under Budget'
+                                    : 'e.g., Today’s Errands, Bank Follow-Up & Refill Schedule'
+                                }
+                                className="w-full rounded-xl glass-input px-3.5 py-2.5 text-sm"
+                              />
+                            </div>
+
+                            <div>
+                              <label htmlFor="ch-context" className="block text-xs font-semibold text-slate-700 mb-1.5">
+                                Describe your situation in detail
+                              </label>
+                              <div className="relative rounded-xl overflow-hidden">
+                                <textarea
+                                  id="ch-context"
+                                  rows={5}
+                                  required
+                                  readOnly={thinking}
+                                  value={newContext}
+                                  onChange={(e) => setNewContext(e.target.value)}
+                                  placeholder={
+                                    newKind === 'project'
+                                      ? 'Share budget, city/area, options you want compared, or real-world details to explore...'
+                                      : 'Explain the tasks you want sequenced, deadlines, or personal constraints to work around...'
+                                  }
+                                  className="w-full rounded-xl glass-input px-3.5 py-2.5 text-sm block"
+                                />
+                                {thinking && <div aria-hidden="true" className="fan-box-sweep" />}
+                              </div>
+                            </div>
+                          </>
+                        )}
 
                         <div className="flex flex-wrap items-center justify-end gap-3">
                           {thinking && (
@@ -2342,7 +2378,12 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                           )}
                           <button
                             type="submit"
-                            disabled={thinking}
+                            disabled={
+                              thinking ||
+                              (newKind === 'project' &&
+                                newTemplateId === 'commute' &&
+                                !commuteBuilderReady)
+                            }
                             className="inline-flex items-center gap-2 px-5 py-2.5 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-50 rounded-lg transition-colors cursor-pointer"
                           >
                             <span className="tabular-nums">{thinking ? thinkingLabel : 'Reason it'}</span>
