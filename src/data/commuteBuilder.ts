@@ -44,25 +44,25 @@ export const COMMUTE_PRIORITY_OPTIONS: Array<{
   {
     id: 'critical',
     label: 'High Criticality',
-    subtitle: 'Interview, exam, or flight — arrive on time at any cost',
+    subtitle: 'Strict deadline — arrive on time regardless of cost',
     narrativePhrase:
-      'This is a high-criticality trip (interview, exam, or flight style) where arriving on time matters more than cost.',
+      'This is a high-criticality trip where arriving strictly on time matters more than cost.',
     titleTag: 'Critical',
   },
   {
     id: 'routine',
-    label: 'Routine Work',
+    label: 'Routine',
     subtitle: 'Balanced travel time, comfort, and fair cost',
     narrativePhrase:
-      'This is a routine work trip where I want a practical balance of travel time, comfort, and cost.',
+      'This is a routine trip where I want a practical balance of travel time, comfort, and cost.',
   },
   {
     id: 'leisure',
-    label: 'Leisure / Outing',
+    label: 'Flexible',
     subtitle: 'Relaxed pace and most affordable options',
     narrativePhrase:
-      'This is a relaxed leisure trip where affordability and ease matter more than speed.',
-    titleTag: 'Relaxed',
+      'This is a flexible trip where affordability and ease matter more than speed.',
+    titleTag: 'Flexible',
   },
 ];
 

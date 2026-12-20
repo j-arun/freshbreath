@@ -378,7 +378,7 @@ export function CommuteNarrativeBuilder({
             disabled={disabled}
             value={state.extraNote}
             onChange={(e) => updateField('extraNote', e.target.value)}
-            placeholder="e.g., Prefer AC, avoid toll road, traveling with parents"
+            placeholder="e.g., Prefer AC, avoid toll road, step-free access"
             className="w-full rounded-xl glass-input px-3.5 py-2 text-xs"
           />
         </div>

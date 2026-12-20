@@ -533,26 +533,12 @@ export const AuthVaultScreen: React.FC<AuthVaultScreenProps> = ({
                     >
                       Dev
                     </button>
-                    <button
-                      type="button"
-                      aria-pressed={appMode === 'prod'}
-                      onClick={() => onChangeAppMode('prod')}
-                      className={`px-3 py-1 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
-                        appMode === 'prod'
-                          ? 'bg-rose-700 text-white shadow-xs'
-                          : 'text-slate-600 hover:text-slate-900'
-                      }`}
-                    >
-                      Prod
-                    </button>
                   </div>
                 </div>
                 <p className="text-[11px] text-slate-600 leading-relaxed">
-                  {appMode === 'prod'
-                    ? 'Prod Mode runs real, unfiltered Sensitive Mode (Standard + Inferred Profile) with direct OTP-gated escalation.'
-                    : appMode === 'test'
-                      ? 'Test Mode runs Protected Mode (Standard Profile only) with copy-paste escalation (no cloud API calls).'
-                      : 'Dev Mode runs Protected Mode (Standard Profile only) with direct OTP-gated escalation.'}
+                  {appMode === 'test'
+                    ? 'Test Mode uses copy-paste escalation (no cloud API calls) so you can inspect and test every prompt safely.'
+                    : 'Dev Mode sends OTP-approved prompts directly to the selected public LLM (Gemini or Claude). Private Coach updates stay strictly manual.'}
                 </p>
               </div>
             </form>

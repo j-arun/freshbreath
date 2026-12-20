@@ -1972,3 +1972,148 @@ Analyze these pending prompts against Copy 1 & Copy 2 and return durable inferre
     candidates,
   };
 }
+
+export interface ProposedCoachNote {
+  category: string;
+  statement: string;
+}
+
+/**
+ * Manual Private Coach extractor:
+ * Turns raw unstructured user thoughts into concise proposed preference bullets
+ * for explicit user review and approval. Never saves anything automatically.
+ */
+export async function extractPrivateCoachNotesLocally(
+  config: LocalLlmConfig,
+  rawThought: string,
+  existingStatements: string[],
+  options?: { signal?: AbortSignal },
+): Promise<{ notes: ProposedCoachNote[]; reflection: string }> {
+  const existingBlock =
+    existingStatements.length > 0
+      ? `\n[ALREADY SAVED PREFERENCES — AVOID DUPLICATES]\n${existingStatements
+          .slice(0, 40)
+          .map((s) => `- ${s}`)
+          .join('\n')}\n`
+      : '';
+
+  const systemPrompt = `You are Fresh Breath's Local Private Coach.
+The user is deliberately sharing unstructured personal thoughts, daily updates, or preferences to help you understand how they like to make decisions.
+
+Extract concise, reusable, standalone preference statements that the user can explicitly approve, edit, or discard.
+Rules:
+- Keep each statement crisp, clear, and written in plain English (first person or neutral preference style).
+- Do NOT invent anything the user did not say.
+- Skip one-off noise or duplicates of already saved preferences.
+- Suggest a short category like: "Commute & Travel", "Comfort & Pace", "Spending Style", "Food & Routine", "Shopping", "Communication", or "Decision Rules".
+
+Respond ONLY with valid JSON:
+{
+  "reflection": "1 short friendly sentence confirming what you understood",
+  "notes": [
+    { "category": "Short Category", "statement": "Concise preference statement" }
+  ]
+}`;
+
+  const userPrompt = `${existingBlock}
+[USER'S UNSTRUCTURED THOUGHT]
+${rawThought.trim()}`;
+
+  const parsed = await callLocalChatJson<{
+    reflection?: string;
+    notes?: Array<{ category?: string; statement?: string }>;
+  }>(config, systemPrompt, userPrompt, options?.signal);
+
+  const notes: ProposedCoachNote[] = (Array.isArray(parsed.notes) ? parsed.notes : [])
+    .filter(
+      (n): n is { category?: string; statement: string } =>
+        Boolean(n && typeof n.statement === 'string' && n.statement.trim().length > 0),
+    )
+    .map((n) => ({
+      category:
+        typeof n.category === 'string' && n.category.trim()
+          ? n.category.trim()
+          : 'General Preference',
+      statement: n.statement.trim(),
+    }));
+
+  return {
+    reflection:
+      parsed.reflection?.trim() ||
+      (notes.length > 0
+        ? `Drafted ${notes.length} preference update(s) for your review.`
+        : 'No clear durable preference found—you can also add a note manually below.'),
+    notes,
+  };
+}
+
+/**
+ * On-demand second-level private judgment:
+ * Only runs when the user explicitly clicks "Ask Private LLM" on a saved public LLM response.
+ * Combines the Standard Profile + approved Private Coach notes + the saved response.
+ */
+export async function judgeEscalationResponsePrivately(
+  config: LocalLlmConfig,
+  profile: ProfileDraftState,
+  coachNotes: Array<{ category: string; statement: string }>,
+  challenge: ChallengeItem,
+  record: EscalationRecord,
+  userQuestion: string,
+  options?: { signal?: AbortSignal },
+): Promise<{ judgment: string; durationSeconds: number }> {
+  const startedAt = Date.now();
+  const baseProfile = buildPrivateLocalPromptContext(profile, { mode: 'normal' });
+  const coachBlock =
+    coachNotes.length > 0
+      ? `\n[APPROVED PRIVATE COACH MEMORY (MANUALLY CURATED BY USER)]\n${coachNotes
+          .map((n) => `- [${n.category}] ${n.statement}`)
+          .join('\n')}\n`
+      : '\n[APPROVED PRIVATE COACH MEMORY]\n(No manual Private Coach notes saved yet.)\n';
+  const providerLabel = formatProviderDisplayName(record.provider);
+
+  const systemPrompt = `You are Fresh Breath's Local Private LLM giving an on-demand, second-level personal judgment on a response that came back from ${providerLabel}.
+
+${DISCREET_PRIVACY_PROMPT_RULE}
+
+Your job:
+- Do NOT simply copy or re-summarize the entire public response.
+- Evaluate the options specifically for THIS user using their Standard Profile and Approved Private Coach Memory.
+- Answer the user's exact question clearly with concrete second-level judgment:
+  1. Direct recommendation / best fit (and why it beats the alternatives for them)
+  2. Option-by-option quick verdict (Good fit / Conditional / Skip — with brief reason)
+  3. Watch-outs, hidden friction, or backup move if plans shift
+- Keep formatting clean in concise plain-text Markdown (short headings and bullets).
+
+Respond ONLY with valid JSON:
+{
+  "judgment": "Your tailored second-level judgment in clean Markdown"
+}`;
+
+  const userPrompt = `${baseProfile}
+${coachBlock}
+
+[THREAD GOAL]
+${challenge.title}
+
+[PUBLIC RESPONSE FROM ${providerLabel.toUpperCase()}]
+${record.responseText.slice(0, 14000)}
+
+[USER'S QUESTION FOR PRIVATE LLM]
+${userQuestion.trim() || 'How can this be tailored to me? Give your second-level judgment on each option.'}`;
+
+  const parsed = await callLocalChatJson<{ judgment?: string }>(
+    config,
+    systemPrompt,
+    userPrompt,
+    options?.signal,
+  );
+
+  const durationSeconds = Math.max(1, Math.round((Date.now() - startedAt) / 1000));
+  return {
+    judgment:
+      parsed.judgment?.trim() ||
+      'No judgment was returned. Try refining your question or checking your local Private LLM connection.',
+    durationSeconds,
+  };
+}
+

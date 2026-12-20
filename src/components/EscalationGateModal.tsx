@@ -996,11 +996,7 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
                     onClick={handleFinishConsolidation}
                     className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-50 rounded-lg transition-colors cursor-pointer"
                   >
-                    <span className="tabular-nums">
-                      {busy
-                        ? `Applying to Focused Path... (${formattedThinkingTime})`
-                        : 'Apply Privately to Focused Path'}
-                    </span>
+                    <span>Save &amp; Show in Thread</span>
                     <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
                   </button>
                 </div>

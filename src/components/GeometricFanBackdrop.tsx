@@ -124,14 +124,6 @@ const MODE_THEMES: Record<AppRunMode, ModeThemeSpec> = {
     watermarkOpacity: '0.07',
     rings: TEST_RINGS,
   },
-  prod: {
-    baseBg: '#EAE2EC',
-    waveStrokeA: '#9F1239',
-    waveStrokeB: '#581C87',
-    watermarkColor: '#881337',
-    watermarkOpacity: '0.07',
-    rings: PROD_RINGS,
-  },
 };
 
 function polarToCartesian(cx: number, cy: number, radius: number, angleDeg: number) {

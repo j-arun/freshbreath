@@ -25,7 +25,7 @@ export type PayloadUpdater =
   | EncryptedVaultPayload
   | ((prev: EncryptedVaultPayload) => EncryptedVaultPayload);
 
-export type AppRunMode = 'prod' | 'dev' | 'test';
+export type AppRunMode = 'dev' | 'test';
 
 export interface LocalBackgroundImage {
   filename: string;
@@ -53,7 +53,7 @@ const BG_PREF_STORAGE_KEY = 'fresh_breath_bg_pref_v1';
 function readInitialAppMode(): AppRunMode {
   try {
     const raw = localStorage.getItem(APP_MODE_STORAGE_KEY);
-    if (raw === 'prod' || raw === 'dev' || raw === 'test') return raw;
+    if (raw === 'dev' || raw === 'test') return raw;
     return 'dev';
   } catch {
     return 'dev';

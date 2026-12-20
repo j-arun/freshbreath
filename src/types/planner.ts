@@ -135,7 +135,20 @@ export interface EscalationRecord {
   outputTokens?: number;
   totalTokens?: number;
   tokensEstimated?: boolean;
+  /** Optional second-level private judgment generated strictly on demand when requested by the user */
+  privateJudgment?: string;
+  privateJudgmentQuestion?: string;
+  privateJudgmentAt?: string;
+  privateJudgmentDurationSeconds?: number;
   createdAt: string;
+}
+
+export interface PrivateCoachNote {
+  id: string;
+  category: string;
+  statement: string;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface PreparedEscalationDraft {
@@ -223,9 +236,10 @@ export interface EncryptedVaultPayload {
   profileCompleted: boolean;
   /** Copy 1: Authoritative Explicit Profile (updated strictly by onboarding and manual updates only) */
   profile: ProfileDraftState;
-  /** Copy 2: Inferred Knowledge Profile (updated strictly by manual inference runs and weekly versioned) */
+  /** Manually curated Private Coach memory notes (only added when the user explicitly approves or writes them) */
+  privateCoachNotes?: PrivateCoachNote[];
+  /** Legacy optional fields kept solely for backwards-compatible vault decryption */
   inferredProfile?: InferredProfileState;
-  /** Encrypted week-by-week Copy 2 snapshots for Revert / Ignore Last Week / Ignore Last Month */
   inferredWeeklyVersions?: InferredWeeklyVersion[];
   challenges: ChallengeItem[];
   localLlmConfig: LocalLlmConfig;

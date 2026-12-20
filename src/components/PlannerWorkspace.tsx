@@ -62,6 +62,9 @@ import {
   LIFE_PROJECT_TEMPLATES,
 } from '../data/threadTemplates';
 import { CommuteNarrativeBuilder } from './builders/CommuteNarrativeBuilder';
+import { LifeProjectNarrativeBuilder } from './builders/LifeProjectNarrativeBuilder';
+import { PrivateCoachView } from './PrivateCoachView';
+import { PublicResponseCard } from './PublicResponseCard';
 import {
   ActionTask,
   AdapterTestResult,
@@ -105,17 +108,19 @@ import {
   generateNextReasoningBubble,
   generateThreadSummaryLocally,
   inferKnowledgeFromPendingPrompts,
+  judgeEscalationResponsePrivately,
   LocalLlmPausedError,
   ProfileRuntimeContext,
   testLocalLlmConnection,
 } from '../utils/localLlm';
+import { getRecommendedProviderForScenario } from '../utils/providerRouting';
 import {
   formatProviderDisplayName,
   normalizeOutboundProviders,
   OUTBOUND_PROVIDER_CATALOG,
   OUTBOUND_PROVIDER_ORDER,
 } from '../utils/outboundProviders';
-import { formatAnswerValue } from '../utils/profileContext';
+import { detectPrivateProfileLeaks, formatAnswerValue } from '../utils/profileContext';
 import { formatElapsedDuration, useElapsedSeconds } from '../utils/useElapsedTimer';
 import {
   decryptPendingQueueWithMasterKey,
@@ -174,7 +179,7 @@ interface PlannerWorkspaceProps {
   onDeleteVault: (code: string) => Promise<void>;
 }
 
-type WorkspaceView = 'challenges' | 'daily' | 'settings';
+type WorkspaceView = 'challenges' | 'daily' | 'coach' | 'settings';
 
 const PENDING_INFER_ALERT_DAYS = 8;
 
@@ -222,8 +227,10 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
 }) => {
   const isTestMode = appMode === 'test';
   const [view, setView] = useState<WorkspaceView>('challenges');
-  // App operating mode is driven directly by login mode (Prod = Sensitive, Dev & Test = Standard Protected)
-  const operatingMode: AppOperatingMode = appMode === 'prod' ? 'sensitive' : 'normal';
+  // Only Dev and Test modes exist — automatic inference / Prod mode has been removed.
+  const operatingMode: AppOperatingMode = 'normal';
+  const [judgingRecordId, setJudgingRecordId] = useState<string | null>(null);
+  const judgeAbortRef = useRef<AbortController | null>(null);
   const [showEscalationsModal, setShowEscalationsModal] = useState(false);
   const [showThreadsModal, setShowThreadsModal] = useState(false);
   const [showSetupGuideModal, setShowSetupGuideModal] = useState(false);
@@ -432,11 +439,12 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
   const currentBrowserOrigin =
     typeof window !== 'undefined' ? window.location.origin : 'http://localhost';
 
-  const currentInferredProfile = payload.inferredProfile ?? EMPTY_INFERRED_PROFILE();
+  const currentInferredProfile = EMPTY_INFERRED_PROFILE();
   const currentWeeklyVersions = payload.inferredWeeklyVersions ?? [];
+  const currentCoachNotes = payload.privateCoachNotes ?? [];
   const profileRuntimeContext: ProfileRuntimeContext = {
     mode: operatingMode,
-    inferredProfile: operatingMode === 'sensitive' ? currentInferredProfile : undefined,
+    inferredProfile: undefined,
   };
 
   const loadGoogleTaskListsWithToken = async (accessToken: string) => {
@@ -920,22 +928,10 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
   }, [masterKey, token]);
 
   const enqueuePendingPrompt = async (
-    entry: Omit<PendingInferencePrompt, 'id' | 'createdAt'>,
-    options: { persistEncryptedNow?: boolean } = {},
+    _entry: Omit<PendingInferencePrompt, 'id' | 'createdAt'>,
+    _options: { persistEncryptedNow?: boolean } = {},
   ) => {
-    const item: PendingInferencePrompt = {
-      ...entry,
-      id: `pq-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      createdAt: new Date().toISOString(),
-    };
-    const nextQueue = [...pendingQueueRef.current, item];
-    pendingQueueRef.current = nextQueue;
-    setPendingQueue(nextQueue);
-    const encryptedBlob = await encryptPendingQueueWithMasterKey(masterKey, nextQueue);
-    preEncryptedPendingRef.current = encryptedBlob;
-    if (options.persistEncryptedNow) {
-      await savePendingInferenceBlob(token, encryptedBlob);
-    }
+    // Auto-inferencing has been removed in favor of manual Private Coach updates.
   };
 
   const navigateToView = (nextView: WorkspaceView) => {
@@ -1006,8 +1002,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
     oldestPendingMs !== null
       ? Math.max(0, Math.floor((Date.now() - oldestPendingMs) / (24 * 60 * 60 * 1000)))
       : 0;
-  const isPendingAlertDue =
-    inferablePendingQueue.length > 0 && oldestPendingDays >= PENDING_INFER_ALERT_DAYS;
+  const isPendingAlertDue = false;
 
   const replaceChallenge = async (updated: ChallengeItem) => {
     await onUpdatePayload((prev) => {
@@ -1147,30 +1142,116 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
     }
   };
 
-  const handleSelectLifeTemplate = (templateId: LifeProjectTemplateId, forceFill = false) => {
+  const buildPreparedDraftForPrompt = (promptText: string, cachePrefix: string): PreparedEscalationDraft => {
+    const leaks = detectPrivateProfileLeaks(promptText, payload.profile, currentInferredProfile);
+    return {
+      cacheKey: `${cachePrefix}-${Date.now()}`,
+      whyEscalate:
+        'Direct Man-in-the-Middle review from your template. The Public LLM only sees what you approve here; your Private LLM will synthesize the response privately after it returns.',
+      sanitizedPrompt: promptText,
+      redactedFields: leaks.map((l) => l.fieldLabel),
+      includeLiveLocations: true,
+    };
+  };
+
+  const handleEscalateFromBuilder = async () => {
+    if (!newTitle.trim() || !newContext.trim() || !commuteBuilderReady) return;
+    setError(null);
+    setPausedNotice(null);
+
+    const now = new Date().toISOString();
+    const selectedTemplate =
+      newKind === 'project' ? getLifeProjectTemplate(newTemplateId) : undefined;
+    const promptSnapshot = newContext.trim();
+    const draftChallenge: ChallengeItem = {
+      id: `ch-${Date.now()}`,
+      title: newTitle.trim(),
+      initialContext: promptSnapshot,
+      kind: newKind,
+      stage: 'discovering',
+      isLive: true,
+      templateId: newKind === 'project' ? newTemplateId : undefined,
+      templateLabel:
+        selectedTemplate && selectedTemplate.id !== 'custom' ? selectedTemplate.label : undefined,
+      bubbles: [],
+      escalationHistory: [],
+      proposedPaths: [],
+      tasks: [],
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    const preparedDraft = buildPreparedDraftForPrompt(promptSnapshot, 'direct-builder');
+
+    await replaceChallenge(draftChallenge);
+    await enqueuePendingPrompt({
+      source: 'thread_goal',
+      threadId: draftChallenge.id,
+      threadTitle: draftChallenge.title,
+      promptText: `Goal: ${draftChallenge.title}\nContext: ${draftChallenge.initialContext}`,
+    });
+
+    setActiveChallengeId(draftChallenge.id);
+    setCreatingNew(false);
+    setIntakeStage('pick');
+    setResolvedLockerOpen(false);
+    setNewTitle('');
+    setNewContext('');
+    setNewTemplateId('custom');
+    setCommuteBuilderReady(false);
+    setBubbleAnswer('');
+    setChosenWorkaround('');
+    const routeDecision = getRecommendedProviderForScenario(
+      newKind === 'project' ? newTemplateId : undefined,
+    );
+    setEscalationModalState({
+      goalNote: draftChallenge.title,
+      preparedDraft,
+      suggestedProvider: routeDecision.provider,
+      suggestedReason: `${routeDecision.reason}. ${preparedDraft.whyEscalate}`,
+    });
+  };
+
+  const handleThinkLocallyOnActiveThread = async () => {
+    if (!activeChallenge || activeChallenge.isLive === false) return;
+    setError(null);
+    setPausedNotice(null);
+    const controller = startLocalLlmAbortable();
+    setThinking(true);
+
+    try {
+      const firstBubble = await generateNextReasoningBubble(
+        payload.localLlmConfig,
+        payload.profile,
+        activeChallenge,
+        profileRuntimeContext,
+        { signal: controller.signal },
+      );
+      await replaceChallenge({
+        ...activeChallenge,
+        bubbles: [...activeChallenge.bubbles, firstBubble],
+        updatedAt: new Date().toISOString(),
+      });
+    } catch (err) {
+      if (err instanceof LocalLlmPausedError) return;
+      setError(err instanceof Error ? err.message : 'Local Private LLM is unreachable.');
+    } finally {
+      if (localLlmAbortRef.current === controller) {
+        localLlmAbortRef.current = null;
+      }
+      setThinking(false);
+    }
+  };
+
+  const handleSelectLifeTemplate = (templateId: LifeProjectTemplateId, _forceFill = false) => {
     setNewKind('project');
     setNewTemplateId(templateId);
     const tmpl = getLifeProjectTemplate(templateId);
     if (!tmpl) return;
 
-    const isDefaultOrEmptyTitle =
-      !newTitle.trim() || LIFE_PROJECT_TEMPLATES.some((t) => t.suggestedTitle === newTitle.trim());
-    const isDefaultOrEmptyContext =
-      !newContext.trim() || LIFE_PROJECT_TEMPLATES.some((t) => t.starterPrompt === newContext);
-
-    if (templateId === 'commute') {
-      setCommuteBuilderReady(false);
-      setNewTitle(tmpl.suggestedTitle);
-      setNewContext('');
-      return;
-    }
-
-    if (forceFill || isDefaultOrEmptyTitle) {
-      setNewTitle(tmpl.suggestedTitle);
-    }
-    if (forceFill || isDefaultOrEmptyContext) {
-      setNewContext(tmpl.starterPrompt);
-    }
+    setCommuteBuilderReady(false);
+    setNewTitle(tmpl.suggestedTitle);
+    setNewContext('');
   };
 
   const handleResolveBubbleAndThinkNext = async () => {
@@ -1319,90 +1400,94 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
     if (!targetChallenge || targetChallenge.isLive === false) return;
 
     const targetId = targetChallenge.id;
-    const targetTitle = targetChallenge.title;
     const providerLabel = formatProviderDisplayName(record.provider);
-    const answerSnapshot = bubbleAnswer.trim();
-    const workaroundSnapshot = chosenWorkaround.trim();
 
     setError(null);
     setPausedNotice(null);
-    setConsolidatingThread({
-      threadId: targetId,
-      threadTitle: targetTitle,
-      providerLabel,
-      isTestInjection: record.adapter === 'manual-test-injection',
-    });
 
-    const controller = startLocalLlmAbortable();
-    const startedAt = Date.now();
+    // Save the public LLM response IMMEDIATELY with zero automatic Private LLM wait.
+    await onUpdatePayload((prev) => ({
+      ...prev,
+      challenges: prev.challenges.map((c) => {
+        if (c.id !== targetId) return c;
+        return {
+          ...c,
+          stage: 'discovering',
+          escalationHistory: [record, ...c.escalationHistory],
+          updatedAt: new Date().toISOString(),
+        };
+      }),
+      updatedAt: new Date().toISOString(),
+    }));
+
+    setBackgroundReadyTitle(`${providerLabel} response saved — ready on screen`);
+  };
+
+  const handleAskPrivateLlmOnRecord = async (recordId: string, question: string) => {
+    const targetChallenge = activeChallenge;
+    if (!targetChallenge || targetChallenge.isLive === false) return;
+    const targetRecord = targetChallenge.escalationHistory.find((r) => r.id === recordId);
+    if (!targetRecord) return;
+
+    setError(null);
+    const controller = new AbortController();
+    judgeAbortRef.current = controller;
+    setJudgingRecordId(recordId);
 
     try {
-      const result = await consolidateSuperiorResponseLocally(
+      const result = await judgeEscalationResponsePrivately(
         payload.localLlmConfig,
         payload.profile,
+        currentCoachNotes,
         targetChallenge,
-        record,
-        profileRuntimeContext,
+        targetRecord,
+        question,
         { signal: controller.signal },
       );
-
-      const elapsedSec =
-        result.followUpBubble.thinkingDurationSeconds ??
-        Math.max(1, Math.round((Date.now() - startedAt) / 1000));
-
-      const fullRecord: EscalationRecord = {
-        ...record,
-        consolidatedSummary: result.consolidatedSummary,
-        appliedLayout: result.appliedLayout,
-        consolidationDurationSeconds: elapsedSec,
-      };
 
       await onUpdatePayload((prev) => ({
         ...prev,
         challenges: prev.challenges.map((c) => {
-          if (c.id !== targetId) return c;
-          const nextBubbles = c.bubbles.map((b) =>
-            !b.resolved
-              ? {
-                  ...b,
-                  answer: answerSnapshot || 'Escalated externally for synthesis.',
-                  chosenWorkaround: workaroundSnapshot || undefined,
-                  resolved: true,
-                }
-              : b,
-          );
+          if (c.id !== targetChallenge.id) return c;
           return {
             ...c,
-            stage: 'discovering',
-            bubbles: [
-              ...nextBubbles,
-              { ...result.followUpBubble, thinkingDurationSeconds: elapsedSec },
-            ],
-            escalationHistory: [...c.escalationHistory, fullRecord],
+            escalationHistory: c.escalationHistory.map((rec) =>
+              rec.id === recordId
+                ? {
+                    ...rec,
+                    privateJudgment: result.judgment,
+                    privateJudgmentQuestion: question.trim() || 'How can this be tailored to me?',
+                    privateJudgmentAt: new Date().toISOString(),
+                    privateJudgmentDurationSeconds: result.durationSeconds,
+                  }
+                : rec,
+            ),
             updatedAt: new Date().toISOString(),
           };
         }),
         updatedAt: new Date().toISOString(),
       }));
-
-      setBubbleAnswer('');
-      setChosenWorkaround('');
-      setPausedNotice(null);
-      setResolvedLockerOpen(false);
-      setBackgroundReadyTitle(`${targetTitle} (applied in ${formatElapsedDuration(elapsedSec)})`);
     } catch (err) {
       if (err instanceof LocalLlmPausedError) return;
       setError(
         err instanceof Error
           ? err.message
-          : 'Failed to apply external response with Local Private LLM.',
+          : 'Could not reach your Local Private LLM for second-level judgment.',
       );
     } finally {
-      if (localLlmAbortRef.current === controller) {
-        localLlmAbortRef.current = null;
+      if (judgeAbortRef.current === controller) {
+        judgeAbortRef.current = null;
       }
-      setConsolidatingThread((prev) => (prev?.threadId === targetId ? null : prev));
+      setJudgingRecordId((prev) => (prev === recordId ? null : prev));
     }
+  };
+
+  const handleSavePrivateCoachNotes = async (nextNotes: typeof currentCoachNotes) => {
+    await onUpdatePayload((prev) => ({
+      ...prev,
+      privateCoachNotes: nextNotes,
+      updatedAt: new Date().toISOString(),
+    }));
   };
 
   const handleToggleTaskComplete = async (challenge: ChallengeItem, taskId: string) => {
@@ -2005,6 +2090,28 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
         <button
           type="button"
           onClick={() => {
+            if (view === 'coach') {
+              navigateToView('challenges');
+            } else {
+              navigateToView('coach');
+            }
+          }}
+          aria-label="Private Coach"
+          aria-pressed={view === 'coach'}
+          title={view === 'coach' ? 'Back to workspace' : 'Private Coach (Manual Memory)'}
+          className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-full border backdrop-blur-md text-xs font-semibold transition-colors shrink-0 cursor-pointer ${
+            view === 'coach'
+              ? 'border-teal-700/70 bg-teal-700 text-white shadow-sm'
+              : 'border-white/60 bg-white/55 text-slate-700 hover:text-slate-950 hover:bg-white/85'
+          }`}
+        >
+          <Brain className="w-3.5 h-3.5" aria-hidden="true" />
+          <span className="hidden sm:inline">Private Coach</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
             if (view === 'settings') {
               navigateToView('challenges');
               if (!activeChallengeId) {
@@ -2285,9 +2392,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                 ) : (
                   <div
                     className={`glass-panel rounded-2xl p-6 w-full mx-auto relative overflow-hidden ${
-                      newKind === 'project' && newTemplateId === 'commute'
-                        ? 'max-w-4xl'
-                        : 'max-w-3xl'
+                      newKind === 'project' ? 'max-w-4xl' : 'max-w-3xl'
                     }`}
                   >
                     {thinking && <div aria-hidden="true" className="fan-card-sweep" />}
@@ -2308,13 +2413,54 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                         </span>
                       </div>
 
+                      {newKind === 'project' && (() => {
+                        const routed = getRecommendedProviderForScenario(newTemplateId);
+                        const isClaude = routed.provider === 'claude';
+                        return (
+                          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-white/55 border border-white/75 px-3 py-2 text-[11px]">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="font-semibold text-teal-900">1. Controls</span>
+                              <span className="text-slate-400">→</span>
+                              <span className="font-semibold text-teal-900">2. Narrative &amp; Template</span>
+                              <span className="text-slate-400">→</span>
+                              <span className="font-medium text-slate-600">3. MITM → {routed.label}</span>
+                              <span className="text-slate-400">→</span>
+                              <span className="font-medium text-slate-600">4. Cards (Private LLM on demand)</span>
+                            </div>
+                            <span
+                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-semibold border ${
+                                isClaude
+                                  ? 'bg-indigo-50/90 border-indigo-200 text-indigo-800'
+                                  : 'bg-teal-50/90 border-teal-200 text-teal-800'
+                              }`}
+                            >
+                              {isClaude ? (
+                                <Brain className="w-3 h-3" aria-hidden="true" />
+                              ) : (
+                                <Zap className="w-3 h-3" aria-hidden="true" />
+                              )}
+                              <span>Assigned: {routed.label}</span>
+                            </span>
+                          </div>
+                        );
+                      })()}
+
                       <form onSubmit={handleCreateChallenge} className="flex flex-col gap-4">
-                        {newKind === 'project' && newTemplateId === 'commute' ? (
+                        {newKind === 'project' ? (
                           <div className="relative rounded-2xl overflow-hidden">
-                            <CommuteNarrativeBuilder
-                              disabled={thinking}
-                              onSync={handleCommuteBuilderSync}
-                            />
+                            {newTemplateId === 'commute' ? (
+                              <CommuteNarrativeBuilder
+                                disabled={thinking}
+                                onSync={handleCommuteBuilderSync}
+                              />
+                            ) : (
+                              <LifeProjectNarrativeBuilder
+                                key={newTemplateId}
+                                templateId={newTemplateId}
+                                disabled={thinking}
+                                onSync={handleCommuteBuilderSync}
+                              />
+                            )}
                             {thinking && <div aria-hidden="true" className="fan-box-sweep" />}
                           </div>
                         ) : (
@@ -2331,11 +2477,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                                 readOnly={thinking}
                                 value={newTitle}
                                 onChange={(e) => setNewTitle(e.target.value)}
-                                placeholder={
-                                  newKind === 'project'
-                                    ? 'e.g., Birthday Gift & Shopping Options Under Budget'
-                                    : 'e.g., Today’s Errands, Bank Follow-Up & Refill Schedule'
-                                }
+                                placeholder="e.g., Today’s Errands, Bank Follow-Up & Refill Schedule"
                                 className="w-full rounded-xl glass-input px-3.5 py-2.5 text-sm"
                               />
                             </div>
@@ -2352,11 +2494,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                                   readOnly={thinking}
                                   value={newContext}
                                   onChange={(e) => setNewContext(e.target.value)}
-                                  placeholder={
-                                    newKind === 'project'
-                                      ? 'Share budget, city/area, options you want compared, or real-world details to explore...'
-                                      : 'Explain the tasks you want sequenced, deadlines, or personal constraints to work around...'
-                                  }
+                                  placeholder="Explain the tasks you want sequenced, deadlines, or personal constraints to work around..."
                                   className="w-full rounded-xl glass-input px-3.5 py-2.5 text-sm block"
                                 />
                                 {thinking && <div aria-hidden="true" className="fan-box-sweep" />}
@@ -2365,7 +2503,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                           </>
                         )}
 
-                        <div className="flex flex-wrap items-center justify-end gap-3">
+                        <div className="flex flex-wrap items-center justify-end gap-2.5">
                           {thinking && (
                             <button
                               type="button"
@@ -2376,19 +2514,39 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                               <span>Pause</span>
                             </button>
                           )}
-                          <button
-                            type="submit"
-                            disabled={
-                              thinking ||
-                              (newKind === 'project' &&
-                                newTemplateId === 'commute' &&
-                                !commuteBuilderReady)
-                            }
-                            className="inline-flex items-center gap-2 px-5 py-2.5 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-50 rounded-lg transition-colors cursor-pointer"
-                          >
-                            <span className="tabular-nums">{thinking ? thinkingLabel : 'Reason it'}</span>
-                            <ArrowRight className="w-4 h-4" aria-hidden="true" />
-                          </button>
+                          {newKind === 'project' ? (
+                            <>
+                              <button
+                                type="submit"
+                                disabled={thinking || !commuteBuilderReady}
+                                className="inline-flex items-center gap-1.5 px-4 py-2.5 text-xs font-semibold text-slate-700 hover:text-slate-950 bg-white/65 hover:bg-white border border-white/85 disabled:opacity-50 rounded-lg transition-colors cursor-pointer"
+                              >
+                                <Brain className="w-3.5 h-3.5 text-teal-800" aria-hidden="true" />
+                                <span className="tabular-nums">
+                                  {thinking ? thinkingLabel : 'Think Locally First'}
+                                </span>
+                              </button>
+                              <button
+                                type="button"
+                                disabled={thinking || !commuteBuilderReady}
+                                onClick={() => void handleEscalateFromBuilder()}
+                                className="inline-flex items-center gap-2 px-5 py-2.5 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-50 rounded-lg transition-colors cursor-pointer"
+                              >
+                                <ShieldCheck className="w-4 h-4" aria-hidden="true" />
+                                <span>Review in MITM &amp; Escalate</span>
+                                <ArrowRight className="w-4 h-4" aria-hidden="true" />
+                              </button>
+                            </>
+                          ) : (
+                            <button
+                              type="submit"
+                              disabled={thinking}
+                              className="inline-flex items-center gap-2 px-5 py-2.5 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-50 rounded-lg transition-colors cursor-pointer"
+                            >
+                              <span className="tabular-nums">{thinking ? thinkingLabel : 'Reason it'}</span>
+                              <ArrowRight className="w-4 h-4" aria-hidden="true" />
+                            </button>
+                          )}
                         </div>
                         {pausedNotice && (
                           <div className="rounded-xl bg-amber-50/80 border border-amber-200/80 px-3.5 py-2 text-xs font-medium text-amber-950 flex items-center justify-between gap-2">
@@ -2919,6 +3077,86 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                     </div>
                   );
                 })()}
+
+                {/* Saved Public LLM Responses (shown immediately as cards + on-demand Private LLM judgment) */}
+                {activeChallenge.escalationHistory.length > 0 && (
+                  <div className="flex flex-col gap-4">
+                    {activeChallenge.escalationHistory.map((escRecord) => (
+                      <PublicResponseCard
+                        key={escRecord.id}
+                        record={escRecord}
+                        isJudging={judgingRecordId === escRecord.id}
+                        isThreadLive={isThreadLive}
+                        privateCoachNoteCount={currentCoachNotes.length}
+                        onAskPrivateLlm={(recId, q) => void handleAskPrivateLlmOnRecord(recId, q)}
+                        onStopJudging={() => judgeAbortRef.current?.abort()}
+                        onOpenCoach={() => navigateToView('coach')}
+                      />
+                    ))}
+                  </div>
+                )}
+
+                {/* Empty Direct-to-MITM Thread State (ready for MITM review or local brainstorming) */}
+                {!activeBubble &&
+                  activeChallenge.bubbles.length === 0 &&
+                  activeChallenge.escalationHistory.length === 0 && (() => {
+                    const routed = getRecommendedProviderForScenario(activeChallenge.templateId);
+                    return (
+                      <div className="glass-panel border-teal-700/35 rounded-2xl p-6 flex flex-col gap-4 relative overflow-hidden">
+                        {thinking && <div aria-hidden="true" className="fan-card-sweep" />}
+                        <div className="relative z-10 flex flex-col gap-4">
+                          <div className="flex items-start gap-3">
+                            <ShieldCheck className="w-5 h-5 text-teal-800 shrink-0 mt-0.5" aria-hidden="true" />
+                            <div className="flex flex-col gap-1">
+                              <h2 className="text-sm font-bold text-slate-900">
+                                Ready for Man-in-the-Middle Review ({routed.label})
+                              </h2>
+                              <p className="text-xs text-slate-600 leading-relaxed">
+                                Your prompt is saved locally and nothing has been sent externally. Review and approve it in MITM to send directly to {routed.label} — results appear instantly as cards, and your Private LLM stays quiet until you ask.
+                              </p>
+                            </div>
+                          </div>
+                          <div className="rounded-xl bg-white/60 border border-white/80 p-3.5 text-xs text-slate-700 whitespace-pre-wrap max-h-44 overflow-y-auto leading-relaxed">
+                            {activeChallenge.initialContext}
+                          </div>
+                          <div className="flex flex-wrap items-center justify-end gap-2.5">
+                            <button
+                              type="button"
+                              disabled={thinking || !isThreadLive}
+                              onClick={() => void handleThinkLocallyOnActiveThread()}
+                              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-slate-700 hover:text-slate-950 bg-white/65 hover:bg-white border border-white/85 disabled:opacity-50 rounded-lg cursor-pointer"
+                            >
+                              <Brain className="w-3.5 h-3.5 text-teal-800" aria-hidden="true" />
+                              <span className="tabular-nums">
+                                {thinking ? thinkingLabel : 'Think Locally First'}
+                              </span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={thinking || !isThreadLive}
+                              onClick={() => {
+                                const preparedDraft = buildPreparedDraftForPrompt(
+                                  activeChallenge.initialContext,
+                                  'direct-retry',
+                                );
+                                setEscalationModalState({
+                                  goalNote: activeChallenge.title,
+                                  preparedDraft,
+                                  suggestedProvider: routed.provider,
+                                  suggestedReason: `${routed.reason}. ${preparedDraft.whyEscalate}`,
+                                });
+                              }}
+                              className="inline-flex items-center gap-2 px-5 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-50 rounded-lg cursor-pointer"
+                            >
+                              <ShieldCheck className="w-4 h-4" aria-hidden="true" />
+                              <span>Open MITM &amp; Send to {routed.label}</span>
+                              <ArrowRight className="w-4 h-4" aria-hidden="true" />
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })()}
 
                 {/* Active Context Card: Reiterate & Dig Deeper */}
                 {activeBubble && (
@@ -4213,6 +4451,15 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
               </div>
             )}
 
+            {view === 'coach' && (
+              <PrivateCoachView
+                notes={currentCoachNotes}
+                localLlmConfig={payload.localLlmConfig}
+                onSaveNotes={handleSavePrivateCoachNotes}
+                onBack={() => navigateToView('challenges')}
+              />
+            )}
+
             {view === 'settings' && (() => {
               const customBySection = new Map<string, typeof payload.profile.customFacts>();
               for (const fact of payload.profile.customFacts) {
@@ -4651,7 +4898,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                                   : 'text-slate-600 hover:text-slate-900'
                               }`}
                             >
-                              Inferred Profile ({currentInferredProfile.facts.length}) · Snapshots ({currentWeeklyVersions.length}/5)
+                              Private Coach Memory ({currentCoachNotes.length})
                             </button>
                           </div>
 
@@ -4691,180 +4938,25 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                         )}
 
                         {profileViewTab === 'copy2' && (
-                          <div className="flex flex-col gap-4">
-                            {copy2Notice && (
-                              <div className="rounded-xl border border-teal-200/80 bg-teal-50/75 px-3.5 py-2.5 text-xs text-teal-950 font-medium">
-                                {copy2Notice}
+                          <div className="rounded-xl border border-teal-200/80 bg-teal-50/55 p-4 flex flex-col gap-3">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div>
+                                <div className="text-xs font-bold text-slate-900">
+                                  Automatic Inferencing Removed
+                                </div>
+                                <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">
+                                  Your Private LLM no longer infers profile updates in the background. Use{' '}
+                                  <strong className="font-semibold text-slate-800">Private Coach</strong> to manually teach, approve, edit, or delete preferences ({currentCoachNotes.length} saved).
+                                </p>
                               </div>
-                            )}
-
-                            {/* Ignore Recent Learning / Rollback Inferred Profile Controls */}
-                            <div className="rounded-xl border border-amber-200/80 bg-amber-50/65 p-3.5 flex flex-col gap-2.5">
-                              <div className="flex flex-wrap items-center justify-between gap-2">
-                                <div>
-                                  <div className="text-xs font-bold text-amber-950">
-                                    Roll Back Inferred Profile
-                                  </div>
-                                  <p className="text-[11px] text-amber-900 mt-0.5">
-                                    Discard recent one-time activity inferred this week or month. Your Standard Profile is never touched.
-                                  </p>
-                                </div>
-                                <div className="flex flex-wrap items-center gap-2">
-                                  <button
-                                    type="button"
-                                    disabled={currentInferredProfile.facts.length === 0 && currentWeeklyVersions.length === 0}
-                                    onClick={() => setPendingCopy2Action('ignore-week')}
-                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-amber-950 bg-white/80 hover:bg-white border border-amber-300/80 disabled:opacity-45 rounded-lg cursor-pointer"
-                                  >
-                                    <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
-                                    <span>Ignore Last Week</span>
-                                  </button>
-                                  <button
-                                    type="button"
-                                    disabled={currentInferredProfile.facts.length === 0 && currentWeeklyVersions.length === 0}
-                                    onClick={() => setPendingCopy2Action('ignore-month')}
-                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-red-900 bg-white/80 hover:bg-white border border-red-300/80 disabled:opacity-45 rounded-lg cursor-pointer"
-                                  >
-                                    <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
-                                    <span>Ignore Last Month</span>
-                                  </button>
-                                </div>
-                              </div>
-
-                              {(pendingCopy2Action === 'ignore-week' ||
-                                pendingCopy2Action === 'ignore-month') && (
-                                <div className="rounded-lg bg-white/85 border border-amber-300/80 px-3 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
-                                  <span className="font-medium text-slate-900">
-                                    Roll back Inferred Profile by discarding items learned in the{' '}
-                                    {pendingCopy2Action === 'ignore-week' ? 'last week' : 'last month'}?
-                                  </span>
-                                  <div className="flex items-center gap-2 shrink-0">
-                                    <button
-                                      type="button"
-                                      onClick={() => setPendingCopy2Action(null)}
-                                      className="px-2.5 py-1 text-slate-600 hover:text-slate-900 cursor-pointer"
-                                    >
-                                      Cancel
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        void handleIgnoreRecentWindow(
-                                          pendingCopy2Action === 'ignore-week' ? 7 : 30,
-                                        )
-                                      }
-                                      className="px-3 py-1 font-semibold text-white bg-amber-700 hover:bg-amber-800 rounded-md cursor-pointer"
-                                    >
-                                      Confirm Rollback
-                                    </button>
-                                  </div>
-                                </div>
-                              )}
-                            </div>
-
-                            {/* Active Inferred Profile Facts */}
-                            <div className="rounded-xl glass-subpanel p-3.5 flex flex-col gap-2">
-                              <div className="text-xs font-bold text-slate-900">
-                                Active Inferred Profile ({currentInferredProfile.facts.length} items)
-                              </div>
-                              {currentInferredProfile.facts.length === 0 ? (
-                                <div className="text-xs text-slate-500 py-2">
-                                  No items in your Inferred Profile yet. Click the <span className="font-semibold">Infer the profile</span> icon on the top bar when items are queued.
-                                </div>
-                              ) : (
-                                <div className="divide-y divide-white/60 max-h-60 overflow-y-auto">
-                                  {currentInferredProfile.facts.map((fact) => (
-                                    <div
-                                      key={fact.id}
-                                      className="py-2 flex items-start justify-between gap-3 text-xs"
-                                    >
-                                      <div className="min-w-0">
-                                        <div className="font-semibold text-slate-900">
-                                          [{fact.section}] {fact.label}
-                                        </div>
-                                        <div className="text-slate-700 mt-0.5 leading-relaxed">
-                                          {fact.value}
-                                        </div>
-                                        <div className="text-[11px] text-slate-500 font-mono mt-0.5">
-                                          Inferred Profile · {fact.weekKey} · {fact.confidence} confidence · {fact.sourceSummary}
-                                        </div>
-                                      </div>
-                                      <button
-                                        type="button"
-                                        onClick={() => void handleDeleteSingleInferred(fact.id)}
-                                        aria-label={`Delete inferred ${fact.label}`}
-                                        className="p-1.5 text-slate-400 hover:text-red-700 rounded-md shrink-0 cursor-pointer"
-                                      >
-                                        <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                                      </button>
-                                    </div>
-                                  ))}
-                                </div>
-                              )}
-                            </div>
-
-                            {/* Monthly Encrypted Weekly Snapshots (Max 5) */}
-                            <div className="rounded-xl glass-subpanel p-3.5 flex flex-col gap-2">
-                              <div className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
-                                <History className="w-3.5 h-3.5 text-teal-800" aria-hidden="true" />
-                                <span>Inferred Profile Encrypted Weekly Snapshots (Max 5 · ~1 Month)</span>
-                              </div>
-                              {currentWeeklyVersions.length === 0 ? (
-                                <div className="text-xs text-slate-500 py-1">
-                                  Encrypted weekly snapshots appear each week when you run Infer Profile (capped at 5 snapshots for a rolling month).
-                                </div>
-                              ) : (
-                                <div className="divide-y divide-white/60">
-                                  {currentWeeklyVersions.slice(0, 5).map((ver) => {
-                                    const confirmingThis = pendingCopy2Action === `revert:${ver.weekKey}`;
-                                    return (
-                                      <div
-                                        key={ver.weekKey}
-                                        className="py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
-                                      >
-                                        <div>
-                                          <div className="font-semibold text-slate-900">
-                                            Inferred Profile · {ver.weekLabel}
-                                          </div>
-                                          <div className="text-[11px] text-slate-500">
-                                            {ver.snapshotFacts.length} item(s) · {ver.itemsLearnedCount} learned in this week · encrypted on disk
-                                          </div>
-                                        </div>
-
-                                        {confirmingThis ? (
-                                          <div className="flex items-center gap-1.5">
-                                            <button
-                                              type="button"
-                                              onClick={() => setPendingCopy2Action(null)}
-                                              className="px-2 py-1 text-slate-600 hover:text-slate-900 cursor-pointer"
-                                            >
-                                              Cancel
-                                            </button>
-                                            <button
-                                              type="button"
-                                              onClick={() => void handleRevertToWeek(ver.weekKey)}
-                                              className="px-2.5 py-1 font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-md cursor-pointer"
-                                            >
-                                              Confirm Switch
-                                            </button>
-                                          </div>
-                                        ) : (
-                                          <button
-                                            type="button"
-                                            onClick={() =>
-                                              setPendingCopy2Action(`revert:${ver.weekKey}`)
-                                            }
-                                            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-teal-900 bg-teal-50/80 border border-teal-200/80 hover:bg-teal-100/85 rounded-lg cursor-pointer"
-                                          >
-                                            <RotateCcw className="w-3 h-3" aria-hidden="true" />
-                                            <span>Use This Snapshot</span>
-                                          </button>
-                                        )}
-                                      </div>
-                                    );
-                                  })}
-                                </div>
-                              )}
+                              <button
+                                type="button"
+                                onClick={() => navigateToView('coach')}
+                                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-lg cursor-pointer shrink-0"
+                              >
+                                <Brain className="w-3.5 h-3.5" aria-hidden="true" />
+                                <span>Open Private Coach</span>
+                              </button>
                             </div>
                           </div>
                         )}
@@ -6186,7 +6278,9 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
           onCancelFlow={() => {
             setEscalationModalState(null);
             setPausedNotice(
-              'Escalation cancelled — nothing was sent externally. You are back on your previous local Focused Path.',
+              activeChallenge.bubbles.length === 0
+                ? 'Escalation cancelled — nothing was sent externally. Your thread is saved locally and ready whenever you want to reopen MITM review.'
+                : 'Escalation cancelled — nothing was sent externally. You are back on your previous local Focused Path.',
             );
           }}
           onConsolidate={handleConsolidateEscalation}
