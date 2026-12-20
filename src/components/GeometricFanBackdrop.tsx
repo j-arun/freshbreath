@@ -189,7 +189,7 @@ export const GeometricFanBackdrop: React.FC<GeometricFanBackdropProps> = ({
     <div
       aria-hidden="true"
       className="fixed inset-0 z-0 pointer-events-none overflow-hidden transition-colors duration-500"
-      style={{ backgroundColor: theme.baseBg }}
+      style={{ backgroundColor: showCustomImage ? '#F8FAFC' : theme.baseBg }}
     >
       {showCustomImage && customImageUrl && (
         <img
@@ -239,49 +239,48 @@ export const GeometricFanBackdrop: React.FC<GeometricFanBackdropProps> = ({
           />
         </defs>
 
-        <rect
-          width="1440"
-          height="900"
-          fill={theme.baseBg}
-          fillOpacity={showCustomImage ? '0.45' : '1'}
-        />
+        {!showCustomImage && (
+          <>
+            <rect width="1440" height="900" fill={theme.baseBg} />
 
-        {/* Subtle layered geometric fan */}
-        <g opacity={showCustomImage ? '0.28' : '0.72'}>
-          {theme.rings.map((ring, ringIdx) => (
-            <g key={`ring-${ringIdx}`}>
-              {WEDGE_BOUNDARIES_DEG.slice(0, -1).map((startDeg, wedgeIdx) => {
-                const endDeg = WEDGE_BOUNDARIES_DEG[wedgeIdx + 1];
-                const d = describeArcSector(
-                  ORIGIN_X,
-                  ORIGIN_Y,
-                  ring.rInner,
-                  ring.rOuter,
-                  startDeg,
-                  endDeg,
-                );
-                return (
+            {/* Default layered geometric fan (hidden when a custom image is active) */}
+            <g opacity="0.72">
+              {theme.rings.map((ring, ringIdx) => (
+                <g key={`ring-${ringIdx}`}>
+                  {WEDGE_BOUNDARIES_DEG.slice(0, -1).map((startDeg, wedgeIdx) => {
+                    const endDeg = WEDGE_BOUNDARIES_DEG[wedgeIdx + 1];
+                    const d = describeArcSector(
+                      ORIGIN_X,
+                      ORIGIN_Y,
+                      ring.rInner,
+                      ring.rOuter,
+                      startDeg,
+                      endDeg,
+                    );
+                    return (
+                      <path
+                        key={`cell-${ringIdx}-${wedgeIdx}`}
+                        d={d}
+                        fill={ring.colors[wedgeIdx % ring.colors.length]}
+                      />
+                    );
+                  })}
                   <path
-                    key={`cell-${ringIdx}-${wedgeIdx}`}
-                    d={d}
-                    fill={ring.colors[wedgeIdx % ring.colors.length]}
+                    d={describeArcSector(
+                      ORIGIN_X,
+                      ORIGIN_Y,
+                      ring.rInner,
+                      ring.rOuter,
+                      WEDGE_BOUNDARIES_DEG[0],
+                      WEDGE_BOUNDARIES_DEG[WEDGE_BOUNDARIES_DEG.length - 1],
+                    )}
+                    fill={`url(#fan-ring-shade-${appMode}-${ringIdx})`}
                   />
-                );
-              })}
-              <path
-                d={describeArcSector(
-                  ORIGIN_X,
-                  ORIGIN_Y,
-                  ring.rInner,
-                  ring.rOuter,
-                  WEDGE_BOUNDARIES_DEG[0],
-                  WEDGE_BOUNDARIES_DEG[WEDGE_BOUNDARIES_DEG.length - 1],
-                )}
-                fill={`url(#fan-ring-shade-${appMode}-${ringIdx})`}
-              />
+                </g>
+              ))}
             </g>
-          ))}
-        </g>
+          </>
+        )}
 
         {/* Animated mild Fresh Breath wave ribbons & translucent watermark */}
         <g className="fb-wave-drift-a">
