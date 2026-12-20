@@ -256,6 +256,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
   );
   // Always open on creating a new thread (separate from viewing existing/resolved threads)
   const [activeChallengeId, setActiveChallengeId] = useState<string | null>(null);
+  const [expandedPromptThreadId, setExpandedPromptThreadId] = useState<string | null>(null);
   const [creatingNew, setCreatingNew] = useState(true);
   const [intakeStage, setIntakeStage] = useState<'pick' | 'compose'>('pick');
 
@@ -2821,25 +2822,48 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                     Switch Active / Resolved Thread ({payload.challenges.length})
                   </button>
                 </div>
-                {/* Active Thread Header */}
-                <div className="glass-panel rounded-2xl p-6">
-                  <div className="flex flex-wrap items-start justify-between gap-4">
-                    <div>
-                      <div className="text-xs font-medium text-slate-600 mb-1">
+                {/* Active Thread Header (minimal by default; prompt collapsible) */}
+                <div className="glass-panel rounded-2xl p-5">
+                  <div className="flex flex-wrap items-center justify-between gap-4">
+                    <div className="min-w-0 flex-1">
+                      <div className="text-[11px] font-medium text-slate-500 mb-0.5">
                         {activeChallenge.kind === 'daily'
                           ? 'To-Do Thread'
                           : activeChallenge.templateLabel
                             ? `Life / Project · ${activeChallenge.templateLabel}`
                             : 'Life / Project Thread'}{' '}
-                        · {resolvedBubbles.length} resolved iteration(s) ·{' '}
-                        {activeChallenge.escalationHistory.length} escalation(s)
+                        · {resolvedBubbles.length} resolved ·{' '}
+                        {activeChallenge.escalationHistory.length} response{activeChallenge.escalationHistory.length === 1 ? '' : 's'}
                       </div>
-                      <h1 className="text-xl font-bold text-slate-900 text-balance">
-                        {activeChallenge.title}
-                      </h1>
-                      <p className="text-sm text-slate-600 mt-1.5 leading-relaxed">
-                        {activeChallenge.initialContext}
-                      </p>
+                      <div className="flex flex-wrap items-center gap-2.5">
+                        <h1 className="text-lg sm:text-xl font-bold text-slate-900 text-balance leading-tight">
+                          {activeChallenge.title}
+                        </h1>
+                        {activeChallenge.initialContext?.trim() && (
+                          <button
+                            type="button"
+                            aria-expanded={expandedPromptThreadId === activeChallenge.id}
+                            onClick={() =>
+                              setExpandedPromptThreadId((prev) =>
+                                prev === activeChallenge.id ? null : activeChallenge.id,
+                              )
+                            }
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium text-slate-600 hover:text-slate-900 bg-white/60 hover:bg-white/90 border border-slate-200/80 transition-colors cursor-pointer"
+                          >
+                            <span>
+                              {expandedPromptThreadId === activeChallenge.id
+                                ? 'Hide prompt'
+                                : 'View prompt'}
+                            </span>
+                            <ChevronDown
+                              className={`w-3 h-3 transition-transform duration-200 ${
+                                expandedPromptThreadId === activeChallenge.id ? 'rotate-180' : ''
+                              }`}
+                              aria-hidden="true"
+                            />
+                          </button>
+                        )}
+                      </div>
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">
@@ -2915,6 +2939,15 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                       </button>
                     </div>
                   </div>
+
+                  {expandedPromptThreadId === activeChallenge.id &&
+                    activeChallenge.initialContext?.trim() && (
+                      <div className="mt-3 pt-3 border-t border-slate-200/60">
+                        <pre className="rounded-xl bg-white/75 border border-slate-200/80 px-3.5 py-2.5 text-[11px] font-mono text-slate-700 whitespace-pre-wrap leading-relaxed max-h-52 overflow-y-auto">
+                          {activeChallenge.initialContext}
+                        </pre>
+                      </div>
+                    )}
 
                   {!isThreadLive && (
                     <div className="mt-4 pt-3 border-t border-white/60 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-700">
@@ -3084,6 +3117,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                       <PublicResponseCard
                         key={escRecord.id}
                         record={escRecord}
+                        templateId={activeChallenge.templateId}
                         isJudging={judgingRecordId === escRecord.id}
                         isThreadLive={isThreadLive}
                         privateCoachNoteCount={currentCoachNotes.length}
