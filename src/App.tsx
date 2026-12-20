@@ -19,6 +19,7 @@ interface ActiveSession {
   totpEnabled: boolean;
   vaultBlob: WrappedVaultBlob;
   payload: EncryptedVaultPayload;
+  isTestSandbox?: boolean;
 }
 
 export type PayloadUpdater =
@@ -49,6 +50,7 @@ export interface BackgroundPref {
 
 const APP_MODE_STORAGE_KEY = 'fresh_breath_app_mode_v1';
 const BG_PREF_STORAGE_KEY = 'fresh_breath_bg_pref_v1';
+export const TEST_SANDBOX_STORAGE_KEY = 'fresh_breath_test_sandbox_v1';
 
 function readInitialAppMode(): AppRunMode {
   try {
@@ -170,7 +172,15 @@ export default function App() {
           current.masterKey,
           nextPayload,
         );
-        await saveVaultToServer(current.token, nextBlob);
+        if (current.isTestSandbox) {
+          try {
+            localStorage.setItem(TEST_SANDBOX_STORAGE_KEY, JSON.stringify(nextPayload));
+          } catch {
+            // Ignore storage quota issues in sandbox
+          }
+        } else {
+          await saveVaultToServer(current.token, nextBlob);
+        }
         const updatedSession: ActiveSession = {
           ...current,
           vaultBlob: nextBlob,
@@ -222,7 +232,7 @@ export default function App() {
   };
 
   const handleLockVault = () => {
-    if (sessionRef.current) {
+    if (sessionRef.current && !sessionRef.current.isTestSandbox) {
       void logoutVaultOnServer(sessionRef.current.token);
     }
     sessionRef.current = null;
@@ -233,6 +243,17 @@ export default function App() {
   const handleDeleteVault = async (code: string) => {
     const current = sessionRef.current;
     if (!current) return;
+    if (current.isTestSandbox) {
+      try {
+        localStorage.removeItem(TEST_SANDBOX_STORAGE_KEY);
+      } catch {
+        // Ignore storage access issues
+      }
+      sessionRef.current = null;
+      setSession(null);
+      setSetupError(null);
+      return;
+    }
     await deleteVaultOnServer(current.token, code);
     try {
       localStorage.removeItem('fresh_breath_profile_prototype_v1');

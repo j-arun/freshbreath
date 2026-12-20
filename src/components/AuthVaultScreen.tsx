@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Lock, KeyRound, Copy, Check, RefreshCw, ShieldCheck, ArrowRight, BookOpen } from 'lucide-react';
+import { Lock, KeyRound, Copy, Check, RefreshCw, ShieldCheck, ArrowRight, BookOpen, FlaskConical } from 'lucide-react';
 import { SetupGuideModal } from './SetupGuide';
 import { EMPTY_INFERRED_PROFILE } from '../utils/inferredProfile';
 import { EMPTY_PROFILE_DRAFT } from '../utils/profileDefaults';
@@ -7,6 +7,7 @@ import { createDefaultOutboundProviders } from '../utils/outboundProviders';
 import { EncryptedVaultPayload } from '../types/planner';
 import {
   createEncryptedVaultBlob,
+  createEphemeralTestVaultBlob,
   generateMemorablePassphrase,
   unlockEncryptedVaultBlob,
   WrappedVaultBlob,
@@ -17,7 +18,7 @@ import {
   loginVaultOnServer,
 } from '../utils/gatewayApi';
 
-import type { AppRunMode } from '../App';
+import { TEST_SANDBOX_STORAGE_KEY, type AppRunMode } from '../App';
 
 interface AuthVaultScreenProps {
   appMode: AppRunMode;
@@ -29,6 +30,7 @@ interface AuthVaultScreenProps {
     totpEnabled: boolean;
     vaultBlob: WrappedVaultBlob;
     payload: EncryptedVaultPayload;
+    isTestSandbox?: boolean;
   }) => void;
 }
 
@@ -205,6 +207,132 @@ export const AuthVaultScreen: React.FC<AuthVaultScreenProps> = ({
     }
   };
 
+  const handleEnterTestMode = async () => {
+    setError(null);
+    setLoading(true);
+    try {
+      let sandboxPayload: EncryptedVaultPayload | null = null;
+      try {
+        const raw = localStorage.getItem(TEST_SANDBOX_STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw) as Partial<EncryptedVaultPayload>;
+          if (parsed && Array.isArray(parsed.challenges) && parsed.profile) {
+            sandboxPayload = {
+              version: 1,
+              username: 'test_sandbox',
+              profileCompleted: true,
+              profile: parsed.profile,
+              inferredProfile: parsed.inferredProfile ?? EMPTY_INFERRED_PROFILE(),
+              inferredWeeklyVersions: Array.isArray(parsed.inferredWeeklyVersions)
+                ? parsed.inferredWeeklyVersions
+                : [],
+              challenges: parsed.challenges,
+              privateCoachNotes: Array.isArray(parsed.privateCoachNotes)
+                ? parsed.privateCoachNotes
+                : [],
+              localLlmConfig: parsed.localLlmConfig ?? {
+                providerType: 'ollama',
+                baseUrl: 'http://localhost:11434',
+                model: 'llama3.2',
+              },
+              outboundProviders:
+                Array.isArray(parsed.outboundProviders) && parsed.outboundProviders.length > 0
+                  ? parsed.outboundProviders
+                  : createDefaultOutboundProviders(),
+              updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : new Date().toISOString(),
+            };
+          }
+        }
+      } catch {
+        sandboxPayload = null;
+      }
+
+      if (!sandboxPayload) {
+        sandboxPayload = {
+          version: 1,
+          username: 'test_sandbox',
+          profileCompleted: true,
+          profile: EMPTY_PROFILE_DRAFT(),
+          inferredProfile: EMPTY_INFERRED_PROFILE(),
+          inferredWeeklyVersions: [],
+          challenges: [],
+          privateCoachNotes: [],
+          localLlmConfig: {
+            providerType: 'ollama',
+            baseUrl: 'http://localhost:11434',
+            model: 'llama3.2',
+          },
+          outboundProviders: createDefaultOutboundProviders(),
+          updatedAt: new Date().toISOString(),
+        };
+      }
+
+      const { blob, masterKey } = await createEphemeralTestVaultBlob(sandboxPayload);
+      onAuthenticated({
+        token: 'test-sandbox',
+        username: 'test_sandbox',
+        masterKey,
+        totpEnabled: false,
+        vaultBlob: blob,
+        payload: sandboxPayload,
+        isTestSandbox: true,
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to start Test Mode sandbox.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const modeSwitchBar = (
+    <div className="pt-4 mt-1 border-t border-slate-200/75 flex flex-col gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="text-xs font-semibold text-slate-700">Application Mode</span>
+        <div
+          role="group"
+          aria-label="Application Mode"
+          className="inline-flex items-center gap-1 p-1 rounded-xl glass-subpanel"
+        >
+          <button
+            type="button"
+            aria-pressed={appMode === 'test'}
+            onClick={() => {
+              onChangeAppMode('test');
+              setError(null);
+            }}
+            className={`px-3 py-1 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+              appMode === 'test'
+                ? 'bg-amber-700 text-white shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            Test
+          </button>
+          <button
+            type="button"
+            aria-pressed={appMode === 'dev'}
+            onClick={() => {
+              onChangeAppMode('dev');
+              setError(null);
+            }}
+            className={`px-3 py-1 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+              appMode === 'dev'
+                ? 'bg-teal-700 text-white shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            Dev
+          </button>
+        </div>
+      </div>
+      <p className="text-[11px] text-slate-600 leading-relaxed">
+        {appMode === 'test'
+          ? 'Test Mode skips the passphrase and opens a local copy-paste sandbox (no cloud API calls).'
+          : 'Dev Mode unlocks your encrypted vault with your passphrase and sends OTP-approved prompts to Gemini or Claude.'}
+      </p>
+    </div>
+  );
+
   return (
     <div className="min-h-screen flex flex-col">
       <header className="glass-header px-6 py-4">
@@ -213,37 +341,39 @@ export const AuthVaultScreen: React.FC<AuthVaultScreenProps> = ({
             Fresh Breath
           </span>
           <div className="flex items-center gap-2.5">
-            <div className="flex items-center gap-1 p-1 glass-subpanel rounded-xl">
-              <button
-                type="button"
-                onClick={() => {
-                  setMode('login');
-                  setError(null);
-                }}
-                className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
-                  mode === 'login'
-                    ? 'bg-white/90 text-slate-900 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                Passphrase Login
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setMode('create');
-                  setCreateStep('credentials');
-                  setError(null);
-                }}
-                className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
-                  mode === 'create'
-                    ? 'bg-white/90 text-slate-900 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                First-Time Setup
-              </button>
-            </div>
+            {appMode !== 'test' && (
+              <div className="flex items-center gap-1 p-1 glass-subpanel rounded-xl">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMode('login');
+                    setError(null);
+                  }}
+                  className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+                    mode === 'login'
+                      ? 'bg-white/90 text-slate-900 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Passphrase Login
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMode('create');
+                    setCreateStep('credentials');
+                    setError(null);
+                  }}
+                  className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+                    mode === 'create'
+                      ? 'bg-white/90 text-slate-900 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  First-Time Setup
+                </button>
+              </div>
+            )}
             <button
               type="button"
               onClick={() => setShowGuide(true)}
@@ -258,7 +388,40 @@ export const AuthVaultScreen: React.FC<AuthVaultScreenProps> = ({
 
       <main className="flex-1 flex items-center justify-center px-4 py-10">
         <div className="w-full max-w-lg glass-panel rounded-2xl p-6 sm:p-8">
-          {checkingStatus ? (
+          {appMode === 'test' ? (
+            <div className="flex flex-col gap-5">
+              <div>
+                <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-800 mb-2">
+                  <FlaskConical className="w-4 h-4" aria-hidden="true" />
+                  <span>Test Mode · No Passphrase Required</span>
+                </div>
+                <h1 className="text-xl font-bold text-slate-900 text-balance">
+                  Enter Test Mode sandbox
+                </h1>
+                <p className="text-sm text-slate-600 mt-1.5 leading-relaxed">
+                  Jump straight into Fresh Breath to test templates, copy-paste escalation prompts, and quick-read cards. Everything stays in your browser&apos;s local sandbox and never touches your encrypted Dev vaults.
+                </p>
+              </div>
+
+              {error && (
+                <div className="rounded-xl bg-red-50/75 backdrop-blur-md border border-red-200/80 px-3.5 py-2.5 text-xs text-red-800">
+                  {error}
+                </div>
+              )}
+
+              <button
+                type="button"
+                disabled={loading}
+                onClick={() => void handleEnterTestMode()}
+                className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-amber-700 hover:bg-amber-800 disabled:opacity-50 rounded-lg transition-colors cursor-pointer"
+              >
+                <span>{loading ? 'Opening Sandbox...' : 'Enter Test Mode'}</span>
+                <ArrowRight className="w-4 h-4" aria-hidden="true" />
+              </button>
+
+              {modeSwitchBar}
+            </div>
+          ) : checkingStatus ? (
             <div className="py-10 text-center text-sm text-slate-500">
               Checking local encrypted vault status...
             </div>
@@ -323,6 +486,8 @@ export const AuthVaultScreen: React.FC<AuthVaultScreenProps> = ({
                   <KeyRound className="w-4 h-4" aria-hidden="true" />
                   <span>Generate My Two Passphrases</span>
                 </button>
+
+                {modeSwitchBar}
               </form>
             ) : (
               <div className="flex flex-col gap-5">
@@ -499,48 +664,7 @@ export const AuthVaultScreen: React.FC<AuthVaultScreenProps> = ({
                 <span>{loading ? 'Decrypting Vault...' : 'Unlock & Enter Fresh Breath'}</span>
               </button>
 
-              <div className="pt-4 mt-1 border-t border-slate-200/75 flex flex-col gap-2">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-xs font-semibold text-slate-700">
-                    Application Mode
-                  </span>
-                  <div
-                    role="group"
-                    aria-label="Application Mode"
-                    className="inline-flex items-center gap-1 p-1 rounded-xl glass-subpanel"
-                  >
-                    <button
-                      type="button"
-                      aria-pressed={appMode === 'test'}
-                      onClick={() => onChangeAppMode('test')}
-                      className={`px-3 py-1 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
-                        appMode === 'test'
-                          ? 'bg-amber-700 text-white shadow-xs'
-                          : 'text-slate-600 hover:text-slate-900'
-                      }`}
-                    >
-                      Test
-                    </button>
-                    <button
-                      type="button"
-                      aria-pressed={appMode === 'dev'}
-                      onClick={() => onChangeAppMode('dev')}
-                      className={`px-3 py-1 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
-                        appMode === 'dev'
-                          ? 'bg-teal-700 text-white shadow-xs'
-                          : 'text-slate-600 hover:text-slate-900'
-                      }`}
-                    >
-                      Dev
-                    </button>
-                  </div>
-                </div>
-                <p className="text-[11px] text-slate-600 leading-relaxed">
-                  {appMode === 'test'
-                    ? 'Test Mode uses copy-paste escalation (no cloud API calls) so you can inspect and test every prompt safely.'
-                    : 'Dev Mode sends OTP-approved prompts directly to the selected public LLM (Gemini or Claude). Private Coach updates stay strictly manual.'}
-                </p>
-              </div>
+              {modeSwitchBar}
             </form>
           )}
         </div>

@@ -250,9 +250,9 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
   const [inferringProfile, setInferringProfile] = useState(false);
   const [inferenceNotice, setInferenceNotice] = useState<string | null>(null);
 
-  // Pre-existing/stored threads start locked behind Authenticator OTP so nobody can see old discussions without unlocking
+  // Pre-existing/stored threads start locked behind Authenticator OTP in Dev Mode; Test sandbox opens unlocked
   const [lockedThreadIds, setLockedThreadIds] = useState<string[]>(() =>
-    payload.challenges.map((c) => c.id),
+    isTestMode && token === 'test-sandbox' ? [] : payload.challenges.map((c) => c.id),
   );
   // Always open on creating a new thread (separate from viewing existing/resolved threads)
   const [activeChallengeId, setActiveChallengeId] = useState<string | null>(null);
@@ -890,6 +890,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
 
   // Load any previously offloaded encrypted pending inference prompts on login (NO auto-inference!)
   useEffect(() => {
+    if (token === 'test-sandbox') return;
     let active = true;
     fetchPendingInferenceBlob(token)
       .then(async (blob) => {
@@ -1878,6 +1879,12 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
     }
     setThreadUnlockError(null);
     setUnlockingThread(true);
+    if (token === 'test-sandbox') {
+      setLockedThreadIds([]);
+      setThreadUnlockCode('');
+      setUnlockingThread(false);
+      return;
+    }
     try {
       await verifyTotpOnServer(token, threadUnlockCode.trim());
       setLockedThreadIds([]);

@@ -236,6 +236,42 @@ export async function reencryptVaultBlobWithMasterKey(
   };
 }
 
+/**
+ * Generates an instant ephemeral in-memory AES-256-GCM key and vault wrapper
+ * for Test Mode sandbox sessions (zero PBKDF2 delay, never touches Dev vaults).
+ */
+export async function createEphemeralTestVaultBlob(
+  payload: EncryptedVaultPayload,
+): Promise<{ blob: WrappedVaultBlob; masterKey: CryptoKey }> {
+  const masterKey = await window.crypto.subtle.generateKey(
+    { name: 'AES-GCM', length: 256 },
+    true,
+    ['encrypt', 'decrypt'],
+  );
+  const enc = new TextEncoder();
+  const dataIv = new Uint8Array(new ArrayBuffer(12));
+  window.crypto.getRandomValues(dataIv);
+  const ciphertext = await window.crypto.subtle.encrypt(
+    { name: 'AES-GCM', iv: dataIv },
+    masterKey,
+    enc.encode(JSON.stringify(payload)),
+  );
+  const emptySlot = { saltB64: '', ivB64: '', wrappedKeyB64: '' };
+  return {
+    masterKey,
+    blob: {
+      format: 'fresh-breath-vault-v1',
+      cipher: 'AES-GCM-256',
+      kdf: 'PBKDF2-SHA256',
+      iterations: 1,
+      slot1: emptySlot,
+      slot2: emptySlot,
+      dataIvB64: toBase64(dataIv),
+      ciphertextB64: toBase64(ciphertext),
+    },
+  };
+}
+
 export interface WrappedPendingQueueBlob {
   format: 'fresh-breath-pending-v1';
   cipher: 'AES-GCM-256';
