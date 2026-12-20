@@ -130,6 +130,7 @@ import {
 } from '../utils/vaultCrypto';
 import { AppliedSolutionRenderer, VoiceOutButton } from './AppliedSolutionRenderer';
 import { EscalationGateModal } from './EscalationGateModal';
+import { appendQuickReadFormat } from '../data/quickReadFormat';
 import { GoogleSignInButton } from './GoogleSignInButton';
 import { GoogleTasksSyncModal } from './GoogleTasksSyncModal';
 import { ProfileUpdateModal } from './ProfileUpdateModal';
@@ -257,6 +258,8 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
   // Always open on creating a new thread (separate from viewing existing/resolved threads)
   const [activeChallengeId, setActiveChallengeId] = useState<string | null>(null);
   const [expandedPromptThreadId, setExpandedPromptThreadId] = useState<string | null>(null);
+  const [moreClarityOpen, setMoreClarityOpen] = useState(false);
+  const [moreClarityNote, setMoreClarityNote] = useState('');
   const [creatingNew, setCreatingNew] = useState(true);
   const [intakeStage, setIntakeStage] = useState<'pick' | 'compose'>('pick');
 
@@ -3121,7 +3124,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                   );
                 })()}
 
-                {/* Saved Public LLM Responses (shown immediately as cards + on-demand Private LLM judgment) */}
+                {/* Saved Public LLM Responses (instant 3D quick-read cards) */}
                 {activeChallenge.escalationHistory.length > 0 && (
                   <div className="flex flex-col gap-4">
                     {activeChallenge.escalationHistory.map((escRecord) => (
@@ -3129,16 +3132,125 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                         key={escRecord.id}
                         record={escRecord}
                         templateId={activeChallenge.templateId}
-                        isJudging={judgingRecordId === escRecord.id}
-                        isThreadLive={isThreadLive}
-                        privateCoachNoteCount={currentCoachNotes.length}
-                        onAskPrivateLlm={(recId, q) => void handleAskPrivateLlmOnRecord(recId, q)}
-                        onStopJudging={() => judgeAbortRef.current?.abort()}
-                        onOpenCoach={() => navigateToView('coach')}
                       />
                     ))}
                   </div>
                 )}
+
+                {/* More Clarity Follow-Up Flow (bundles: originally asked + previous response + new user note -> MITM) */}
+                {activeChallenge.kind === 'project' && activeChallenge.escalationHistory.length > 0 && (() => {
+                  const latestRecord = activeChallenge.escalationHistory[0];
+                  const routed = getRecommendedProviderForScenario(activeChallenge.templateId);
+                  const providerLabel = formatProviderDisplayName(latestRecord.provider || routed.provider);
+
+                  const handleSubmitMoreClarity = (e: React.FormEvent) => {
+                    e.preventDefault();
+                    const note = moreClarityNote.trim();
+                    if (!note) return;
+
+                    const cleanOriginal = activeChallenge.initialContext
+                      .split(/OUTPUT FORMAT\s*[—-]\s*QUICK-READ SUMMARY CARDS/i)[0]
+                      .trim();
+                    const priorResponse = latestRecord.responseText.trim();
+
+                    const bundledPrompt = appendQuickReadFormat(
+                      [
+                        'FOLLOW-UP REQUEST FOR MORE CLARITY',
+                        '',
+                        '1) WHAT I ORIGINALLY ASKED:',
+                        cleanOriginal || activeChallenge.title,
+                        '',
+                        `2) WHAT ${providerLabel.toUpperCase()} PREVIOUSLY REFERRED / ANSWERED:`,
+                        priorResponse,
+                        '',
+                        '3) WHAT I JUST SAID (MORE CLARITY / ADJUSTMENTS):',
+                        note,
+                        '',
+                        'Please synthesize all three parts above into an updated, sharper plan. Keep approximate prices, real-time checks/restrictions where relevant, and ONLY verified official/trusted HTTPS links.',
+                      ].join('\n'),
+                    );
+
+                    const preparedDraft = buildPreparedDraftForPrompt(
+                      bundledPrompt,
+                      'direct-retry',
+                    );
+                    setMoreClarityOpen(false);
+                    setMoreClarityNote('');
+                    setEscalationModalState({
+                      goalNote: `${activeChallenge.title} · More Clarity`,
+                      preparedDraft,
+                      suggestedProvider:
+                        latestRecord.provider === 'gemini' || latestRecord.provider === 'claude'
+                          ? latestRecord.provider
+                          : routed.provider,
+                      suggestedReason: `Follow-up refinement bundling your original prompt, ${providerLabel}'s previous response, and your new clarity note.`,
+                    });
+                  };
+
+                  return (
+                    <div className="glass-panel rounded-2xl p-5 border-white/85 shadow-[0_14px_32px_-20px_rgba(15,23,42,0.22),inset_0_1px_0_rgba(255,255,255,0.9)]">
+                      {!moreClarityOpen ? (
+                        <div className="flex flex-wrap items-center justify-between gap-3">
+                          <div className="min-w-0 flex-1">
+                            <h3 className="text-sm font-bold text-slate-900">Need more clarity or changes?</h3>
+                            <p className="text-xs text-slate-600 mt-0.5">
+                              Add a quick note—we&apos;ll bundle what was asked, what {providerLabel} returned, and your note into one prompt and resend it through MITM.
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={!isThreadLive}
+                            onClick={() => setMoreClarityOpen(true)}
+                            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-gradient-to-b from-teal-600 to-teal-800 hover:from-teal-700 hover:to-teal-900 disabled:opacity-45 disabled:cursor-not-allowed rounded-xl shadow-[0_6px_14px_-6px_rgba(15,118,110,0.5),inset_0_1px_0_rgba(255,255,255,0.28)] cursor-pointer shrink-0 transition-all"
+                          >
+                            <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>More Clarity</span>
+                          </button>
+                        </div>
+                      ) : (
+                        <form onSubmit={handleSubmitMoreClarity} className="flex flex-col gap-3.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-2">
+                              <Sparkles className="w-4 h-4 text-teal-800 shrink-0" aria-hidden="true" />
+                              <h3 className="text-sm font-bold text-slate-900">More Clarity</h3>
+                            </div>
+                            <span className="text-[11px] font-medium text-slate-500">
+                              Bundles: original prompt + {providerLabel}&apos;s reply + your note
+                            </span>
+                          </div>
+
+                          <textarea
+                            rows={3}
+                            autoFocus
+                            value={moreClarityNote}
+                            onChange={(e) => setMoreClarityNote(e.target.value)}
+                            placeholder="Tell us what to clarify, adjust, compare, or add (e.g., cheaper stay near the station, skip early morning trek, add vegetarian food spots)..."
+                            className="w-full rounded-xl glass-input px-3.5 py-2.5 text-sm leading-relaxed"
+                          />
+
+                          <div className="flex flex-wrap items-center justify-end gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setMoreClarityOpen(false)}
+                              className="px-3.5 py-2 text-xs font-semibold text-slate-600 hover:text-slate-900 glass-subpanel hover:bg-white/80 rounded-lg cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                            <button
+                              type="submit"
+                              disabled={!moreClarityNote.trim() || !isThreadLive}
+                              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-45 disabled:cursor-not-allowed rounded-lg cursor-pointer"
+                            >
+                              <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
+                              <span>Bundle &amp; Open in MITM</span>
+                              <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+                            </button>
+                          </div>
+                        </form>
+                      )}
+                    </div>
+                  );
+                })()}
 
                 {/* Empty Direct-to-MITM Thread State (ready for MITM review or local brainstorming) */}
                 {!activeBubble &&
@@ -3202,8 +3314,8 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                     );
                   })()}
 
-                {/* Active Context Card: Reiterate & Dig Deeper */}
-                {activeBubble && (
+                {/* Active Context Card: Reiterate & Dig Deeper (Daily To-Do threads only) */}
+                {activeChallenge.kind === 'daily' && activeBubble && (
                   <div className="glass-panel border-teal-700/35 rounded-2xl p-6 relative overflow-hidden">
                     {thinking && <div aria-hidden="true" className="fan-card-sweep" />}
                     <div className="relative z-10 flex flex-col gap-4">
@@ -3475,8 +3587,8 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                   </div>
                 )}
 
-                {/* Settled / Recovery card when no open context bubble remains */}
-                {!activeBubble && (() => {
+                {/* Settled / Recovery card when no open context bubble remains (Daily To-Do threads only) */}
+                {activeChallenge.kind === 'daily' && !activeBubble && (() => {
                   const hasCompletedRounds = resolvedBubbles.length >= 2;
                   const latestAppliedBubble = [...resolvedBubbles]
                     .reverse()

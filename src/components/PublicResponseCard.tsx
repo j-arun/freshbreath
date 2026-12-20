@@ -12,7 +12,6 @@ import {
   Home,
   Layers,
   MapPin,
-  Pause,
   Phone,
   ShieldAlert,
   ShieldCheck,
@@ -25,7 +24,6 @@ import {
 import { EscalationRecord, LifeProjectTemplateId } from '../types/planner';
 import { formatProviderDisplayName } from '../utils/outboundProviders';
 import { evaluateUrlTrust } from '../utils/urlTrust';
-import { formatElapsedDuration, useElapsedSeconds } from '../utils/useElapsedTimer';
 
 interface QuickMetric {
   label: string;
@@ -717,40 +715,17 @@ const TiltCard3D: React.FC<TiltCard3DProps> = ({
   );
 };
 
-const QUICK_JUDGMENT_PROMPTS = [
-  'How can this be tailored to me?',
-  'Which single option fits me best and why?',
-  'Spot risks, hidden friction, or what I should skip.',
-  'Compare trade-offs against my saved preferences.',
-];
-
 interface PublicResponseCardProps {
   record: EscalationRecord;
   templateId?: LifeProjectTemplateId;
-  isJudging: boolean;
-  isThreadLive: boolean;
-  privateCoachNoteCount: number;
-  onAskPrivateLlm: (recordId: string, question: string) => void;
-  onStopJudging: () => void;
-  onOpenCoach: () => void;
 }
 
 export const PublicResponseCard: React.FC<PublicResponseCardProps> = ({
   record,
   templateId,
-  isJudging,
-  isThreadLive,
-  privateCoachNoteCount,
-  onAskPrivateLlm,
-  onStopJudging,
-  onOpenCoach,
 }) => {
   const [viewMode, setViewMode] = useState<'cards' | 'raw'>('cards');
   const [copied, setCopied] = useState(false);
-  const [question, setQuestion] = useState(
-    record.privateJudgmentQuestion || QUICK_JUDGMENT_PROMPTS[0],
-  );
-  const elapsedSec = useElapsedSeconds(isJudging);
 
   const parsed = useMemo(() => parseQuickReadResponse(record.responseText), [record.responseText]);
   const providerName = formatProviderDisplayName(record.provider);
@@ -1102,124 +1077,6 @@ export const PublicResponseCard: React.FC<PublicResponseCardProps> = ({
           </div>
         );
       })()}
-
-      {/* On-Demand Private LLM Second-Level Judgment */}
-      <div className="rounded-2xl border border-teal-700/30 bg-teal-50/45 p-4 flex flex-col gap-3 relative overflow-hidden">
-        {isJudging && <div aria-hidden="true" className="fan-box-sweep" />}
-        <div className="relative z-10 flex flex-col gap-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <ShieldCheck className="w-4 h-4 text-teal-800 shrink-0" aria-hidden="true" />
-              <div>
-                <div className="text-xs font-bold text-slate-900">
-                  Private LLM · Second-Level Judgment (On Demand)
-                </div>
-                <div className="text-[11px] text-slate-600">
-                  Sitting quietly until you ask. Uses your Standard Profile +{' '}
-                  {privateCoachNoteCount} manual Private Coach note{privateCoachNoteCount === 1 ? '' : 's'}.
-                </div>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={onOpenCoach}
-              className="text-[11px] font-semibold text-teal-800 hover:underline cursor-pointer"
-            >
-              Manage Private Coach →
-            </button>
-          </div>
-
-          <div className="flex flex-wrap gap-1.5">
-            {QUICK_JUDGMENT_PROMPTS.map((chip) => {
-              const active = question === chip;
-              return (
-                <button
-                  key={chip}
-                  type="button"
-                  disabled={isJudging}
-                  onClick={() => setQuestion(chip)}
-                  className={`px-2.5 py-1 rounded-lg text-[11px] font-medium border transition-colors cursor-pointer disabled:opacity-50 ${
-                    active
-                      ? 'bg-slate-900 text-white border-slate-900'
-                      : 'bg-white/70 text-slate-700 border-white/85 hover:bg-white'
-                  }`}
-                >
-                  {chip}
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="flex flex-col sm:flex-row gap-2">
-            <input
-              type="text"
-              disabled={isJudging || !isThreadLive}
-              value={question}
-              onChange={(e) => setQuestion(e.target.value)}
-              placeholder="Ask your Private LLM how to tailor or judge these options..."
-              className="flex-1 rounded-xl glass-input px-3 py-2 text-xs"
-            />
-            {isJudging ? (
-              <button
-                type="button"
-                onClick={onStopJudging}
-                className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold text-amber-950 bg-amber-50/90 hover:bg-amber-100 border border-amber-300/80 rounded-xl cursor-pointer shrink-0"
-              >
-                <Pause className="w-3.5 h-3.5" aria-hidden="true" />
-                <span className="tabular-nums">Stop ({formatElapsedDuration(elapsedSec)})</span>
-              </button>
-            ) : (
-              <button
-                type="button"
-                disabled={!isThreadLive}
-                onClick={() => onAskPrivateLlm(record.id, question)}
-                className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-50 rounded-xl cursor-pointer shrink-0"
-              >
-                <Brain className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>{record.privateJudgment ? 'Re-Judge with Private LLM' : 'Ask Private LLM'}</span>
-              </button>
-            )}
-          </div>
-
-          {record.privateJudgment && (
-            <div className="rounded-xl bg-white/88 border border-teal-200/80 p-4 flex flex-col gap-2">
-              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-teal-900">
-                <span className="font-bold">Private LLM Verdict</span>
-                <span className="font-mono text-slate-500">
-                  {record.privateJudgmentDurationSeconds
-                    ? `${formatElapsedDuration(record.privateJudgmentDurationSeconds)}`
-                    : ''}
-                  {record.privateJudgmentAt
-                    ? ` · ${new Date(record.privateJudgmentAt).toLocaleTimeString()}`
-                    : ''}
-                </span>
-              </div>
-              <div className="text-xs sm:text-sm text-slate-800 leading-relaxed flex flex-col gap-1.5">
-                {record.privateJudgment.split('\n').map((line, i) => {
-                  const t = line.trim();
-                  if (!t) return <div key={i} className="h-1" />;
-                  if (/^#{1,3}\s+/.test(t)) {
-                    return (
-                      <h4 key={i} className="text-[11px] font-bold uppercase tracking-wider text-teal-900 pt-1">
-                        {t.replace(/^#{1,3}\s+/, '')}
-                      </h4>
-                    );
-                  }
-                  if (/^[-*•]\s+/.test(t)) {
-                    return (
-                      <div key={i} className="flex items-start gap-2 pl-1">
-                        <span className="mt-1.5 w-1.5 h-1.5 rounded-full bg-teal-700 shrink-0" />
-                        <span>{renderInlineMarkdown(t.replace(/^[-*•]\s+/, ''))}</span>
-                      </div>
-                    );
-                  }
-                  return <p key={i}>{renderInlineMarkdown(t)}</p>;
-                })}
-              </div>
-            </div>
-          )}
-        </div>
-      </div>
     </div>
   );
 };
