@@ -224,6 +224,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
   // App operating mode is driven directly by login mode (Prod = Sensitive, Dev & Test = Standard Protected)
   const operatingMode: AppOperatingMode = appMode === 'prod' ? 'sensitive' : 'normal';
   const [showEscalationsModal, setShowEscalationsModal] = useState(false);
+  const [showThreadsModal, setShowThreadsModal] = useState(false);
   const [showSetupGuideModal, setShowSetupGuideModal] = useState(false);
 
   const handleCloseEscalationsModal = () => {
@@ -1972,105 +1973,54 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
   const activeBubble = activeChallenge?.bubbles.find((b) => !b.resolved) ?? null;
   const resolvedBubbles = activeChallenge?.bubbles.filter((b) => b.resolved) ?? [];
 
-  const allDailyTasks = payload.challenges
-    .filter((ch) => !lockedThreadIds.includes(ch.id))
-    .flatMap((ch) =>
-      ch.tasks.filter((t) => t.dailyFocus).map((task) => ({ challenge: ch, task })),
-    );
+  const allDailyTasks =
+    activeChallenge && !lockedThreadIds.includes(activeChallenge.id)
+      ? activeChallenge.tasks
+          .filter((t) => t.dailyFocus)
+          .map((task) => ({ challenge: activeChallenge, task }))
+      : [];
 
   return (
     <div className="min-h-screen flex flex-col text-[#0F172A]">
-      {/* Clean Top Bar: Views (left) — Settings & Log Out icons (right) */}
-      <header className="sticky top-0 z-30 glass-header px-6 py-3.5">
-        <div className="max-w-[1440px] mx-auto flex items-center justify-between gap-6">
-          <nav aria-label="Workspace views" className="flex items-center gap-6 text-sm font-medium text-slate-700 overflow-x-auto">
-            <button
-              type="button"
-              onClick={() => {
-                navigateToView('challenges');
+      {/* Embedded Top-Right Corner Icons (no flat menu bar) */}
+      <div className="fixed top-4 right-4 z-30 flex items-center gap-1.5">
+        <button
+          type="button"
+          onClick={() => {
+            if (view === 'settings') {
+              navigateToView('challenges');
+              if (!activeChallengeId) {
                 setCreatingNew(true);
-                setActiveChallengeId(null);
                 setIntakeStage('pick');
-                setNewKind('project');
-                setNewTemplateId('custom');
-                setNewTitle('');
-                setNewContext('');
-                setConfirmDeleteThreadId(null);
-                setPausedNotice(null);
-                setError(null);
-              }}
-              className={`whitespace-nowrap shrink-0 pb-0.5 transition-colors cursor-pointer ${
-                view === 'challenges' && creatingNew
-                  ? 'text-teal-800 border-b-2 border-teal-700'
-                  : 'hover:text-slate-900 border-b-2 border-transparent'
-              }`}
-            >
-              New Thread
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                navigateToView('challenges');
-                setCreatingNew(false);
-                setActiveChallengeId(null);
-                setConfirmDeleteThreadId(null);
-                setThreadUnlockCode('');
-                setThreadUnlockError(null);
-                setPausedNotice(null);
-                setError(null);
-              }}
-              className={`whitespace-nowrap shrink-0 pb-0.5 transition-colors cursor-pointer ${
-                view === 'challenges' && !creatingNew
-                  ? 'text-teal-800 border-b-2 border-teal-700'
-                  : 'hover:text-slate-900 border-b-2 border-transparent'
-              }`}
-            >
-              Threads ({payload.challenges.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => navigateToView('daily')}
-              className={`whitespace-nowrap shrink-0 pb-0.5 transition-colors cursor-pointer ${
-                view === 'daily'
-                  ? 'text-teal-800 border-b-2 border-teal-700'
-                  : 'hover:text-slate-900 border-b-2 border-transparent'
-              }`}
-            >
-              Daily Focus ({allDailyTasks.filter((x) => !x.task.completed).length})
-            </button>
-          </nav>
+              }
+            } else {
+              navigateToView('settings');
+            }
+          }}
+          aria-label="Settings"
+          aria-pressed={view === 'settings'}
+          title={view === 'settings' ? 'Back to workspace' : 'Settings'}
+          className={`inline-flex items-center justify-center p-2 rounded-full border backdrop-blur-md transition-colors shrink-0 cursor-pointer ${
+            view === 'settings'
+              ? 'border-teal-700/70 bg-teal-50/90 text-teal-900 shadow-sm'
+              : 'border-white/60 bg-white/45 text-slate-700 hover:text-slate-950 hover:bg-white/80'
+          }`}
+        >
+          <Settings className="w-4 h-4" aria-hidden="true" />
+        </button>
 
-          {/* Settings & Log Out */}
-          <div className="shrink-0 flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => navigateToView('settings')}
-              aria-label="Settings"
-              aria-pressed={view === 'settings'}
-              title="Settings"
-              className={`inline-flex items-center justify-center p-2 rounded-lg border transition-colors shrink-0 cursor-pointer ${
-                view === 'settings'
-                  ? 'border-teal-700/70 bg-teal-50/85 text-teal-900'
-                  : 'border-transparent text-slate-700 hover:text-slate-900 hover:bg-white/60'
-              }`}
-            >
-              <Settings className="w-4 h-4" aria-hidden="true" />
-            </button>
+        <button
+          type="button"
+          onClick={() => void handleLockWithFlush()}
+          aria-label="Lock Vault & Log Out"
+          title="Lock Vault & Log Out"
+          className="inline-flex items-center justify-center p-2 rounded-full border border-white/60 bg-white/45 backdrop-blur-md text-slate-700 hover:text-slate-950 hover:bg-white/80 transition-colors shrink-0 cursor-pointer"
+        >
+          <LogOut className="w-4 h-4" aria-hidden="true" />
+        </button>
+      </div>
 
-            <button
-              type="button"
-              onClick={() => void handleLockWithFlush()}
-              aria-label="Lock Vault & Log Out"
-              title="Lock Vault & Log Out"
-              className="inline-flex items-center justify-center p-2 text-slate-700 hover:text-slate-900 hover:bg-white/60 rounded-lg transition-colors shrink-0 cursor-pointer"
-            >
-              <LogOut className="w-4 h-4" aria-hidden="true" />
-            </button>
-          </div>
-        </div>
-      </header>
-
-      <main className="flex-1 max-w-5xl w-full mx-auto px-4 sm:px-6 pt-8 pb-24">
+      <main className="flex-1 max-w-5xl w-full mx-auto px-4 sm:px-6 pt-12 sm:pt-14 pb-24">
         <div className="flex flex-col gap-6 items-center w-full">
           {/* Main Workspace Area */}
           <section className="w-full flex flex-col gap-5 items-center">
@@ -2622,7 +2572,11 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                     <div className="flex items-center justify-end gap-2.5">
                       <button
                         type="button"
-                        onClick={() => setActiveChallengeId(null)}
+                        onClick={() => {
+                          setActiveChallengeId(null);
+                          setCreatingNew(true);
+                          setIntakeStage('pick');
+                        }}
                         className="px-3.5 py-2 text-xs font-medium text-slate-600 hover:text-slate-900 cursor-pointer"
                       >
                         Cancel
@@ -2643,13 +2597,30 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
 
             {view === 'challenges' && !creatingNew && activeChallenge && !isActiveThreadLocked && (
               <div className="flex flex-col gap-5 max-w-4xl w-full">
-                <div className="flex items-center justify-start">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <button
                     type="button"
-                    onClick={() => setActiveChallengeId(null)}
+                    onClick={() => {
+                      setCreatingNew(true);
+                      setActiveChallengeId(null);
+                      setIntakeStage('pick');
+                      setNewKind('project');
+                      setNewTemplateId('custom');
+                      setNewTitle('');
+                      setNewContext('');
+                      setPausedNotice(null);
+                      setError(null);
+                    }}
                     className="text-xs font-semibold text-teal-800 hover:underline cursor-pointer"
                   >
-                    ← Back to Threads
+                    ← New Thread
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowThreadsModal(true)}
+                    className="text-xs font-semibold text-slate-600 hover:text-slate-900 hover:underline cursor-pointer"
+                  >
+                    Switch Active / Resolved Thread ({payload.challenges.length})
                   </button>
                 </div>
                 {/* Active Thread Header */}
@@ -3766,12 +3737,33 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
             )}
 
             {view === 'daily' && (
-              <div className="glass-panel rounded-2xl p-6 max-w-4xl flex flex-col gap-4">
+              <div className="glass-panel rounded-2xl p-6 max-w-4xl w-full flex flex-col gap-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigateToView('challenges');
+                      if (!activeChallenge) {
+                        setCreatingNew(true);
+                        setIntakeStage('pick');
+                      }
+                    }}
+                    className="text-xs font-semibold text-teal-800 hover:underline cursor-pointer"
+                  >
+                    {activeChallenge ? `← Back to "${activeChallenge.title}"` : '← Back to New Thread'}
+                  </button>
+                </div>
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div>
-                    <h1 className="text-xl font-bold text-slate-900">Daily Focus Checklist</h1>
+                    <h1 className="text-xl font-bold text-slate-900">
+                      {activeChallenge
+                        ? `Daily Focus · ${activeChallenge.title}`
+                        : 'Thread Daily Focus'}
+                    </h1>
                     <p className="text-xs text-slate-600 mt-0.5">
-                      Actionable events sent from your threads—complete with what to take care of, Do&apos;s, Don&apos;ts, and step-by-step how-to guides.
+                      {activeChallenge
+                        ? "Actionable events for this thread—complete with what to take care of, Do's, Don'ts, and step-by-step how-to guides."
+                        : 'Open a thread from Active / Resolved Threads to view its Daily Focus events.'}
                     </p>
                   </div>
                   {!payload.googleSyncConfig?.enabled && (
@@ -3990,7 +3982,9 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
 
                 {allDailyTasks.length === 0 ? (
                   <div className="py-10 text-center text-sm text-slate-600">
-                    No events pinned to Daily Focus yet. Add a to-do above, sync from Google Tasks, or open a thread and send Daily Focus events here.
+                    {activeChallenge
+                      ? 'No Daily Focus events pinned for this thread yet. Add a to-do above or send events from this thread here.'
+                      : 'Open a thread from the bottom-right Threads button to view its Daily Focus events.'}
                   </div>
                 ) : (
                   <div className="divide-y divide-white/60 glass-subpanel rounded-2xl">
@@ -4227,7 +4221,22 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
               ].join('\n');
 
               return (
-              <div className="flex flex-col gap-5 max-w-3xl">
+              <div className="flex flex-col gap-5 max-w-3xl w-full">
+                <div className="flex items-center justify-start">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigateToView('challenges');
+                      if (!activeChallengeId) {
+                        setCreatingNew(true);
+                        setIntakeStage('pick');
+                      }
+                    }}
+                    className="text-xs font-semibold text-teal-800 hover:underline cursor-pointer"
+                  >
+                    ← Back to Workspace
+                  </button>
+                </div>
                 {/* Settings > Pending Inferred Profile Review (Top of Settings) */}
                 <div
                   className={`rounded-2xl p-5 flex flex-col gap-3.5 ${
@@ -6175,12 +6184,27 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
         <span>Escalations</span>
       </button>
 
-      {/* Bottom-Right Corner 8-Day Pending Inferred Profile Alert */}
+      {/* Bottom-Right Corner Active / Resolved Threads Trigger (matching Escalations) */}
+      <button
+        type="button"
+        onClick={() => {
+          setConfirmDeleteThreadId(null);
+          setShowThreadsModal(true);
+        }}
+        aria-label="Open Active and Resolved Threads"
+        title="Open Active / Resolved Threads"
+        className="fixed bottom-4 right-4 z-40 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl glass-panel hover:bg-white/90 text-xs font-semibold text-slate-800 shadow-[0_8px_22px_-8px_rgba(15,23,42,0.22)] transition-colors cursor-pointer"
+      >
+        <Layers className="w-3.5 h-3.5 text-teal-800 shrink-0" aria-hidden="true" />
+        <span>Threads ({payload.challenges.length})</span>
+      </button>
+
+      {/* Bottom-Right Corner 8-Day Pending Inferred Profile Alert (stacked above Threads trigger) */}
       {isPendingAlertDue && view !== 'settings' && (
         <aside
           aria-live="polite"
           aria-label="Pending inferred profile updates"
-          className="fixed bottom-4 right-4 z-40 w-80 max-w-[calc(100vw-2rem)] rounded-2xl bg-amber-50/95 backdrop-blur-md border border-amber-300/90 shadow-[0_14px_32px_-12px_rgba(180,83,9,0.28)] p-4 flex flex-col gap-2.5"
+          className="fixed bottom-16 right-4 z-40 w-80 max-w-[calc(100vw-2rem)] rounded-2xl bg-amber-50/95 backdrop-blur-md border border-amber-300/90 shadow-[0_14px_32px_-12px_rgba(180,83,9,0.28)] p-4 flex flex-col gap-2.5"
         >
           <div className="flex items-start gap-2">
             <Sparkles className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" aria-hidden="true" />
@@ -6222,6 +6246,180 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
             <span>Merge or Discard in Settings</span>
           </button>
         </aside>
+      )}
+
+      {/* Active / Resolved Threads Modal Window */}
+      {showThreadsModal && (
+        <div
+          className="fixed inset-0 z-50 glass-overlay flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="threads-modal-title"
+        >
+          <div className="w-full max-w-4xl glass-modal rounded-2xl overflow-hidden flex flex-col max-h-[88vh]">
+            <div className="px-6 py-4 bg-white/60 border-b border-white/75 flex items-center justify-between gap-4">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <Layers className="w-5 h-5 text-teal-800 shrink-0" aria-hidden="true" />
+                <div className="min-w-0">
+                  <h2 id="threads-modal-title" className="text-base font-bold text-slate-900">
+                    Active &amp; Resolved Threads ({payload.challenges.length})
+                  </h2>
+                  <p className="text-xs text-slate-600 truncate">
+                    Saved, running, and resolved threads stay encrypted until unlocked with your Authenticator code.
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                {payload.challenges.some((c) => !lockedThreadIds.includes(c.id)) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLockedThreadIds(payload.challenges.map((c) => c.id));
+                      setThreadUnlockCode('');
+                      setThreadUnlockError(null);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 glass-subpanel hover:bg-white/85 rounded-lg cursor-pointer"
+                  >
+                    <Lock className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Lock all</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigateToView('challenges');
+                    setCreatingNew(true);
+                    setActiveChallengeId(null);
+                    setIntakeStage('pick');
+                    setNewKind('project');
+                    setNewTemplateId('custom');
+                    setNewTitle('');
+                    setNewContext('');
+                    setShowThreadsModal(false);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-lg cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>New Thread</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setConfirmDeleteThreadId(null);
+                    setShowThreadsModal(false);
+                  }}
+                  aria-label="Close Threads window"
+                  className="p-1.5 text-slate-500 hover:text-slate-900 rounded-md cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            <div className="p-6 overflow-y-auto">
+              {payload.challenges.length === 0 ? (
+                <div className="glass-subpanel rounded-2xl p-10 text-center flex flex-col items-center gap-2">
+                  <p className="text-sm font-semibold text-slate-800">No threads saved yet</p>
+                  <p className="text-xs text-slate-600 max-w-sm">
+                    Start a new Life / Project or To-Do thread from the main screen and it will appear here.
+                  </p>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                  {payload.challenges.map((ch, idx) => {
+                    const isLocked = lockedThreadIds.includes(ch.id);
+                    const isConfirmingDelete = confirmDeleteThreadId === ch.id;
+                    const isDeleting = deletingThreadId === ch.id;
+                    const displayTitle = isLocked
+                      ? `Encrypted Thread #${String(idx + 1).padStart(2, '0')}`
+                      : ch.title;
+
+                    return (
+                      <div
+                        key={ch.id}
+                        className="glass-subpanel rounded-2xl p-4 flex flex-col justify-between gap-3 hover:bg-white/85 transition-colors border border-white/80"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              navigateToView('challenges');
+                              setCreatingNew(false);
+                              setActiveChallengeId(ch.id);
+                              setResolvedLockerOpen(false);
+                              setThreadUnlockCode('');
+                              setThreadUnlockError(null);
+                              setConfirmDeleteThreadId(null);
+                              setPausedNotice(null);
+                              setError(null);
+                              setShowThreadsModal(false);
+                            }}
+                            className="flex-1 min-w-0 text-left cursor-pointer"
+                          >
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              {isLocked && (
+                                <Lock className="w-3.5 h-3.5 text-amber-700 shrink-0" aria-hidden="true" />
+                              )}
+                              <span className="text-sm font-bold text-slate-900 truncate">
+                                {displayTitle}
+                              </span>
+                            </div>
+                            <div className="text-[11px] text-slate-600 mt-1">
+                              {isLocked
+                                ? `Authenticator code required · ${new Date(ch.updatedAt).toLocaleDateString()}`
+                                : `${
+                                    ch.kind === 'daily'
+                                      ? 'To-Do'
+                                      : ch.templateLabel
+                                        ? `Life / Project · ${ch.templateLabel}`
+                                        : 'Life / Project'
+                                  } · ${ch.bubbles.filter((b) => b.resolved).length} resolved · ${
+                                    ch.isLive === false ? 'Resolved / Live Off' : 'Live'
+                                  }`}
+                            </div>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteThreadId(isConfirmingDelete ? null : ch.id)}
+                            aria-label={`Delete ${displayTitle}`}
+                            className="p-1.5 rounded-md text-slate-400 hover:text-red-700 hover:bg-red-50 transition-colors shrink-0 cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                          </button>
+                        </div>
+
+                        {isConfirmingDelete && (
+                          <div className="px-3 py-2 rounded-xl bg-red-50/85 border border-red-200/80 flex items-center justify-between gap-2 text-[11px]">
+                            <span className="text-red-900 font-medium">Delete thread?</span>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <button
+                                type="button"
+                                disabled={isDeleting}
+                                onClick={() => setConfirmDeleteThreadId(null)}
+                                className="px-2 py-0.5 text-slate-700 bg-white/85 rounded cursor-pointer"
+                              >
+                                Cancel
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isDeleting}
+                                onClick={() => void handleDeleteThread(ch.id)}
+                                className="px-2 py-0.5 font-semibold text-white bg-red-700 hover:bg-red-800 disabled:opacity-50 rounded cursor-pointer"
+                              >
+                                {isDeleting ? 'Deleting...' : 'Delete'}
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Dedicated Escalations Audit Window (Modal) */}
