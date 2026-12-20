@@ -166,12 +166,24 @@ function describeArcSector(
 
 interface GeometricFanBackdropProps {
   appMode?: AppRunMode;
+  customImageUrl?: string | null;
+  customImageOpacity?: number;
 }
 
 export const GeometricFanBackdrop: React.FC<GeometricFanBackdropProps> = ({
   appMode = 'dev',
+  customImageUrl = null,
+  customImageOpacity = 0.22,
 }) => {
   const theme = MODE_THEMES[appMode] ?? MODE_THEMES.dev;
+  const [imageFailed, setImageFailed] = React.useState(false);
+
+  React.useEffect(() => {
+    setImageFailed(false);
+  }, [customImageUrl]);
+
+  const showCustomImage = Boolean(customImageUrl && !imageFailed);
+  const clampedOpacity = Math.max(0.06, Math.min(0.55, customImageOpacity));
 
   return (
     <div
@@ -179,10 +191,22 @@ export const GeometricFanBackdrop: React.FC<GeometricFanBackdropProps> = ({
       className="fixed inset-0 z-0 pointer-events-none overflow-hidden transition-colors duration-500"
       style={{ backgroundColor: theme.baseBg }}
     >
+      {showCustomImage && customImageUrl && (
+        <img
+          src={customImageUrl}
+          alt=""
+          loading="eager"
+          decoding="async"
+          onError={() => setImageFailed(true)}
+          className="absolute inset-0 w-full h-full object-cover transition-opacity duration-500"
+          style={{ opacity: clampedOpacity }}
+        />
+      )}
+
       <svg
         viewBox="0 0 1440 900"
         preserveAspectRatio="xMidYMid slice"
-        className="w-full h-full block"
+        className="relative w-full h-full block"
       >
         <defs>
           {theme.rings.map((ring, idx) => (
@@ -215,10 +239,15 @@ export const GeometricFanBackdrop: React.FC<GeometricFanBackdropProps> = ({
           />
         </defs>
 
-        <rect width="1440" height="900" fill={theme.baseBg} />
+        <rect
+          width="1440"
+          height="900"
+          fill={theme.baseBg}
+          fillOpacity={showCustomImage ? '0.45' : '1'}
+        />
 
         {/* Subtle layered geometric fan */}
-        <g opacity="0.72">
+        <g opacity={showCustomImage ? '0.28' : '0.72'}>
           {theme.rings.map((ring, ringIdx) => (
             <g key={`ring-${ringIdx}`}>
               {WEDGE_BOUNDARIES_DEG.slice(0, -1).map((startDeg, wedgeIdx) => {

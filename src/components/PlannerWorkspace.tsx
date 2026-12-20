@@ -23,6 +23,7 @@ import {
   GitBranch,
   History,
   Hourglass,
+  Image as ImageIcon,
   Info,
   Layers,
   Lock,
@@ -49,7 +50,12 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import type { AppRunMode, PayloadUpdater } from '../App';
+import type {
+  AppRunMode,
+  BackgroundPref,
+  LocalBackgroundsState,
+  PayloadUpdater,
+} from '../App';
 import { PROFILE_QUESTIONS, PROFILE_SECTIONS } from '../data/profileQuestions';
 import {
   getLifeProjectTemplate,
@@ -154,6 +160,10 @@ interface PlannerWorkspaceProps {
   masterKey: CryptoKey;
   totpEnabled: boolean;
   appMode: AppRunMode;
+  localBackgrounds: LocalBackgroundsState;
+  backgroundPref: BackgroundPref;
+  onChangeBackgroundPref: (next: BackgroundPref) => void;
+  onRefreshLocalBackgrounds: () => Promise<void>;
   payload: EncryptedVaultPayload;
   vaultBlob: WrappedVaultBlob;
   savingVault: boolean;
@@ -197,6 +207,10 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
   masterKey,
   totpEnabled,
   appMode,
+  localBackgrounds,
+  backgroundPref,
+  onChangeBackgroundPref,
+  onRefreshLocalBackgrounds,
   payload,
   vaultBlob,
   savingVault,
@@ -5761,6 +5775,173 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                     <span className="font-semibold text-slate-900">Encryption &amp; Middleman Protection Note: </span>
                     All Google Tasks sync requests run over HTTPS directly from your browser so network middlemen cannot inspect them. Because the Google Tasks app cannot decrypt custom AES-256-GCM files natively, Fresh Breath sends only sanitized task titles and checkboxes (never your private how-to steps, Do&apos;s/Don&apos;ts, or vault answers), while storing everything imported back inside your encrypted Fresh Breath vault.
                   </div>
+                </div>
+
+                {/* Settings > Background Appearance (Local Pictures/Fresh Breath) */}
+                <div className="glass-panel rounded-2xl p-5 flex flex-col gap-4">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <h3 className="text-sm font-bold text-slate-900 inline-flex items-center gap-2">
+                        <ImageIcon className="w-4 h-4 text-teal-700 shrink-0" aria-hidden="true" />
+                        <span>Background Appearance</span>
+                      </h3>
+                      <p className="text-xs text-slate-600 mt-1 leading-relaxed">
+                        Choose between the default transparent background or a mild image from your local{' '}
+                        <span className="font-semibold text-slate-800">Pictures/Fresh Breath</span> folder. The animated{' '}
+                        <span className="font-semibold text-slate-800">Fresh Breath</span> wave watermark always stays active on top.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void onRefreshLocalBackgrounds()}
+                      disabled={localBackgrounds.loading}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 glass-subpanel hover:bg-white/85 disabled:opacity-50 rounded-lg cursor-pointer shrink-0"
+                    >
+                      <RefreshCw
+                        className={`w-3.5 h-3.5 ${localBackgrounds.loading ? 'animate-spin' : ''}`}
+                        aria-hidden="true"
+                      />
+                      <span>{localBackgrounds.loading ? 'Checking...' : 'Check folder'}</span>
+                    </button>
+                  </div>
+
+                  {localBackgrounds.images.length === 0 ? (
+                    <div className="rounded-xl bg-white/65 border border-slate-200/80 p-3.5 flex flex-col gap-1.5 text-xs text-slate-700">
+                      <div className="font-semibold text-slate-900">
+                        Transparent background image only is enabled at this point in time.
+                      </div>
+                      <p className="text-[11px] text-slate-600 leading-relaxed">
+                        {localBackgrounds.folderFound
+                          ? `Your ${localBackgrounds.folderName} folder was found, but no supported images (.png, .jpg, .jpeg, .webp, .gif, .avif) are inside it yet.`
+                          : 'No local Pictures/Fresh Breath folder was detected in this environment (expected when running in the cloud preview). When running Fresh Breath locally, place 2–3 images inside your Pictures/Fresh Breath folder and click Check folder.'}
+                      </p>
+                      <div className="pt-1">
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-teal-700 text-white text-[11px] font-semibold">
+                          <Check className="w-3 h-3" aria-hidden="true" />
+                          <span>Transparent (Default) Active</span>
+                        </span>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="flex flex-col gap-3.5">
+                      <div className="inline-flex w-fit rounded-xl bg-white/65 border border-white/80 p-1 gap-1">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onChangeBackgroundPref({ ...backgroundPref, mode: 'transparent' })
+                          }
+                          className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
+                            backgroundPref.mode === 'transparent'
+                              ? 'bg-teal-700 text-white'
+                              : 'text-slate-700 hover:bg-white/75'
+                          }`}
+                        >
+                          Transparent (Default)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onChangeBackgroundPref({
+                              ...backgroundPref,
+                              mode: 'image',
+                              filename:
+                                backgroundPref.filename &&
+                                localBackgrounds.images.some(
+                                  (img) => img.filename === backgroundPref.filename,
+                                )
+                                  ? backgroundPref.filename
+                                  : localBackgrounds.images[0]?.filename ?? null,
+                            })
+                          }
+                          className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
+                            backgroundPref.mode === 'image'
+                              ? 'bg-teal-700 text-white'
+                              : 'text-slate-700 hover:bg-white/75'
+                          }`}
+                        >
+                          Custom Image ({localBackgrounds.images.length})
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                        {localBackgrounds.images.map((img) => {
+                          const isSelected =
+                            backgroundPref.mode === 'image' &&
+                            (backgroundPref.filename === img.filename ||
+                              (!localBackgrounds.images.some(
+                                (item) => item.filename === backgroundPref.filename,
+                              ) &&
+                                localBackgrounds.images[0]?.filename === img.filename));
+                          return (
+                            <button
+                              key={img.filename}
+                              type="button"
+                              onClick={() =>
+                                onChangeBackgroundPref({
+                                  ...backgroundPref,
+                                  mode: 'image',
+                                  filename: img.filename,
+                                })
+                              }
+                              className={`group rounded-xl overflow-hidden border text-left transition-all cursor-pointer bg-white/75 ${
+                                isSelected
+                                  ? 'border-teal-700 ring-2 ring-teal-600/30 shadow-sm'
+                                  : 'border-white/85 hover:border-teal-400/70'
+                              }`}
+                            >
+                              <div className="aspect-[16/10] w-full bg-slate-100 overflow-hidden relative">
+                                <img
+                                  src={img.url}
+                                  alt={img.label}
+                                  loading="lazy"
+                                  className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform"
+                                />
+                                {isSelected && (
+                                  <span className="absolute top-1.5 right-1.5 w-5 h-5 rounded-full bg-teal-700 text-white flex items-center justify-center shadow">
+                                    <Check className="w-3 h-3" aria-hidden="true" />
+                                  </span>
+                                )}
+                              </div>
+                              <div className="px-2.5 py-1.5 text-[11px] font-medium text-slate-800 truncate">
+                                {img.label}
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {backgroundPref.mode === 'image' && (
+                        <div className="flex flex-col gap-1.5 pt-1">
+                          <div className="flex items-center justify-between text-xs text-slate-700">
+                            <label htmlFor="bg-opacity-slider" className="font-semibold">
+                              Background Mildness (Opacity)
+                            </label>
+                            <span className="font-mono tabular-nums text-[11px] text-slate-600">
+                              {Math.round(backgroundPref.opacity * 100)}%
+                            </span>
+                          </div>
+                          <input
+                            id="bg-opacity-slider"
+                            type="range"
+                            min={8}
+                            max={45}
+                            step={1}
+                            value={Math.round(backgroundPref.opacity * 100)}
+                            onChange={(e) =>
+                              onChangeBackgroundPref({
+                                ...backgroundPref,
+                                opacity: Number(e.target.value) / 100,
+                              })
+                            }
+                            className="w-full accent-teal-700 cursor-pointer"
+                          />
+                          <div className="text-[11px] text-slate-500">
+                            Loaded locally from <span className="font-mono">{localBackgrounds.folderName}</span>.
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 {/* Settings > Last Section: Help & Setup Guide Link */}

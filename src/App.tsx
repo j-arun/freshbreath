@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { AuthVaultScreen } from './components/AuthVaultScreen';
 import { GeometricFanBackdrop } from './components/GeometricFanBackdrop';
 import { OneTimeProfileSetup } from './components/OneTimeProfileSetup';
@@ -27,7 +27,28 @@ export type PayloadUpdater =
 
 export type AppRunMode = 'prod' | 'dev' | 'test';
 
+export interface LocalBackgroundImage {
+  filename: string;
+  label: string;
+  url: string;
+}
+
+export interface LocalBackgroundsState {
+  checked: boolean;
+  loading: boolean;
+  folderFound: boolean;
+  folderName: string | null;
+  images: LocalBackgroundImage[];
+}
+
+export interface BackgroundPref {
+  mode: 'transparent' | 'image';
+  filename: string | null;
+  opacity: number;
+}
+
 const APP_MODE_STORAGE_KEY = 'fresh_breath_app_mode_v1';
+const BG_PREF_STORAGE_KEY = 'fresh_breath_bg_pref_v1';
 
 function readInitialAppMode(): AppRunMode {
   try {
@@ -39,8 +60,33 @@ function readInitialAppMode(): AppRunMode {
   }
 }
 
+function readInitialBackgroundPref(): BackgroundPref {
+  try {
+    const raw = localStorage.getItem(BG_PREF_STORAGE_KEY);
+    if (!raw) return { mode: 'transparent', filename: null, opacity: 0.24 };
+    const parsed = JSON.parse(raw) as Partial<BackgroundPref>;
+    const mode = parsed.mode === 'image' ? 'image' : 'transparent';
+    const filename = typeof parsed.filename === 'string' && parsed.filename.trim() ? parsed.filename : null;
+    const opacity =
+      typeof parsed.opacity === 'number' && Number.isFinite(parsed.opacity)
+        ? Math.max(0.08, Math.min(0.45, parsed.opacity))
+        : 0.24;
+    return { mode, filename, opacity };
+  } catch {
+    return { mode: 'transparent', filename: null, opacity: 0.24 };
+  }
+}
+
 export default function App() {
   const [appMode, setAppMode] = useState<AppRunMode>(readInitialAppMode);
+  const [backgroundPref, setBackgroundPref] = useState<BackgroundPref>(readInitialBackgroundPref);
+  const [localBackgrounds, setLocalBackgrounds] = useState<LocalBackgroundsState>({
+    checked: false,
+    loading: false,
+    folderFound: false,
+    folderName: null,
+    images: [],
+  });
   const [session, setSession] = useState<ActiveSession | null>(null);
   const sessionRef = useRef<ActiveSession | null>(null);
   sessionRef.current = session;
@@ -57,6 +103,59 @@ export default function App() {
       // Ignore storage access issues
     }
   };
+
+  const handleChangeBackgroundPref = (next: BackgroundPref) => {
+    const normalized: BackgroundPref = {
+      mode: next.mode,
+      filename: next.filename,
+      opacity: Math.max(0.08, Math.min(0.45, next.opacity)),
+    };
+    setBackgroundPref(normalized);
+    try {
+      localStorage.setItem(BG_PREF_STORAGE_KEY, JSON.stringify(normalized));
+    } catch {
+      // Ignore storage access issues
+    }
+  };
+
+  const refreshLocalBackgrounds = useCallback(async () => {
+    setLocalBackgrounds((prev) => ({ ...prev, loading: true }));
+    try {
+      const resp = await fetch('/api/local-backgrounds', { cache: 'no-store' });
+      if (!resp.ok) throw new Error('Unavailable');
+      const data = (await resp.json()) as {
+        folderFound?: boolean;
+        folderName?: string | null;
+        images?: LocalBackgroundImage[];
+      };
+      const images = Array.isArray(data.images) ? data.images : [];
+      setLocalBackgrounds({
+        checked: true,
+        loading: false,
+        folderFound: Boolean(data.folderFound),
+        folderName: typeof data.folderName === 'string' ? data.folderName : null,
+        images,
+      });
+    } catch {
+      setLocalBackgrounds({
+        checked: true,
+        loading: false,
+        folderFound: false,
+        folderName: null,
+        images: [],
+      });
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshLocalBackgrounds();
+  }, [refreshLocalBackgrounds]);
+
+  const activeBgImage =
+    backgroundPref.mode === 'image' && localBackgrounds.folderFound && localBackgrounds.images.length > 0
+      ? localBackgrounds.images.find((img) => img.filename === backgroundPref.filename) ??
+        localBackgrounds.images[0]
+      : null;
 
   const persistEncryptedPayload = (nextOrUpdater: PayloadUpdater): Promise<void> => {
     const task = writeQueueRef.current.then(async () => {
@@ -148,7 +247,11 @@ export default function App() {
 
   return (
     <div data-app-mode={appMode} className="relative min-h-screen flex flex-col">
-      <GeometricFanBackdrop appMode={appMode} />
+      <GeometricFanBackdrop
+        appMode={appMode}
+        customImageUrl={activeBgImage?.url ?? null}
+        customImageOpacity={backgroundPref.opacity}
+      />
       <div className="relative z-10 min-h-screen flex flex-col">
         {!session ? (
           <AuthVaultScreen
@@ -178,6 +281,10 @@ export default function App() {
             masterKey={session.masterKey}
             totpEnabled={session.totpEnabled}
             appMode={appMode}
+            localBackgrounds={localBackgrounds}
+            backgroundPref={backgroundPref}
+            onChangeBackgroundPref={handleChangeBackgroundPref}
+            onRefreshLocalBackgrounds={refreshLocalBackgrounds}
             payload={session.payload}
             vaultBlob={session.vaultBlob}
             savingVault={savingVault}

@@ -3,6 +3,7 @@ import express from 'express';
 import type { Request, Response, NextFunction } from 'express';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import QRCode from 'qrcode';
@@ -722,6 +723,112 @@ async function startServer() {
           ? 400
           : 500;
       res.status(status).json({ error: message });
+    }
+  });
+
+  const ALLOWED_BG_EXT_MIME: Record<string, string> = {
+    '.png': 'image/png',
+    '.jpg': 'image/jpeg',
+    '.jpeg': 'image/jpeg',
+    '.webp': 'image/webp',
+    '.gif': 'image/gif',
+    '.avif': 'image/avif',
+  };
+
+  function resolveLocalFreshBreathFolder(): { dir: string; folderName: string } | null {
+    const homeDirs = Array.from(
+      new Set([os.homedir(), process.env.USERPROFILE || '', process.env.HOME || ''].filter(Boolean)),
+    );
+    const folderCandidates = ['Fresh Breath', 'Fresh Breathe'];
+    for (const home of homeDirs) {
+      const picturesDir = path.join(home, 'Pictures');
+      for (const candidate of folderCandidates) {
+        const dir = path.join(picturesDir, candidate);
+        try {
+          if (fs.existsSync(dir) && fs.statSync(dir).isDirectory()) {
+            return { dir: fs.realpathSync(dir), folderName: `Pictures/${candidate}` };
+          }
+        } catch {
+          // Ignore unreadable paths
+        }
+      }
+    }
+    return null;
+  }
+
+  function listLocalBackgroundImages(): {
+    folderFound: boolean;
+    folderName: string | null;
+    images: Array<{ filename: string; label: string; url: string }>;
+  } {
+    const found = resolveLocalFreshBreathFolder();
+    if (!found) {
+      return { folderFound: false, folderName: null, images: [] };
+    }
+    try {
+      const entries = fs.readdirSync(found.dir, { withFileTypes: true });
+      const images = entries
+        .filter((entry) => {
+          if (!entry.isFile()) return false;
+          const ext = path.extname(entry.name).toLowerCase();
+          return Boolean(ALLOWED_BG_EXT_MIME[ext]);
+        })
+        .sort((a, b) => a.name.localeCompare(b.name))
+        .slice(0, 12)
+        .map((entry) => ({
+          filename: entry.name,
+          label: entry.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim() || entry.name,
+          url: `/api/local-backgrounds/file/${encodeURIComponent(entry.name)}`,
+        }));
+      return {
+        folderFound: true,
+        folderName: found.folderName,
+        images,
+      };
+    } catch {
+      return { folderFound: false, folderName: null, images: [] };
+    }
+  }
+
+  app.get('/api/local-backgrounds', (_req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(listLocalBackgroundImages());
+  });
+
+  app.get('/api/local-backgrounds/file/:filename', (req: Request, res: Response) => {
+    const found = resolveLocalFreshBreathFolder();
+    if (!found) {
+      res.status(404).json({ error: 'Local Fresh Breath Pictures folder not found.' });
+      return;
+    }
+    const rawName = String(req.params.filename || '');
+    const safeName = path.basename(rawName);
+    if (!safeName || safeName !== rawName || safeName.includes('\0')) {
+      res.status(400).json({ error: 'Invalid filename.' });
+      return;
+    }
+    const ext = path.extname(safeName).toLowerCase();
+    const mimeType = ALLOWED_BG_EXT_MIME[ext];
+    if (!mimeType) {
+      res.status(400).json({ error: 'Unsupported image type.' });
+      return;
+    }
+    const targetPath = path.join(found.dir, safeName);
+    try {
+      const realTarget = fs.realpathSync(targetPath);
+      if (
+        !realTarget.startsWith(found.dir + path.sep) ||
+        !fs.statSync(realTarget).isFile()
+      ) {
+        res.status(403).json({ error: 'Access denied.' });
+        return;
+      }
+      res.setHeader('Content-Type', mimeType);
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Cache-Control', 'private, max-age=300');
+      res.sendFile(realTarget);
+    } catch {
+      res.status(404).json({ error: 'Image not found.' });
     }
   });
 
