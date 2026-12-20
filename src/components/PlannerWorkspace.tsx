@@ -2874,42 +2874,46 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        disabled={generatingEvents || !isThreadLive}
-                        onClick={handleGenerateDailyFocusEvents}
-                        title={
-                          !isThreadLive
-                            ? 'Turn Live ON to generate Daily Focus Events'
-                            : 'Generate Daily Focus Events'
-                        }
-                        className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-teal-900 bg-teal-50/80 backdrop-blur-sm hover:bg-teal-100/85 disabled:opacity-45 disabled:cursor-not-allowed border border-teal-200/80 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
-                      >
-                        <CalendarCheck className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>
-                          {generatingEvents
-                            ? `Building Events... (${formattedThinkingTime})`
-                            : 'Daily Focus Events'}
-                        </span>
-                      </button>
-                      <button
-                        type="button"
-                        disabled={summarizingThread || !isThreadLive}
-                        onClick={handleGenerateThreadSummary}
-                        title={
-                          !isThreadLive
-                            ? 'Turn Live ON to generate or refresh Thread Summary'
-                            : 'Thread Summary'
-                        }
-                        className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-800 glass-subpanel hover:bg-white/75 disabled:opacity-45 disabled:cursor-not-allowed rounded-lg transition-colors whitespace-nowrap cursor-pointer"
-                      >
-                        <FileText className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>
-                          {summarizingThread
-                            ? `Summarizing... (${formattedThinkingTime})`
-                            : 'Thread Summary'}
-                        </span>
-                      </button>
+                      {activeChallenge.kind === 'daily' && (
+                        <>
+                          <button
+                            type="button"
+                            disabled={generatingEvents || !isThreadLive}
+                            onClick={handleGenerateDailyFocusEvents}
+                            title={
+                              !isThreadLive
+                                ? 'Turn Live ON to generate Daily Focus Events'
+                                : 'Generate Daily Focus Events'
+                            }
+                            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-teal-900 bg-teal-50/80 backdrop-blur-sm hover:bg-teal-100/85 disabled:opacity-45 disabled:cursor-not-allowed border border-teal-200/80 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+                          >
+                            <CalendarCheck className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>
+                              {generatingEvents
+                                ? `Building Events... (${formattedThinkingTime})`
+                                : 'Daily Focus Events'}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={summarizingThread || !isThreadLive}
+                            onClick={handleGenerateThreadSummary}
+                            title={
+                              !isThreadLive
+                                ? 'Turn Live ON to generate or refresh Thread Summary'
+                                : 'Thread Summary'
+                            }
+                            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-800 glass-subpanel hover:bg-white/75 disabled:opacity-45 disabled:cursor-not-allowed rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+                          >
+                            <FileText className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>
+                              {summarizingThread
+                                ? `Summarizing... (${formattedThinkingTime})`
+                                : 'Thread Summary'}
+                            </span>
+                          </button>
+                        </>
+                      )}
                       <button
                         type="button"
                         role="switch"
@@ -3398,7 +3402,9 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                               !isThreadLive
                                 ? 'Live is OFF — toggle Live back ON above if you want to reiterate or dig deeper.'
                                 : resolvedBubbles.length >= 1
-                                  ? 'Confirm your final preference or steering note—or skip straight to Daily Focus Events / Live OFF above.'
+                                  ? activeChallenge.kind === 'daily'
+                                    ? 'Confirm your final preference or steering note—or skip straight to Daily Focus Events / Live OFF above.'
+                                    : 'Confirm your final preference or steering note—or toggle Live OFF above once satisfied.'
                                   : 'Answer this step or add extra requirements for Round 2 (threads converge in 1–2 rounds)...'
                             }
                             className={`w-full rounded-xl glass-input px-3.5 py-2.5 text-sm block ${
@@ -3533,7 +3539,9 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                             {!isThreadLive
                               ? 'All resolved rounds are archived in your Resolved Context Locker above. Toggle Live ON in the header if you ever want to reopen iteration.'
                               : hasCompletedRounds
-                                ? 'All 2 rounds are complete and saved in your Resolved Context Locker above. Generate Daily Focus Events, review Thread Summary, or toggle Live OFF above once satisfied.'
+                                ? activeChallenge.kind === 'daily'
+                                  ? 'All 2 rounds are complete and saved in your Resolved Context Locker above. Generate Daily Focus Events, review Thread Summary, or toggle Live OFF above once satisfied.'
+                                  : 'All 2 rounds are complete and saved in your Resolved Context Locker above. Toggle Live OFF above once satisfied.'
                                 : 'All prior context is archived in your Resolved Context Locker above. Click below to open the next iteration locally.'}
                           </p>
                           <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
@@ -3547,7 +3555,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                                 <span>Pause</span>
                               </button>
                             )}
-                            {hasCompletedRounds && isThreadLive && (
+                            {activeChallenge.kind === 'daily' && hasCompletedRounds && isThreadLive && (
                               <button
                                 type="button"
                                 disabled={generatingEvents}
@@ -3588,6 +3596,8 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                   );
                 })()}
 
+                {activeChallenge.kind === 'daily' && (
+                <>
                 {/* Thread-to-Daily-Focus Events Card (What to Take Care Of, Do's, Don'ts, How-To) */}
                 <div
                   id="daily-focus-events-section"
@@ -4052,6 +4062,8 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                   )}
                   </div>
                 </div>
+                </>
+                )}
               </div>
             )}
 
