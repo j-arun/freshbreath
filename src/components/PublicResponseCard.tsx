@@ -24,6 +24,7 @@ import { formatProviderDisplayName } from '../utils/outboundProviders';
 import { evaluateUrlTrust } from '../utils/urlTrust';
 import { TripsResponseDashboard } from './TripsResponseDashboard';
 import { CommuteResponseDashboard } from './CommuteResponseDashboard';
+import { BuyerChoiceDashboard } from './BuyerChoiceDashboard';
 
 interface QuickMetric {
   label: string;
@@ -744,9 +745,15 @@ export const PublicResponseCard: React.FC<PublicResponseCardProps> = ({
       ),
     [record.responseText],
   );
+  const hasBuyerChoiceMarkers = useMemo(
+    () =>
+      /^===\s*(?:VERDICT|ONLINE|OFFLINE)\b/im.test(record.responseText),
+    [record.responseText],
+  );
   const useTripsDashboard = templateId === 'trips' && hasTripsMarkers;
   const useCommuteDashboard = templateId === 'commute' && hasCommuteMarkers;
-  const useDashboard = useTripsDashboard || useCommuteDashboard;
+  const useBuyerChoiceDashboard = templateId === 'shopping' && hasBuyerChoiceMarkers;
+  const useDashboard = useTripsDashboard || useCommuteDashboard || useBuyerChoiceDashboard;
 
   const parsed = useMemo(() => parseQuickReadResponse(record.responseText), [record.responseText]);
   const providerName = formatProviderDisplayName(record.provider);
@@ -764,6 +771,9 @@ export const PublicResponseCard: React.FC<PublicResponseCardProps> = ({
         .replace(/\s*(?:→|->|—|–)\s*/g, ' to ')
         .trim()
     : '';
+  const formattedShoppingItem = threadTitle
+    ? threadTitle.replace(/^buyer'?s?\s*choice\s*[:·-]?\s*/i, '').trim()
+    : '';
   const displayTitle = useTripsDashboard
     ? formattedTripRoute
       ? `Real-Time Intelligence Trip Plan: ${formattedTripRoute}`
@@ -772,9 +782,13 @@ export const PublicResponseCard: React.FC<PublicResponseCardProps> = ({
       ? formattedCommuteRoute
         ? `Real-Time Intelligence Commute Plan: ${formattedCommuteRoute}`
         : 'Real-Time Intelligence Commute Plan'
-      : threadTitle
-        ? `${briefTitle}: ${threadTitle}`
-        : briefTitle;
+      : useBuyerChoiceDashboard
+        ? formattedShoppingItem
+          ? `Real-Time Buyer's Choice: ${formattedShoppingItem}`
+          : "Real-Time Buyer's Choice"
+        : threadTitle
+          ? `${briefTitle}: ${threadTitle}`
+          : briefTitle;
 
   const activePromptText = promptText?.trim() || record.responseText;
 
@@ -849,11 +863,13 @@ export const PublicResponseCard: React.FC<PublicResponseCardProps> = ({
         </button>
       </div>
 
-      {/* Quick-Read Card Dashboard OR Dedicated Trips / Commute Blueprint */}
+      {/* Quick-Read Card Dashboard OR Dedicated Trips / Commute / Buyer's Choice Blueprint */}
       {useTripsDashboard ? (
         <TripsResponseDashboard record={record} />
       ) : useCommuteDashboard ? (
         <CommuteResponseDashboard record={record} />
+      ) : useBuyerChoiceDashboard ? (
+        <BuyerChoiceDashboard record={record} />
       ) : (
         <div className="flex flex-col gap-4">
           {/* At-a-Glance Elevated Hero Stage */}

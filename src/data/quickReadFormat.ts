@@ -39,6 +39,8 @@ export function appendQuickReadFormat(basePrompt: string): string {
   if (!trimmed) return QUICK_READ_RESPONSE_FORMAT;
   if (
     (trimmed.includes('=== SUMMARY ===') && trimmed.includes('=== CARD:')) ||
+    (trimmed.includes('=== VERDICT ===') &&
+      (trimmed.includes('=== ONLINE ===') || trimmed.includes('=== OFFLINE ==='))) ||
     (trimmed.includes('=== ALERTS ===') &&
       (trimmed.includes('=== MODES ===') ||
         trimmed.includes('=== TRANSIT ===') ||

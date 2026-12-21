@@ -115,11 +115,11 @@ export function getInitialBuilderValues(spec: LifeProjectBuilderSpec): BuilderVa
 const SHOPPING_FIELDS: BuilderFieldDef[] = [
   {
     key: 'items',
-    label: 'What are you looking to buy?',
+    label: 'Item you want to buy',
     kind: 'text',
     required: true,
     fullWidth: true,
-    placeholder: 'e.g., cotton t-shirts, quiet room cooler, everyday fragrance',
+    placeholder: 'e.g., wireless ergonomic mouse, blue-light spectacles, desert room cooler',
     defaultValue: '',
   },
   {
@@ -127,32 +127,47 @@ const SHOPPING_FIELDS: BuilderFieldDef[] = [
     label: 'City / Area',
     kind: 'text',
     required: true,
-    placeholder: 'e.g., South Bengaluru',
+    placeholder: 'e.g., Indiranagar, Bengaluru',
+    hint: 'Used for 5–15 min delivery apps and nearby walk-in stores',
     defaultValue: '',
   },
   {
-    key: 'channel',
-    label: 'Where to Buy',
-    kind: 'segmented',
-    options: [
-      { id: 'both', label: 'Local & Online' },
-      { id: 'local', label: 'Local Shops' },
-      { id: 'online', label: 'Online Only' },
-    ],
-    defaultValue: 'both',
+    key: 'budget',
+    label: 'Target Budget',
+    kind: 'text',
+    required: true,
+    placeholder: 'e.g., ₹2,000 or ₹1,500 – ₹2,500',
+    hint: 'Exact budget so we judge quality vs. stretching',
+    defaultValue: '',
   },
   {
-    key: 'tierFocus',
-    label: 'Price & Quality Scope',
-    kind: 'cards',
-    fullWidth: true,
+    key: 'stretchLimit',
+    label: 'Stretch Limit (optional)',
+    kind: 'text',
+    placeholder: 'e.g., Up to ₹3,200 if much better quality',
+    defaultValue: '',
+  },
+  {
+    key: 'urgency',
+    label: 'How soon do you need it?',
+    kind: 'segmented',
     options: [
-      { id: 'all', label: 'All Tiers', subtitle: 'Compare entry, balanced mid-range & premium' },
-      { id: 'value', label: 'Value First', subtitle: 'Strongest quality per cost spent' },
-      { id: 'balanced', label: 'Balanced Mid', subtitle: 'Reliable everyday durability & finish' },
-      { id: 'premium', label: 'Premium', subtitle: 'Top build quality, longevity & finish' },
+      { id: 'express', label: '10–30 min' },
+      { id: 'soon', label: 'Today / Tomorrow' },
+      { id: 'relaxed', label: 'No rush' },
     ],
-    defaultValue: 'all',
+    defaultValue: 'soon',
+  },
+  {
+    key: 'channel',
+    label: 'Where to Compare',
+    kind: 'segmented',
+    options: [
+      { id: 'both', label: 'Online & Store' },
+      { id: 'local', label: 'Offline Focus' },
+      { id: 'online', label: 'Online Focus' },
+    ],
+    defaultValue: 'both',
   },
   {
     key: 'priorities',
@@ -160,20 +175,21 @@ const SHOPPING_FIELDS: BuilderFieldDef[] = [
     kind: 'chips',
     fullWidth: true,
     options: [
+      { id: 'authentic', label: 'Avoid fakes / duplicates' },
       { id: 'durability', label: 'Durability' },
+      { id: 'offers', label: 'Best discount / offer' },
+      { id: 'quick_delivery', label: '5–15 min express' },
       { id: 'warranty', label: 'Easy warranty / returns' },
-      { id: 'offers', label: 'Current offers' },
-      { id: 'in_stock', label: 'Available immediately' },
-      { id: 'low_maint', label: 'Low maintenance' },
+      { id: 'try_in_person', label: 'Try & check in person' },
     ],
-    defaultValue: ['durability', 'warranty'],
+    defaultValue: ['authentic', 'durability', 'offers'],
   },
   {
     key: 'note',
-    label: 'Any quick preference?',
+    label: 'Specs / brand / quick preference (optional)',
     kind: 'text',
     fullWidth: true,
-    placeholder: 'e.g., Matte finish, neutral colors, compact size',
+    placeholder: 'e.g., Silent clicks, USB-C rechargeable, medium size, matte black',
     defaultValue: '',
   },
 ];
@@ -779,51 +795,54 @@ export const LIFE_PROJECT_BUILDERS: Record<
   shopping: {
     id: 'shopping',
     heading: 'Shape Your Search',
-    privacyNote: 'Keep selections neutral—buying capability stays private locally.',
-    missingRequiredMessage: 'Enter what you want to buy and the city/area to build your narrative.',
+    privacyNote: 'Compare online (incl. 5–15 min apps) vs. walk-in stores with fake-risk checks.',
+    missingRequiredMessage: 'Enter the item, city/area, and target budget to build your buying brief.',
     fields: SHOPPING_FIELDS,
-    isReady: (v) => Boolean(getStr(v, 'items') && getStr(v, 'area')),
+    isReady: (v) => Boolean(getStr(v, 'items') && getStr(v, 'area') && getStr(v, 'budget')),
     buildTitle: (v) => {
       const items = getStr(v, 'items');
       return items ? `Buyer's Choice: ${items.slice(0, 48)}` : "Buyer's Choice";
     },
     buildNarrative: (v) => {
-      const items = getStr(v, 'items') || 'the requested items';
+      const items = getStr(v, 'items') || 'the requested item';
       const area = getStr(v, 'area') || 'my area';
+      const budget = getStr(v, 'budget');
+      const stretch = getStr(v, 'stretchLimit');
+      const urgency = labelFor(SHOPPING_FIELDS, 'urgency', getStr(v, 'urgency'));
       const channel = labelFor(SHOPPING_FIELDS, 'channel', getStr(v, 'channel')).toLowerCase();
-      const tier = labelFor(SHOPPING_FIELDS, 'tierFocus', getStr(v, 'tierFocus'));
       const priorities = labelsFor(SHOPPING_FIELDS, 'priorities', getArr(v, 'priorities'));
       const note = getStr(v, 'note');
       return [
-        `I am looking for ${items} around ${area} via ${channel} options.`,
-        `Scope focus: ${tier}.`,
-        priorities.length > 0 ? `Key priorities: ${priorities.join(', ')}.` : '',
-        note ? `Additional preference: ${note.replace(/\.$/, '')}.` : '',
+        `I want to buy ${items} in ${area} (comparing ${channel} options).`,
+        budget ? `Target budget: ${budget}${stretch ? ` (willing to stretch ${stretch} only if quality/warranty clearly jumps)` : ''}.` : '',
+        urgency ? `Delivery/urgency need: ${urgency}.` : '',
+        priorities.length > 0 ? `Priorities: ${priorities.join(', ')}.` : '',
+        note ? `Preferences: ${note.replace(/\.$/, '')}.` : '',
       ]
         .filter(Boolean)
         .join(' ');
     },
     templates: [
       {
-        id: 'all_tiers',
-        label: 'All Tiers & Ratings',
-        shortHint: 'Entry · Mid-range · Premium with verified links',
+        id: 'full_advisor',
+        label: 'Online vs. Store (Top 5 Each)',
+        shortHint: 'Weightage verdict · Up to 5 online & 5 store picks',
         buildPrompt: (n) =>
-          `${n}\n\nBreak down ALL worthwhile product types/categories across Entry/Budget, Balanced Mid-Range, and Premium tiers. Rate each on durability, real performance, and value. Include verified public product/store URLs, local shop locations, opening hours, public contact/WhatsApp numbers if listed, current offers, how to approach (walk-in/call/order/returns), and genuine direct public image URLs when available.`,
+          `${n}\n\nAdvise whether this item is safer and smarter to buy ONLINE or at an OFFLINE walk-in store (give explicit percentage weightage + separate out-of-5 ratings + reasoning on fake/duplicate/forgery risk, warranty, try-on/fit, and variety). Check if my budget buys genuine quality — if not, say clearly how much more to stretch for a real upgrade. Provide up to 5 ONLINE picks (including 5–15 min quick-commerce apps like Blinkit, Zepto, Swiggy Instamart if available in this city) AND up to 5 OFFLINE walk-in store picks.\n\nOUTPUT FORMAT — STRUCTURED BUYER'S CHOICE BLUEPRINT (STRICT, COPY-SAFE):\nDo NOT write long paragraphs. Format every section using these exact plain-text markers so Fresh Breath renders the Online vs. Store dashboard identically in Test Mode and Dev Mode:\n\n=== VERDICT ===\nONLINE_WEIGHT: <e.g. 60%>\nOFFLINE_WEIGHT: <e.g. 40%>\nONLINE_RATING: <e.g. 4.2/5>\nOFFLINE_RATING: <e.g. 4.6/5>\nBEST_CHANNEL: <Online | Offline Store | Both — Depends on Need>\nWHY: <1-2 crisp sentences weighing fake/duplicate risk, try-on/feel, warranty, and variety>\nBUDGET_VERDICT: <Fits Budget | Stretch Recommended | Under Budget — brief honest judgment>\nSTRETCH_TIP: <If slightly above budget gives clearly better quality/warranty, state exact extra amount & what improves>\nSAVE_TIP: <Optional note if spending less still gives solid reliability>\n\n=== ALERTS ===\n(Flag counterfeit/duplicate hotspots, gray-market/no-warranty warnings, open-box/serial checks, and live offers expiring soon.)\nALERT: <Category: Fake / Duplicate Risk | Seal & Serial Check | Offer Expiring | Warranty Warning | Stock Watch> | <Window / Urgency> | <Short crisp title> | <Exact check or warning> | <Official HTTPS URL or blank>\n\n=== ONLINE ===\n(Include 3 to 5 viable Online picks — include 5–15 min quick-commerce apps like Blinkit/Zepto/Swiggy Instamart when available in the city, plus major marketplaces/brand sites. Always include SKU/item code, quantity, discount benefit, delivery ETA, and a verified HTTPS link.)\nSTORE: <Platform/Store name e.g. Blinkit | Zepto | Swiggy Instamart | Amazon.in | Flipkart | Croma | Brand Site>\nITEM: <Exact product & variant name>\nCODE: <Model number / SKU / item code if known>\nQTY: <Quantity or pack size e.g. 1 Unit>\nTOP_PICK: <Yes — brief reason | No>\nRATING: <e.g. 4.5/5 · 8k+ reviews>\nPRICE: <Current live price>\nMRP: <Original MRP if discounted>\nDISCOUNT: <What the discount is for & exact savings e.g. 28% off · Save ₹500 + ₹150 bank card offer>\nDELIVERY: <Exact ETA e.g. 10 mins (Express) | Same-day | 2 days courier>\nQUICK_COMMERCE: <Yes | No>\nAUTH_CHECK: <Seller check / hologram / open-box check to avoid fakes>\nIMAGE: <Direct verified HTTPS public product image URL ONLY if genuine; otherwise omit>\nLINK: <Verified official HTTPS product/store URL so the user can open and inspect>\n(Repeat STORE: ... block for 3 to 5 ONLINE picks.)\n\n=== OFFLINE ===\n(Include 3 to 5 reputable walk-in stores in/near the user's city/area. Include item code, quantity, live offer, exact offer validity window, what to check in person, contact/WhatsApp if verified, and a verified HTTPS store/Maps link.)\nSTORE: <Shop / chain name>\nITEM: <Exact product or model stocked>\nCODE: <Model number / SKU / item code if known>\nQTY: <Quantity or pack size e.g. 1 Unit>\nTOP_PICK: <Yes — brief reason | No>\nAREA: <Neighborhood / street / mall>\nHOURS: <Opening & closing hours>\nRATING: <e.g. 4.5/5>\nPRICE: <Approx in-store price>\nMRP: <Original MRP if relevant>\nOFFER: <Active in-store discount, bank cashback, exchange, or bundle offer>\nOFFER_VALID: <How long the offer is valid e.g. Valid until Sun, 28 Dec | Ongoing — confirm in store>\nCHECK_IN_STORE: <What to try/verify in person: comfort, build, GST bill, seal/serial, warranty>\nCONTACT: <Public phone/WhatsApp if verified; otherwise omit>\nIMAGE: <Direct verified HTTPS public image URL ONLY if genuine; otherwise omit>\nLINK: <Verified official HTTPS store or Google Maps URL>\n(Repeat STORE: ... block for 3 to 5 OFFLINE picks.)\n\n=== CONTACTS & LINKS ===\nLINK: <Label> | <Verified official HTTPS URL>\nPHONE: <Label> | <Public phone number>\n\nURL SAFETY (STRICT):\n- ONLY include verified, official, trusted HTTPS URLs (amazon.in, flipkart.com, blinkit.com, zeptonow.com, swiggy.com, bigbasket.com, croma.com, reliancedigital.in, vijaysales.com, lenskart.com, myntra.com, decathlon.in, brand sites, maps.google.com, .gov/.nic.in).\n- NEVER include shortened links (bit.ly, tinyurl, etc.), non-HTTPS http:// links, affiliate/redirect URLs, personal blogs, or fabricated URLs. If unsure of a deep product URL, link the verified official brand/store homepage or search URL.`,
       },
       {
-        id: 'value_matrix',
-        label: 'Value Comparison',
-        shortHint: 'Side-by-side trade-offs & warranty check',
+        id: 'offers_delivery',
+        label: 'Fastest Delivery & Offers',
+        shortHint: '10-min apps · Discounts · Savings & validity',
         buildPrompt: (n) =>
-          `${n}\n\nProvide a crisp side-by-side comparison focusing on value per cost, real-world longevity, common pitfalls to avoid, warranty/return terms, and verified store URLs or local availability.`,
+          `${n}\n\nPrioritize fastest delivery (5–15 min quick-commerce apps in the city first, then same-day/standard online) alongside walk-in stores with active discounts. Clearly show MRP vs selling price, what each discount applies to, exact savings, and offer validity windows.\n\nUse the EXACT copy-safe markers: === VERDICT === (ONLINE_WEIGHT, OFFLINE_WEIGHT, ONLINE_RATING, OFFLINE_RATING, BEST_CHANNEL, WHY, BUDGET_VERDICT, STRETCH_TIP, SAVE_TIP), === ALERTS === (ALERT: ...), === ONLINE === (3 to 5 STORE/ITEM/CODE/QTY/TOP_PICK/RATING/PRICE/MRP/DISCOUNT/DELIVERY/QUICK_COMMERCE/AUTH_CHECK/IMAGE/LINK blocks), === OFFLINE === (3 to 5 STORE/ITEM/CODE/QTY/TOP_PICK/AREA/HOURS/RATING/PRICE/MRP/OFFER/OFFER_VALID/CHECK_IN_STORE/CONTACT/IMAGE/LINK blocks), and === CONTACTS & LINKS ===. Strictly trusted HTTPS URLs only — never fabricate URLs or use shorteners.`,
       },
       {
-        id: 'quick_shortlist',
-        label: 'Fast Shortlist',
-        shortHint: 'Top 3 picks to check or buy quickly',
+        id: 'fake_proof_walkin',
+        label: 'Fake-Proof & Quality Check',
+        shortHint: 'Counterfeit risk · Serial checks · Authorized shops',
         buildPrompt: (n) =>
-          `${n}\n\nRecommend a focused shortlist of top 3 reliable options across tiers, explaining why each wins, where to verify stock quickly (public URLs, hours, contact info), and one smart alternative if out of stock.`,
+          `${n}\n\nFocus strictly on authenticity, warranty safety, and avoiding counterfeit/duplicate/refurbished-as-new items. Clearly compare Online authorized sellers vs. Offline authorized dealers/stores, list concrete hologram/serial/GST checks, and flag if my budget puts me in the high-fake-risk zone where stretching slightly is safer.\n\nUse the EXACT copy-safe markers: === VERDICT ===, === ALERTS ===, === ONLINE === (3 to 5 blocks with AUTH_CHECK, CODE, QTY, PRICE, MRP, DISCOUNT, DELIVERY, LINK), === OFFLINE === (3 to 5 blocks with AREA, HOURS, PRICE, OFFER, OFFER_VALID, CHECK_IN_STORE, CONTACT, LINK), and === CONTACTS & LINKS ===. Strictly trusted HTTPS URLs only — never fabricate URLs or use shorteners.`,
       },
     ],
   },
