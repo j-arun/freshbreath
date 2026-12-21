@@ -1248,37 +1248,6 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
     });
   };
 
-  const handleThinkLocallyOnActiveThread = async () => {
-    if (!activeChallenge || activeChallenge.isLive === false) return;
-    setError(null);
-    setPausedNotice(null);
-    const controller = startLocalLlmAbortable();
-    setThinking(true);
-
-    try {
-      const firstBubble = await generateNextReasoningBubble(
-        payload.localLlmConfig,
-        payload.profile,
-        activeChallenge,
-        profileRuntimeContext,
-        { signal: controller.signal },
-      );
-      await replaceChallenge({
-        ...activeChallenge,
-        bubbles: [...activeChallenge.bubbles, firstBubble],
-        updatedAt: new Date().toISOString(),
-      });
-    } catch (err) {
-      if (err instanceof LocalLlmPausedError) return;
-      setError(err instanceof Error ? err.message : 'Local Private LLM is unreachable.');
-    } finally {
-      if (localLlmAbortRef.current === controller) {
-        localLlmAbortRef.current = null;
-      }
-      setThinking(false);
-    }
-  };
-
   const handleSelectLifeTemplate = (templateId: LifeProjectTemplateId, _forceFill = false) => {
     setNewKind('project');
     setNewTemplateId(templateId);
@@ -2619,28 +2588,16 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                             </button>
                           )}
                           {newKind === 'project' ? (
-                            <>
-                              <button
-                                type="submit"
-                                disabled={thinking || !commuteBuilderReady}
-                                className="inline-flex items-center gap-1.5 px-4 py-2.5 text-xs font-semibold text-slate-700 hover:text-slate-950 bg-white/65 hover:bg-white border border-white/85 disabled:opacity-50 rounded-lg transition-colors cursor-pointer"
-                              >
-                                <Brain className="w-3.5 h-3.5 text-teal-800" aria-hidden="true" />
-                                <span className="tabular-nums">
-                                  {thinking ? thinkingLabel : 'Think Locally First'}
-                                </span>
-                              </button>
-                              <button
-                                type="button"
-                                disabled={thinking || !commuteBuilderReady}
-                                onClick={() => void handleEscalateFromBuilder()}
-                                className="inline-flex items-center gap-2 px-5 py-2.5 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-50 rounded-lg transition-colors cursor-pointer"
-                              >
-                                <ShieldCheck className="w-4 h-4" aria-hidden="true" />
-                                <span>Review in MITM &amp; Escalate</span>
-                                <ArrowRight className="w-4 h-4" aria-hidden="true" />
-                              </button>
-                            </>
+                            <button
+                              type="button"
+                              disabled={thinking || !commuteBuilderReady}
+                              onClick={() => void handleEscalateFromBuilder()}
+                              className="inline-flex items-center gap-2 px-5 py-2.5 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-50 rounded-lg transition-colors cursor-pointer"
+                            >
+                              <ShieldCheck className="w-4 h-4" aria-hidden="true" />
+                              <span>Review in MITM &amp; Escalate</span>
+                              <ArrowRight className="w-4 h-4" aria-hidden="true" />
+                            </button>
                           ) : (
                             <button
                               type="submit"
@@ -3530,17 +3487,6 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                             {activeChallenge.initialContext}
                           </div>
                           <div className="flex flex-wrap items-center justify-end gap-2.5">
-                            <button
-                              type="button"
-                              disabled={thinking || !isThreadLive}
-                              onClick={() => void handleThinkLocallyOnActiveThread()}
-                              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-slate-700 hover:text-slate-950 bg-white/65 hover:bg-white border border-white/85 disabled:opacity-50 rounded-lg cursor-pointer"
-                            >
-                              <Brain className="w-3.5 h-3.5 text-teal-800" aria-hidden="true" />
-                              <span className="tabular-nums">
-                                {thinking ? thinkingLabel : 'Think Locally First'}
-                              </span>
-                            </button>
                             <button
                               type="button"
                               disabled={thinking || !isThreadLive}

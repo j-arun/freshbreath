@@ -549,20 +549,33 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
               </div>
 
               {detectedLeaks.length > 0 && (
-                <div className="rounded-xl border border-red-300/80 bg-red-50/75 backdrop-blur-md p-3 flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5 text-xs font-semibold text-red-900">
-                    <ShieldAlert className="w-4 h-4 text-red-700 shrink-0" aria-hidden="true" />
-                    <span>
-                      {detectedLeaks.length} personal detail(s) noticed in the prompt below.
-                    </span>
+                <div className="rounded-xl border border-red-300/80 bg-red-50/75 backdrop-blur-md p-3 flex flex-col gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 text-xs font-semibold text-red-900">
+                      <ShieldAlert className="w-4 h-4 text-red-700 shrink-0" aria-hidden="true" />
+                      <span>
+                        {detectedLeaks.length} personal detail(s) noticed in the prompt below.
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleScrubDetectedLeaks}
+                      className="px-2.5 py-1 text-[11px] font-semibold text-white bg-red-700 hover:bg-red-800 rounded-md cursor-pointer shrink-0"
+                    >
+                      Remove Personal Details
+                    </button>
                   </div>
-                  <button
-                    type="button"
-                    onClick={handleScrubDetectedLeaks}
-                    className="px-2.5 py-1 text-[11px] font-semibold text-white bg-red-700 hover:bg-red-800 rounded-md cursor-pointer"
-                  >
-                    Remove Personal Details
-                  </button>
+                  <div className="flex flex-wrap gap-1.5">
+                    {detectedLeaks.map((leak, idx) => (
+                      <span
+                        key={`${leak.fieldLabel}-${leak.matchedText}-${idx}`}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white/85 border border-red-200/90 text-[11px] text-red-950"
+                      >
+                        <span className="font-semibold text-red-800">{leak.fieldLabel}:</span>
+                        <span className="font-mono">{leak.matchedText}</span>
+                      </span>
+                    ))}
+                  </div>
                 </div>
               )}
 
@@ -737,20 +750,33 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
 
               {/* Safety alert shown ONLY if private info accidentally appears in the prompt */}
               {detectedLeaks.length > 0 && (
-                <div className="rounded-xl border border-red-300/80 bg-red-50/75 backdrop-blur-md p-3 flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5 text-xs font-semibold text-red-900">
-                    <ShieldAlert className="w-4 h-4 text-red-700 shrink-0" aria-hidden="true" />
-                    <span>
-                      {detectedLeaks.length} personal detail(s) noticed in the prompt below.
-                    </span>
+                <div className="rounded-xl border border-red-300/80 bg-red-50/75 backdrop-blur-md p-3 flex flex-col gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 text-xs font-semibold text-red-900">
+                      <ShieldAlert className="w-4 h-4 text-red-700 shrink-0" aria-hidden="true" />
+                      <span>
+                        {detectedLeaks.length} personal detail(s) noticed in the prompt below.
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleScrubDetectedLeaks}
+                      className="px-2.5 py-1 text-[11px] font-semibold text-white bg-red-700 hover:bg-red-800 rounded-md cursor-pointer shrink-0"
+                    >
+                      Remove Personal Details
+                    </button>
                   </div>
-                  <button
-                    type="button"
-                    onClick={handleScrubDetectedLeaks}
-                    className="px-2.5 py-1 text-[11px] font-semibold text-white bg-red-700 hover:bg-red-800 rounded-md cursor-pointer"
-                  >
-                    Remove Personal Details
-                  </button>
+                  <div className="flex flex-wrap gap-1.5">
+                    {detectedLeaks.map((leak, idx) => (
+                      <span
+                        key={`${leak.fieldLabel}-${leak.matchedText}-${idx}`}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white/85 border border-red-200/90 text-[11px] text-red-950"
+                      >
+                        <span className="font-semibold text-red-800">{leak.fieldLabel}:</span>
+                        <span className="font-mono">{leak.matchedText}</span>
+                      </span>
+                    ))}
+                  </div>
                 </div>
               )}
 
