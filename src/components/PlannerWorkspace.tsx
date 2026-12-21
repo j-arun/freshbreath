@@ -3557,6 +3557,28 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                                 onDigDeepPrompt={
                                   isShoppingTemplate ? handleDigDeepFromVariant : undefined
                                 }
+                                onSelectPreferredStay={
+                                  isTripsTemplate
+                                    ? (recId, stay) => void handleSelectPreferredStay(recId, stay, false)
+                                    : undefined
+                                }
+                                onResetPreferredStay={
+                                  isTripsTemplate
+                                    ? (recId) => void handleResetPreferredStay(recId)
+                                    : undefined
+                                }
+                                onRebuildPreferredStay={
+                                  isTripsTemplate
+                                    ? (recId, stay) => void handleSelectPreferredStay(recId, stay, true)
+                                    : undefined
+                                }
+                                reanchoringStayId={
+                                  reanchoringStay?.recordId === escRecord.id
+                                    ? reanchoringStay.stayId
+                                    : null
+                                }
+                                reanchoringSeconds={reanchoringSeconds}
+                                reanchorError={reanchorError}
                               />
                             ))}
                         </div>

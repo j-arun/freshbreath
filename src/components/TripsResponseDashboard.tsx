@@ -2485,7 +2485,7 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
               <div className="min-w-0">
                 <h3 className="text-base font-bold text-slate-900">Stay</h3>
                 <p className="text-xs text-slate-600 truncate">
-                  {parsed.stays.length} option{parsed.stays.length === 1 ? '' : 's'} · Below Budget, On Par &amp; Little More (+10–30% max)
+                  {parsed.stays.length} option{parsed.stays.length === 1 ? '' : 's'} · Below Budget, On Par &amp; Little More (+10–30% max) · Star one to tailor itinerary &amp; timeline
                 </p>
               </div>
               <span className="w-8 h-8 rounded-full bg-white/75 hover:bg-white border border-slate-200/80 flex items-center justify-center text-slate-700 shrink-0">
