@@ -88,6 +88,20 @@ function formatReadableDate(raw: string): string {
   });
 }
 
+function formatTripDateWithYear(raw: string): string {
+  if (!raw) return '';
+  const parsed = new Date(`${raw}T00:00:00`);
+  if (Number.isNaN(parsed.getTime())) return raw;
+  const readable = parsed.toLocaleDateString('en-US', {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  });
+  const dmy = `${parsed.getDate()}/${parsed.getMonth() + 1}/${parsed.getFullYear()}`;
+  return `${readable} (${dmy})`;
+}
+
 function formatReadableTime(raw: string): string {
   const match = raw.match(/^(\d{1,2}):(\d{2})$/);
   if (!match) return raw;
@@ -894,7 +908,7 @@ export const LIFE_PROJECT_BUILDERS: Record<
     buildNarrative: (v) => {
       const origin = getStr(v, 'origin') || 'my origin city';
       const dest = getStr(v, 'destination') || 'my destination';
-      const start = formatReadableDate(getStr(v, 'startDate'));
+      const start = formatTripDateWithYear(getStr(v, 'startDate'));
       const days = getNum(v, 'days', 3);
       const count = getNum(v, 'groupCount', 2);
       const pace = labelFor(TRIPS_FIELDS, 'pace', getStr(v, 'pace')).toLowerCase();
@@ -1028,12 +1042,12 @@ LINK: <Verified official stay HTTPS URL if known; otherwise omit>
 BOOK_LINKS: <Up to 2 safe HTTPS links as Label|URL separated by ;>
 
 === PLAN: Plan A — <Short Catchy Name> ===
-(Top pick #1: Complete end-to-end timeline from Start Date departure to Return Home. Target 6 to 10 STOP entries.)
-STOP: <Day label> | <Time> | <Location / Stop name> | <Duration> | <Weather e.g. Sunny · 28°C / Misty & Cold · 14°C / Light Rain · 19°C> | <What to do in under 16 words> | <Local food to try here> | <Watch out for / tip> | <Optional verified HTTPS image URL or blank> | <Optional verified HTTPS URL or blank>
+(Top pick #1: Complete end-to-end timeline from Start Date departure to Return Home. Target 6 to 10 STOP entries. Use real D/M/YYYY calendar dates like 22/6/2026, explicit start–end time slots like 8:00 AM – 10:00 AM, and include the 11th field stating commute mode to the next stop.)
+STOP: <Date e.g. 22/6/2026> | <Time slot e.g. 8:00 AM – 10:00 AM> | <Location / Stop name> | <Duration> | <Weather e.g. Sunny · 28°C / Misty & Cold · 14°C / Light Rain · 19°C> | <What to do in under 16 words> | <Local food to try here> | <Watch out for / tip> | <Optional verified HTTPS image URL or blank> | <Optional verified HTTPS link URL or blank> | <Commute to next stop e.g. Walk · 8 min / Cab · 20 min / End of day>
 
 === PLAN: Plan B — <Short Catchy Name> ===
-(Top pick #2: Alternative pace or route from Start Date departure through Return Home. Target 6 to 10 STOP entries.)
-STOP: <Day label> | <Time> | <Location / Stop name> | <Duration> | <Weather> | <What to do> | <Local food to try> | <Watch out for / tip> | <Optional verified HTTPS image URL or blank> | <Optional verified HTTPS URL or blank>
+(Top pick #2: Alternative pace or route from Start Date departure through Return Home. Target 6 to 10 STOP entries. Use real D/M/YYYY dates, start–end time slots, and commute mode to the next stop.)
+STOP: <Date e.g. 22/6/2026> | <Time slot e.g. 8:00 AM – 10:00 AM> | <Location / Stop name> | <Duration> | <Weather> | <What to do> | <Local food to try> | <Watch out for / tip> | <Optional verified HTTPS image URL or blank> | <Optional verified HTTPS link URL or blank> | <Commute to next stop e.g. Walk · 8 min / Cab · 20 min / End of day>
 
 === EXPLORE ===
 (List 6 to 10 concrete, FUN, destination-signature experiences — NO flat generic blurbs! Directly match every requested explore vibe and comma-separated idea. Include what the destination is genuinely famous for — e.g. offshore floating casino ships / night party cruises / yacht parties where applicable, specific party clubs, beaches/seashores, heritage forts/churches, and adventure/water sports with real venue or activity names. Do NOT include food, restaurants, cafes, or dining spots unless explicitly requested in the user's explore choices.)
@@ -1666,10 +1680,10 @@ LINK: <Official HTTPS URL or omit>
 BOOK_LINKS: <Up to 2 safe HTTPS links as Label|https://... separated by ;>
 
 === PLAN: Plan A — <Short Catchy Name> ===
-STOP: <Day> | <Time> | <Location> | <Duration> | <Weather> | <What to do> | <Food to try> | <Watch out> | <Optional HTTPS image> | <Optional HTTPS link>
+STOP: <Date e.g. 22/6/2026> | <Time slot e.g. 8:00 AM – 10:00 AM> | <Location> | <Duration> | <Weather> | <What to do> | <Food to try> | <Watch out> | <Optional HTTPS image> | <Optional HTTPS link> | <Commute to next stop e.g. Walk · 8 min / Cab · 20 min / End of day>
 
 === PLAN: Plan B — <Short Catchy Name> ===
-STOP: <Day> | <Time> | <Location> | <Duration> | <Weather> | <What to do> | <Food to try> | <Watch out> | <Optional HTTPS image> | <Optional HTTPS link>
+STOP: <Date e.g. 22/6/2026> | <Time slot e.g. 8:00 AM – 10:00 AM> | <Location> | <Duration> | <Weather> | <What to do> | <Food to try> | <Watch out> | <Optional HTTPS image> | <Optional HTTPS link> | <Commute to next stop e.g. Walk · 8 min / Cab · 20 min / End of day>
 
 === EXPLORE ===
 ITEM: <Title> | <Location> | <Category> | <Why not to miss> | <Cost & time> | <Optional HTTPS image> | <Optional HTTPS link>

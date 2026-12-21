@@ -2872,13 +2872,6 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                   >
                     ← New Thread
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => setShowThreadsModal(true)}
-                    className="text-xs font-semibold text-slate-600 hover:text-slate-900 hover:underline cursor-pointer"
-                  >
-                    Switch Active / Resolved Thread ({payload.challenges.length})
-                  </button>
                 </div>
                 {/* Active Thread Header (hidden when merged directly into the PublicResponseCard header) */}
                 {!(activeChallenge.kind === 'project' && activeChallenge.escalationHistory.length > 0) && (
@@ -3365,7 +3358,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                         `- ONLY update the specific affected stop(s) inside ${targetLabel}.`,
                         `- Do NOT change ${otherLabel}, Alerts, Transit, Stays, Explore, or Contacts & Links.`,
                         `- Return the updated === PLAN: ${targetLabel} — <Name> === section with all its STOP: lines in the exact pipe-separated format:`,
-                        '  STOP: <Day> | <Time> | <Location> | <Duration> | <Weather> | <What to do> | <Food to try> | <Watch out> | <Optional HTTPS image> | <Optional HTTPS link>',
+                        '  STOP: <Date e.g. 22/6/2026> | <Time slot e.g. 8:00 AM – 10:00 AM> | <Location> | <Duration> | <Weather> | <What to do> | <Food to try> | <Watch out> | <Optional HTTPS image> | <Optional HTTPS link> | <Commute to next stop e.g. Walk · 8 min / Cab · 20 min / End of day>',
                         '- Include ONLY verified official/trusted HTTPS URLs (no shorteners, http://, or guessed links).',
                       ].join('\n');
                     } else {
