@@ -1233,47 +1233,6 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
     setOpenSections((prev) => ({ ...prev, [key]: !prev[key] }));
   };
 
-  const jumpToSection = (key: TripsSectionKey) => {
-    setOpenSections((prev) => ({ ...prev, [key]: true }));
-    const refMap: Record<TripsSectionKey, React.RefObject<HTMLElement | null>> = {
-      alerts: alertsSectionRef,
-      commute: commuteSectionRef,
-      stay: staySectionRef,
-      itinerary: tourSectionRef,
-      explore: exploreSectionRef,
-      resources: resourcesSectionRef,
-    };
-    window.setTimeout(() => {
-      refMap[key].current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }, 50);
-  };
-
-  const availableSectionKeys = (
-    [
-      parsed.alerts.length > 0 ? 'alerts' : null,
-      parsed.transit.length > 0 ? 'commute' : null,
-      parsed.stays.length > 0 ? 'stay' : null,
-      parsed.plans.length > 0 ? 'itinerary' : null,
-      parsed.explore.length > 0 ? 'explore' : null,
-      parsed.links.length > 0 || parsed.phones.length > 0 || parsed.blockedLinkCount > 0
-        ? 'resources'
-        : null,
-    ] as Array<TripsSectionKey | null>
-  ).filter((k): k is TripsSectionKey => k !== null);
-
-  const allSectionsOpen = availableSectionKeys.every((k) => openSections[k]);
-  const toggleAllSections = () => {
-    const nextVal = !allSectionsOpen;
-    setOpenSections({
-      alerts: nextVal,
-      commute: nextVal,
-      stay: nextVal,
-      itinerary: nextVal,
-      explore: nextVal,
-      resources: nextVal,
-    });
-  };
-
   const getPlanShortLabel = (plan: TripTourPlan, idx: number): string => {
     const m = plan.name.match(/\bPlan\s+([A-Z])\b/i);
     return m ? `Plan ${m[1].toUpperCase()}` : `Plan ${String.fromCharCode(65 + idx)}`;
@@ -1685,62 +1644,12 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
 
   return (
     <div className="flex flex-col gap-6 w-full">
-      {/* Quick Section Jump Bar + Expand/Collapse All */}
-      {availableSectionKeys.length > 1 && (
-        <div className="glass-subpanel rounded-2xl px-3 py-2 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-1.5">
-            {availableSectionKeys.map((key) => {
-              const labelMap: Record<TripsSectionKey, string> = {
-                alerts: `Alerts & Prerequisites (${parsed.alerts.length})`,
-                commute: 'Commute',
-                stay: 'Stay',
-                itinerary: 'Itinerary',
-                explore: `Explore (${parsed.explore.length})`,
-                resources: 'Links & Contacts',
-              };
-              const isOpen = openSections[key];
-              return (
-                <button
-                  key={key}
-                  type="button"
-                  onClick={() => jumpToSection(key)}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-                    isOpen
-                      ? 'bg-white/90 hover:bg-white text-slate-900 border border-slate-200/80'
-                      : 'bg-slate-200/60 hover:bg-white/80 text-slate-600 border border-transparent'
-                  }`}
-                >
-                  <span>{labelMap[key]}</span>
-                </button>
-              );
-            })}
-          </div>
-          <button
-            type="button"
-            onClick={toggleAllSections}
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-[11px] font-bold text-teal-900 hover:bg-white/80 cursor-pointer whitespace-nowrap"
-          >
-            {allSectionsOpen ? (
-              <>
-                <ChevronUp className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Collapse all</span>
-              </>
-            ) : (
-              <>
-                <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Expand all</span>
-              </>
-            )}
-          </button>
-        </div>
-      )}
-
-      {/* Alerts & Prerequisites — FULL WIDTH, all items visible at once (no next/prev carousel) */}
+      {/* Alerts & Prerequisites — FULL WIDTH stacked cards matching reference layout */}
       {parsed.alerts.length > 0 && (
         <section
           ref={alertsSectionRef}
           aria-label="Alerts, Precautions and Prerequisites"
-          className="w-full rounded-3xl bg-slate-900/92 backdrop-blur-2xl border border-white/15 text-white p-4 sm:p-5 shadow-[0_22px_52px_-24px_rgba(15,23,42,0.58),inset_0_1px_0_rgba(255,255,255,0.12)] flex flex-col gap-3.5 scroll-mt-20"
+          className="w-full rounded-3xl bg-slate-900/95 border border-white/14 text-white p-4 sm:p-5 shadow-[0_22px_52px_-24px_rgba(15,23,42,0.6),inset_0_1px_0_rgba(255,255,255,0.1)] flex flex-col gap-3 scroll-mt-20"
         >
           <button
             type="button"
@@ -1754,11 +1663,11 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
                 <h3 className="text-base font-bold text-white leading-snug">
                   Alerts &amp; Prerequisites
                 </h3>
-                <p className="text-xs text-white/70 truncate">
-                  {parsed.alerts.length} item{parsed.alerts.length === 1 ? '' : 's'} shown in full
-                  {!openSections.alerts
+                <p className="text-xs text-white/65 truncate">
+                  {parsed.alerts.length} item{parsed.alerts.length === 1 ? '' : 's'} flagged
+                  {!openSections.alerts && parsed.alerts.length > 0
                     ? ` · ${parsed.alerts.map((a) => a.title).slice(0, 2).join(' · ')}`
-                    : ' · review all checks & passes before travel'}
+                    : ''}
                 </p>
               </div>
             </div>
@@ -1772,33 +1681,37 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
           </button>
 
           {openSections.alerts && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3 w-full">
+            <div className="flex flex-col gap-2.5 w-full">
               {parsed.alerts.map((alert, idx) => {
                 const tone = getAlertTone(alert.category);
                 return (
                   <article
                     key={`${alert.title}-${idx}`}
-                    className="rounded-2xl bg-slate-950/60 border border-white/12 p-3.5 flex flex-col gap-2 h-full"
+                    className="w-full rounded-2xl bg-slate-950/80 border border-white/12 px-4 py-3 flex flex-col gap-1.5"
                   >
-                    <div className="flex flex-wrap items-center justify-between gap-1.5">
-                      <div className="flex items-center gap-1.5 min-w-0">
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-2 min-w-0">
                         <span
-                          className={`w-2 h-2 rounded-full shrink-0 ${tone.dot}`}
+                          className={`w-2.5 h-2.5 rounded-full shrink-0 ${tone.dot}`}
                           aria-hidden="true"
                         />
-                        <span className={`text-[11px] font-bold truncate ${tone.badge}`}>
+                        <span className={`text-xs font-bold truncate ${tone.badge}`}>
                           {alert.category}
                         </span>
                       </div>
                       {alert.window && (
-                        <span className="text-[10.5px] font-mono font-semibold tabular-nums text-amber-300 shrink-0">
+                        <span className="text-[11px] font-mono font-semibold tabular-nums text-amber-300 shrink-0">
                           {alert.window}
                         </span>
                       )}
                     </div>
 
-                    <h4 className="text-xs font-bold text-white leading-snug">{alert.title}</h4>
-                    <p className="text-[11.5px] text-white/80 leading-relaxed flex-1">
+                    {alert.title && (
+                      <h4 className="text-[12.5px] font-semibold text-white leading-snug">
+                        {alert.title}
+                      </h4>
+                    )}
+                    <p className="text-xs text-white/82 leading-relaxed">
                       {alert.detail}
                     </p>
 
@@ -1807,7 +1720,7 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
                         href={alert.link.href}
                         target="_blank"
                         rel="noopener noreferrer nofollow"
-                        className="mt-auto inline-flex items-center gap-1.5 text-[11px] font-semibold text-teal-300 hover:text-teal-100 underline underline-offset-2 pt-1"
+                        className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-teal-300 hover:text-teal-100 underline underline-offset-2 pt-0.5 w-fit"
                       >
                         {alert.link.official ? (
                           <ShieldCheck
