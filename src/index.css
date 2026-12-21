@@ -291,6 +291,30 @@
     animation: fbGlitterSweep 3.4s ease-in-out infinite;
   }
 
+  .fb-flip-scene {
+    perspective: 1100px;
+  }
+
+  .fb-flip-inner {
+    display: grid;
+    transform-style: preserve-3d;
+    transition: transform 0.5s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .fb-flip-inner.is-flipped {
+    transform: rotateY(180deg);
+  }
+
+  .fb-flip-face {
+    grid-area: 1 / 1;
+    backface-visibility: hidden;
+    -webkit-backface-visibility: hidden;
+  }
+
+  .fb-flip-back {
+    transform: rotateY(180deg);
+  }
+
   [data-app-mode='test'] .glass-header {
     background-color: rgba(255, 255, 255, 0.85);
     border-bottom-color: rgba(226, 232, 240, 0.9);
@@ -448,5 +472,9 @@
     overflow-x: auto;
     -webkit-mask-image: none;
     mask-image: none;
+  }
+
+  .fb-flip-inner {
+    transition: none;
   }
 }

@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   Bus,
   Car,
+  Check,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -18,6 +19,7 @@ import {
   GitCommitHorizontal,
   Home,
   Hourglass,
+  IndianRupee,
   MapPin,
   MessageCircle,
   Moon,
@@ -213,9 +215,16 @@ function extractFirstPriceHero(priceText: string): string {
   const match = priceText.match(
     /(?:~)?(?:₹|Rs\.?|INR|\$|€|£)\s*[\d,]+(?:\s*[–-]\s*(?:₹|Rs\.?|INR|\$|€|£)?\s*[\d,]+)?/i,
   );
-  if (match) return match[0].replace(/\s+/g, ' ').trim();
+  if (match) {
+    return match[0]
+      .replace(/^~\s*/, '')
+      .replace(/\b(?:Rs\.?|INR)\s*/gi, '₹')
+      .replace(/\s*[–-]\s*/g, '–')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
   const numMatch = priceText.match(/\d[\d,]*/);
-  if (numMatch) return numMatch[0];
+  if (numMatch) return `₹${numMatch[0]}`;
   return priceText.trim().slice(0, 14) || 'Check Live';
 }
 
@@ -1827,6 +1836,7 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
 
   // Independent moving-card toggles for Stays, Itinerary, and Explore
   const [activeStayTab, setActiveStayTab] = useState<StayTierKey>('within');
+  const [flippedStayIds, setFlippedStayIds] = useState<Record<string, boolean>>({});
   const [planMotionPlaying, setPlanMotionPlaying] = useState(true);
   const [explorePlaying, setExplorePlaying] = useState(true);
   const [showTimelineModal, setShowTimelineModal] = useState(false);
@@ -1923,6 +1933,14 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
       ...stay.bookLinks,
     ].slice(0, 4);
 
+    const isFlipped = Boolean(flippedStayIds[stayKey]);
+    const toggleFlip = () =>
+      setFlippedStayIds((prev) => ({ ...prev, [stayKey]: !prev[stayKey] }));
+    const isInrPrice = stay.priceHero.startsWith('₹');
+    const numericPriceLabel = isInrPrice
+      ? stay.priceHero.replace(/₹\s*/g, '').replace(/\s*–\s*/g, '–')
+      : stay.priceHero;
+
     const stayPayload: SelectedStayAnchorPayload = {
       stayId,
       tierKey: stay.tierKey,
@@ -1934,259 +1952,309 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
       commuteNote: stay.commuteNote,
     };
 
-    return (
-      <div
-        key={stayKey}
-        style={{ background: style.bg }}
-        className={`w-full rounded-2xl backdrop-blur-2xl border text-slate-900 p-3.5 flex flex-col gap-2 relative overflow-hidden shadow-[0_16px_34px_-20px_rgba(15,23,42,0.26),inset_0_1px_0_rgba(255,255,255,0.92)] transition-shadow ${
-          isStarred
-            ? 'border-amber-500 ring-2 ring-amber-400/70'
-            : style.border
-        }`}
-      >
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-x-0 top-0 h-10 bg-gradient-to-b from-white/55 to-transparent"
-        />
+    const perksContent = (() => {
+      const splitItems = (raw?: string): string[] =>
+        (raw || '')
+          .split(/\s*[;,•|]\s*|\s+\/\s+/)
+          .map((s) => s.replace(/\.$/, '').trim())
+          .filter(Boolean);
 
-        <div className="flex items-start justify-between gap-2 relative z-10">
-          <div className="min-w-0">
-            <h4 className="text-[13.5px] font-bold leading-snug text-slate-950 line-clamp-2">
-              {stay.name}
-            </h4>
-            {(stay.area || stay.rating) && (
-              <div className="inline-flex items-center gap-1 text-[10px] font-medium text-slate-600 mt-0.5 max-w-full">
-                <MapPin className="w-2.5 h-2.5 text-teal-700 shrink-0" aria-hidden="true" />
-                <span className="truncate">
-                  {[stay.area, stay.rating].filter(Boolean).join(' · ')}
+      const isHighlightPerk = (label: string): boolean =>
+        /\b(pool|infinity|view|scenic|valley|mountain|ocean|sea\s*view|beachfront|beach\s*access|walkable\s*(?:coast|beach|promenade)|coast|lake\s*view|river\s*view|jacuzzi|rooftop|live\s*music|private\s*(?:lawn|balcony|pool|campfire|bonfire)|estate|sunset|party\s*zone|heritage|boutique|upgrade)\b/i.test(
+          label,
+        );
+
+      const isBlankExtra = (raw: string): boolean =>
+        /^(?:none|n\/a|nil|-|basic\s*stay(?:\s*option)?|none\s*[—–-].*)$/i.test(raw.trim());
+
+      const includedSet = new Map<string, string>();
+      const highlightSet = new Map<string, string>();
+
+      for (const item of splitItems(stay.included)) {
+        const key = item.toLowerCase();
+        if (!includedSet.has(key)) includedSet.set(key, item);
+      }
+
+      if (stay.extra && !isBlankExtra(stay.extra)) {
+        for (const item of splitItems(stay.extra)) {
+          const key = item.toLowerCase();
+          if (!highlightSet.has(key)) highlightSet.set(key, item);
+        }
+      }
+
+      for (const rawPerk of stay.matchedPerks) {
+        const perk = rawPerk.trim();
+        if (!perk) continue;
+        const key = perk.toLowerCase();
+        if (isHighlightPerk(perk)) {
+          if (!highlightSet.has(key)) highlightSet.set(key, perk);
+        } else if (!includedSet.has(key) && !highlightSet.has(key)) {
+          includedSet.set(key, perk);
+        }
+      }
+
+      for (const key of highlightSet.keys()) {
+        includedSet.delete(key);
+      }
+
+      const includedText = Array.from(includedSet.values()).join(', ');
+      const excludedText = stay.excluded?.trim() || '';
+      const highlightText = Array.from(highlightSet.values()).join(', ');
+
+      if (!includedText && !excludedText && !highlightText) return null;
+
+      return (
+        <div className="flex flex-col gap-1 text-[10px] leading-snug relative z-10">
+          {includedText && (
+            <div title="Included" className="flex items-start gap-1 text-emerald-800">
+              <ThumbsUp
+                aria-label="Included"
+                className="w-3 h-3 text-emerald-700 fb-thumb-up shrink-0 mt-0.5"
+              />
+              <span className="min-w-0 font-medium">{includedText}</span>
+            </div>
+          )}
+
+          {excludedText && (
+            <div title="Not included" className="flex items-start gap-1 text-rose-800">
+              <ThumbsDown
+                aria-label="Not included"
+                className="w-3 h-3 text-rose-700 fb-thumb-down shrink-0 mt-0.5"
+              />
+              <span className="min-w-0 font-medium">{excludedText}</span>
+            </div>
+          )}
+
+          {highlightText && (
+            <div title="Extra highlights" className="flex items-start gap-1 text-amber-700">
+              <Sparkles
+                aria-label="Extra highlights"
+                className="w-3 h-3 text-amber-600 fb-sparkle-glitter shrink-0 mt-0.5"
+              />
+              <span className="min-w-0 font-medium">{highlightText}</span>
+            </div>
+          )}
+        </div>
+      );
+    })();
+
+    const cardFrameClass = `w-full rounded-2xl backdrop-blur-2xl border text-slate-900 p-3 flex flex-col gap-1.5 relative overflow-hidden shadow-[0_14px_28px_-18px_rgba(15,23,42,0.26),inset_0_1px_0_rgba(255,255,255,0.92)] transition-shadow ${
+      isStarred ? 'border-amber-500 ring-2 ring-amber-400/70' : style.border
+    }`;
+
+    return (
+      <div key={stayKey} className="fb-flip-scene w-full">
+        <div className={`fb-flip-inner ${isFlipped ? 'is-flipped' : ''}`}>
+          {/* FRONT FACE — Compact half-size overview: title, Star + >, ✓ Plan A/B, crisp ₹ rate, icon-only perks */}
+          <div
+            style={{ background: style.bg }}
+            aria-hidden={isFlipped || undefined}
+            className={`fb-flip-face ${cardFrameClass} ${isFlipped ? 'pointer-events-none' : ''}`}
+          >
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-x-0 top-0 h-8 bg-gradient-to-b from-white/55 to-transparent"
+            />
+
+            <div className="flex items-start justify-between gap-1.5 relative z-10">
+              <div className="min-w-0">
+                <h4 className="text-[12px] font-bold leading-tight text-slate-950 line-clamp-2">
+                  {stay.name}
+                </h4>
+                {(stay.area || stay.rating) && (
+                  <div className="inline-flex items-center gap-0.5 text-[9.5px] font-medium text-slate-600 mt-0.5 max-w-full">
+                    <MapPin className="w-2.5 h-2.5 text-teal-700 shrink-0" aria-hidden="true" />
+                    <span className="truncate">
+                      {[stay.area, stay.rating].filter(Boolean).join(' · ')}
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              {/* Icon-only Star + > flip controls */}
+              <div className="flex items-center gap-1 shrink-0">
+                {onSelectPreferredStay && (
+                  <button
+                    type="button"
+                    tabIndex={isFlipped ? -1 : 0}
+                    aria-pressed={isStarred}
+                    aria-label={
+                      isStarred
+                        ? 'Preferred stay selected — click to reset'
+                        : isCached
+                          ? 'Switch to this saved stay'
+                          : 'Star as preferred stay'
+                    }
+                    disabled={Boolean(reanchoringStayId) && !isReanchoringThis}
+                    onClick={() => {
+                      if (isStarred) {
+                        onResetPreferredStay?.();
+                      } else {
+                        onSelectPreferredStay(stayPayload);
+                      }
+                    }}
+                    title={
+                      isReanchoringThis
+                        ? `Optimizing (${formatElapsedDuration(reanchoringSeconds)})...`
+                        : isStarred
+                          ? 'Preferred stay selected — click to reset to standard itinerary'
+                          : isCached
+                            ? 'Switch itinerary to this stay (saved)'
+                            : 'Star as preferred stay to optimize itinerary & safety'
+                    }
+                    className={`w-6 h-6 inline-flex items-center justify-center rounded-lg border transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+                      isStarred
+                        ? 'bg-amber-500 text-white border-amber-600 shadow-sm hover:bg-amber-600'
+                        : 'bg-white/85 text-amber-500 border-slate-300/80 hover:border-amber-400 hover:bg-amber-50/90'
+                    }`}
+                  >
+                    {isReanchoringThis ? (
+                      <Hourglass className="w-3 h-3 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <Star
+                        className={`w-3 h-3 ${isStarred ? 'fill-white text-white' : ''}`}
+                        aria-hidden="true"
+                      />
+                    )}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  tabIndex={isFlipped ? -1 : 0}
+                  onClick={toggleFlip}
+                  aria-label="Show stay details and booking options"
+                  title="Details & how to book"
+                  className="w-6 h-6 inline-flex items-center justify-center rounded-lg border border-slate-300/80 bg-white/85 hover:bg-white text-slate-700 hover:text-slate-950 cursor-pointer transition-colors"
+                >
+                  <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+
+            {/* Compact ₹ rate + Plan A / Plan B tick chips on one clean row */}
+            <div className="flex flex-wrap items-center justify-between gap-1.5 pt-0.5 relative z-10">
+              <div className="inline-flex items-center gap-0.5 text-slate-950 tabular-nums">
+                {isInrPrice && (
+                  <IndianRupee className="w-3 h-3 text-slate-800 shrink-0" aria-hidden="true" />
+                )}
+                <span className="text-[12px] font-extrabold tracking-tight leading-none">
+                  {numericPriceLabel}
+                </span>
+                <span className="text-[9px] font-semibold text-slate-500 ml-0.5">/night</span>
+              </div>
+
+              {stay.matchedPlans.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1">
+                  {stay.matchedPlans.map((planLbl) => {
+                    const isA = planLbl.toUpperCase().endsWith('A');
+                    return (
+                      <button
+                        key={planLbl}
+                        type="button"
+                        tabIndex={isFlipped ? -1 : 0}
+                        onClick={() => jumpToPlanLabel(planLbl)}
+                        title={`Matches ${planLbl} — click to jump`}
+                        className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md text-[9.5px] font-bold border cursor-pointer transition-colors whitespace-nowrap ${
+                          isA
+                            ? 'bg-teal-600/12 text-teal-900 border-teal-500/35 hover:bg-teal-600/20'
+                            : 'bg-indigo-600/12 text-indigo-900 border-indigo-500/35 hover:bg-indigo-600/20'
+                        }`}
+                      >
+                        <Check className="w-2.5 h-2.5 shrink-0" aria-hidden="true" />
+                        <span>{planLbl}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {perksContent}
+          </div>
+
+          {/* BACK FACE — Full description narrative & how to book links, flipped back with < */}
+          <div
+            style={{ background: style.bg }}
+            aria-hidden={!isFlipped || undefined}
+            className={`fb-flip-face fb-flip-back ${cardFrameClass} ${!isFlipped ? 'pointer-events-none' : ''}`}
+          >
+            <div className="flex items-start justify-between gap-2 relative z-10 border-b border-slate-900/10 pb-1.5">
+              <div className="min-w-0">
+                <h4 className="text-[11.5px] font-bold leading-tight text-slate-950 truncate">
+                  {stay.name}
+                </h4>
+                <span className="text-[9px] font-semibold text-slate-600">
+                  {stay.tierLabel} · Details &amp; Booking
+                </span>
+              </div>
+              <button
+                type="button"
+                tabIndex={isFlipped ? 0 : -1}
+                onClick={toggleFlip}
+                aria-label="Flip back to stay summary"
+                title="Back"
+                className="w-6 h-6 inline-flex items-center justify-center rounded-lg border border-slate-300/80 bg-white/90 hover:bg-white text-slate-700 hover:text-slate-950 cursor-pointer transition-colors shrink-0"
+              >
+                <ChevronLeft className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+            </div>
+
+            {stay.summary && (
+              <p className="text-[10px] text-slate-800 leading-snug relative z-10">
+                {stay.summary}
+              </p>
+            )}
+
+            {stay.commuteNote && (
+              <div className="inline-flex items-start gap-1 text-[9.5px] font-medium text-slate-600 leading-snug relative z-10">
+                <Navigation className="w-2.5 h-2.5 text-teal-700 shrink-0 mt-0.5" aria-hidden="true" />
+                <span>{stay.commuteNote}</span>
+              </div>
+            )}
+
+            {(quickLinks.length > 0 || phoneHref) && (
+              <div className="mt-auto pt-1.5 border-t border-slate-900/10 flex flex-col gap-1 relative z-10">
+                <div className="text-[9px] font-bold uppercase tracking-wider text-slate-500">
+                  How to book
+                </div>
+                <div className="flex flex-wrap gap-1">
+                  {phoneHref && stay.contact && (
+                    <a
+                      href={phoneHref}
+                      tabIndex={isFlipped ? 0 : -1}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white/90 hover:bg-white border border-slate-200/85 text-[9.5px] font-semibold text-emerald-800 transition-colors"
+                    >
+                      <Phone className="w-2.5 h-2.5 shrink-0" aria-hidden="true" />
+                      <span>{stay.contact}</span>
+                    </a>
+                  )}
+                  {quickLinks.map((ql, qIdx) => (
+                    <a
+                      key={`${ql.href}-${qIdx}`}
+                      href={ql.href}
+                      tabIndex={isFlipped ? 0 : -1}
+                      target="_blank"
+                      rel="noopener noreferrer nofollow"
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white/90 hover:bg-white border border-slate-200/85 text-[9.5px] font-semibold text-teal-900 transition-colors"
+                    >
+                      {ql.official ? (
+                        <ShieldCheck className="w-2.5 h-2.5 text-emerald-700 shrink-0" aria-hidden="true" />
+                      ) : ql.label === 'Google' ? (
+                        <Search className="w-2.5 h-2.5 text-slate-600 shrink-0" aria-hidden="true" />
+                      ) : (
+                        <ExternalLink className="w-2.5 h-2.5 shrink-0" aria-hidden="true" />
+                      )}
+                      <span>{ql.label}</span>
+                    </a>
+                  ))}
+                </div>
+                <span className="text-[9px] text-slate-500">
+                  Confirm live rates &amp; availability before booking.
                 </span>
               </div>
             )}
           </div>
-          {onSelectPreferredStay && (
-            <button
-              type="button"
-              aria-pressed={isStarred}
-              disabled={Boolean(reanchoringStayId) && !isReanchoringThis}
-              onClick={() => {
-                if (isStarred) {
-                  onResetPreferredStay?.();
-                } else {
-                  onSelectPreferredStay(stayPayload);
-                }
-              }}
-              title={
-                isStarred
-                  ? 'Preferred stay selected — click to return to the standard itinerary'
-                  : isCached
-                    ? 'Switch itinerary & timeline to this stay (saved)'
-                    : 'Star as your preferred stay to optimize itinerary, safety & nightlife'
-              }
-              className={`shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap disabled:opacity-45 disabled:cursor-not-allowed ${
-                isStarred
-                  ? 'bg-amber-500 text-white border-amber-600 shadow-sm hover:bg-amber-600'
-                  : 'bg-white/85 text-slate-700 border-slate-300/80 hover:border-amber-400 hover:bg-amber-50/90 hover:text-amber-900'
-              }`}
-            >
-              {isReanchoringThis ? (
-                <Hourglass className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />
-              ) : (
-                <Star
-                  className={`w-3.5 h-3.5 shrink-0 ${
-                    isStarred ? 'fill-white text-white' : 'text-amber-500'
-                  }`}
-                  aria-hidden="true"
-                />
-              )}
-              <span>
-                {isReanchoringThis
-                  ? formatElapsedDuration(reanchoringSeconds)
-                  : isStarred
-                    ? 'Preferred'
-                    : isCached
-                      ? 'Saved'
-                      : 'Star'}
-              </span>
-            </button>
-          )}
         </div>
-
-        {/* Plan A / Plan B match stickers linking this stay directly to nearby tour plans */}
-        {stay.matchedPlans.length > 0 && (
-          <div className="flex flex-col gap-1 relative z-10">
-            <div className="flex flex-wrap items-center gap-1.5">
-              {stay.matchedPlans.map((planLbl) => (
-                <button
-                  key={planLbl}
-                  type="button"
-                  onClick={() => jumpToPlanLabel(planLbl)}
-                  title={`Jump to ${planLbl} in Itinerary`}
-                  className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold tracking-wide border cursor-pointer transition-transform hover:-translate-y-0.5 ${getPlanStickerClasses(planLbl)}`}
-                >
-                  <Compass className="w-2.5 h-2.5 shrink-0" aria-hidden="true" />
-                  <span>Matches {planLbl}</span>
-                </button>
-              ))}
-            </div>
-            {stay.commuteNote && (
-              <span className="text-[10.5px] font-medium text-slate-600 line-clamp-1">
-                {stay.commuteNote}
-              </span>
-            )}
-          </div>
-        )}
-
-        {/* Crisp glass rate tile (no fragile external image dependency) */}
-        <div
-          style={{ background: style.glow }}
-          className="rounded-xl bg-white/55 border border-white/80 px-2.5 py-2 flex flex-wrap items-baseline justify-between gap-1.5 relative z-10 shadow-[inset_0_1px_0_rgba(255,255,255,0.9)]"
-        >
-          <div>
-            <div className="text-lg font-extrabold tracking-tight text-slate-950 tabular-nums leading-tight">
-              {stay.priceHero}
-            </div>
-            <div className="text-[9.5px] font-semibold text-slate-600">
-              approx / night · check live
-            </div>
-          </div>
-          <span className={`shrink-0 px-2 py-0.5 rounded-full text-[9.5px] font-bold border ${style.pill}`}>
-            {stay.tierLabel}
-          </span>
-        </div>
-
-        <p className="text-[10.5px] text-slate-700 leading-snug relative z-10">
-          {stay.summary}
-        </p>
-
-        {/* Categorize ALL perks & details strictly into 3 animated bands: Thumbs Up (Included), Thumbs Down (Not Included), Glittering (Extra Highlights) */}
-        {(() => {
-          const splitItems = (raw?: string): string[] =>
-            (raw || '')
-              .split(/\s*[;,•|]\s*|\s+\/\s+/)
-              .map((s) => s.replace(/\.$/, '').trim())
-              .filter(Boolean);
-
-          const isHighlightPerk = (label: string): boolean =>
-            /\b(pool|infinity|view|scenic|valley|mountain|ocean|sea\s*view|beachfront|beach\s*access|walkable\s*(?:coast|beach|promenade)|coast|lake\s*view|river\s*view|jacuzzi|rooftop|live\s*music|private\s*(?:lawn|balcony|pool|campfire|bonfire)|estate|sunset|party\s*zone|heritage|boutique|upgrade)\b/i.test(
-              label,
-            );
-
-          const isBlankExtra = (raw: string): boolean =>
-            /^(?:none|n\/a|nil|-|basic\s*stay(?:\s*option)?|none\s*[—–-].*)$/i.test(raw.trim());
-
-          const includedSet = new Map<string, string>();
-          const highlightSet = new Map<string, string>();
-
-          for (const item of splitItems(stay.included)) {
-            const key = item.toLowerCase();
-            if (!includedSet.has(key)) includedSet.set(key, item);
-          }
-
-          if (stay.extra && !isBlankExtra(stay.extra)) {
-            for (const item of splitItems(stay.extra)) {
-              const key = item.toLowerCase();
-              if (!highlightSet.has(key)) highlightSet.set(key, item);
-            }
-          }
-
-          for (const rawPerk of stay.matchedPerks) {
-            const perk = rawPerk.trim();
-            if (!perk) continue;
-            const key = perk.toLowerCase();
-            if (isHighlightPerk(perk)) {
-              if (!highlightSet.has(key)) highlightSet.set(key, perk);
-            } else if (!includedSet.has(key) && !highlightSet.has(key)) {
-              includedSet.set(key, perk);
-            }
-          }
-
-          // Deduplicate if an item exists in both Included and Highlights (keep in Highlights so it sparkles!)
-          for (const key of highlightSet.keys()) {
-            includedSet.delete(key);
-          }
-
-          const includedText = Array.from(includedSet.values()).join(', ');
-          const excludedText = stay.excluded?.trim() || '';
-          const highlightText = Array.from(highlightSet.values()).join(', ');
-
-          if (!includedText && !excludedText && !highlightText) return null;
-
-          return (
-            <div className="flex flex-col gap-1.5 text-[11px] leading-snug relative z-10">
-              {includedText && (
-                <div
-                  title="Included"
-                  className="flex items-start gap-1.5 text-emerald-800"
-                >
-                  <ThumbsUp
-                    aria-label="Included"
-                    className="w-3.5 h-3.5 text-emerald-700 fb-thumb-up shrink-0 mt-0.5"
-                  />
-                  <span className="min-w-0 font-medium">{includedText}</span>
-                </div>
-              )}
-
-              {excludedText && (
-                <div
-                  title="Not included"
-                  className="flex items-start gap-1.5 text-rose-800"
-                >
-                  <ThumbsDown
-                    aria-label="Not included"
-                    className="w-3.5 h-3.5 text-rose-700 fb-thumb-down shrink-0 mt-0.5"
-                  />
-                  <span className="min-w-0 font-medium">{excludedText}</span>
-                </div>
-              )}
-
-              {highlightText && (
-                <div
-                  title="Extra highlights"
-                  className="flex items-start gap-1.5 text-amber-700"
-                >
-                  <Sparkles
-                    aria-label="Extra highlights"
-                    className="w-3.5 h-3.5 text-amber-600 fb-sparkle-glitter shrink-0 mt-0.5"
-                  />
-                  <span className="min-w-0 font-medium">{highlightText}</span>
-                </div>
-              )}
-            </div>
-          );
-        })()}
-
-        {/* Guaranteed clickable search, phone & booking links */}
-        {(quickLinks.length > 0 || phoneHref) && (
-          <div className="mt-auto pt-2 border-t border-slate-900/10 flex flex-wrap gap-1 relative z-10">
-            {phoneHref && stay.contact && (
-              <a
-                href={phoneHref}
-                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white/85 hover:bg-white border border-slate-200/85 text-[10px] font-semibold text-emerald-800 transition-colors"
-              >
-                <Phone className="w-2.5 h-2.5 shrink-0" aria-hidden="true" />
-                <span>{stay.contact}</span>
-              </a>
-            )}
-            {quickLinks.map((ql, qIdx) => (
-              <a
-                key={`${ql.href}-${qIdx}`}
-                href={ql.href}
-                target="_blank"
-                rel="noopener noreferrer nofollow"
-                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white/85 hover:bg-white border border-slate-200/85 text-[10px] font-semibold text-teal-900 transition-colors"
-              >
-                {ql.official ? (
-                  <ShieldCheck className="w-2.5 h-2.5 text-emerald-700 shrink-0" aria-hidden="true" />
-                ) : ql.label === 'Google' ? (
-                  <Search className="w-2.5 h-2.5 text-slate-600 shrink-0" aria-hidden="true" />
-                ) : (
-                  <ExternalLink className="w-2.5 h-2.5 shrink-0" aria-hidden="true" />
-                )}
-                <span>{ql.label}</span>
-              </a>
-            ))}
-          </div>
-        )}
       </div>
     );
   };
@@ -2711,7 +2779,7 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
               <div className="min-w-0">
                 <h3 className="text-base font-bold text-slate-900">Stay</h3>
                 <p className="text-xs text-slate-600 truncate">
-                  {parsed.stays.length} option{parsed.stays.length === 1 ? '' : 's'} · Below Budget, On Par &amp; Little More (+10–30% max) · Star one to tailor itinerary &amp; timeline
+                  {parsed.stays.length} option{parsed.stays.length === 1 ? '' : 's'} · Star to optimize itinerary · Tap &gt; to flip for details &amp; booking
                 </p>
               </div>
               <span className="w-8 h-8 rounded-full bg-white/75 hover:bg-white border border-slate-200/80 flex items-center justify-center text-slate-700 shrink-0">
