@@ -28,7 +28,11 @@ import {
 } from './TripsResponseDashboard';
 import { CommuteResponseDashboard } from './CommuteResponseDashboard';
 import { BuyerChoiceDashboard } from './BuyerChoiceDashboard';
-import { PromptCostInfoButton } from './PromptCostInfoButton';
+import {
+  estimateRunCostInr,
+  estimateTokensFromText,
+  formatInrRange,
+} from '../utils/costEstimate';
 
 interface QuickMetric {
   label: string;
@@ -758,39 +762,74 @@ export const PublicResponseCard: React.FC<PublicResponseCardProps> = ({
 }) => {
   const [copiedPrompt, setCopiedPrompt] = useState(false);
 
+  const normalizedMarkerText = useMemo(() => {
+    const cleaned = record.responseText
+      .replace(/^\uFEFF/, '')
+      .replace(/[\u200B-\u200D]/g, '')
+      .replace(/\r\n/g, '\n')
+      .trim()
+      .replace(/^```[a-zA-Z]*\n([\s\S]*?)\n```$/m, '$1');
+    return cleaned.replace(
+      /^[ \t]*(?:#{1,4}\s*|\*{1,2})?(===\s*[^=\n]+?)(?:\s*=+)?(?:\*{1,2})?[ \t]*$/gm,
+      '$1 ===',
+    );
+  }, [record.responseText]);
+
   const hasTripsMarkers = useMemo(
     () =>
       /^===\s*(?:ALERTS|TRANSIT|STAY:|PLAN:|EXPLORE|CONTACTS\s*&\s*LINKS)/im.test(
-        record.responseText,
+        normalizedMarkerText,
       ),
-    [record.responseText],
+    [normalizedMarkerText],
+  );
+  const looksLikeTripsBlueprint = useMemo(
+    () =>
+      /^===\s*STAY:/im.test(normalizedMarkerText) ||
+      /^===\s*EXPLORE\b/im.test(normalizedMarkerText) ||
+      (/\b(?:OUTBOUND_OPT|RETURN_OPT|MATCHED_PERKS|BOOK_LINKS)\s*:/i.test(normalizedMarkerText) &&
+        /^===\s*(?:ALERTS|TRANSIT|PLAN:)/im.test(normalizedMarkerText)) ||
+      (/^===\s*ALERTS\b/im.test(normalizedMarkerText) &&
+        /^===\s*TRANSIT\b/im.test(normalizedMarkerText) &&
+        /^===\s*PLAN:/im.test(normalizedMarkerText)) ||
+      (/^===\s*PLAN:\s*Plan\s*[A-Z]\b/im.test(normalizedMarkerText) &&
+        /^\s*(?:[-*•]\s+)?STOP:\s+/im.test(normalizedMarkerText)),
+    [normalizedMarkerText],
   );
   const hasCommuteMarkers = useMemo(
     () =>
       /^===\s*(?:ALERTS|MODES|TRANSIT|PLAN:|CONTACTS\s*&\s*LINKS)/im.test(
-        record.responseText,
+        normalizedMarkerText,
       ),
-    [record.responseText],
+    [normalizedMarkerText],
+  );
+  const looksLikeCommuteBlueprint = useMemo(
+    () =>
+      /^===\s*MODES\b/im.test(normalizedMarkerText) && !looksLikeTripsBlueprint,
+    [normalizedMarkerText, looksLikeTripsBlueprint],
   );
   const hasBuyerChoiceMarkers = useMemo(
     () =>
       /^===\s*(?:VARIANTS|CHANNEL_NOTE|VERDICT|ONLINE|OFFLINE|ALERTS|RESOURCES|CONTACTS\s*&\s*LINKS)\b/im.test(
-        record.responseText,
+        normalizedMarkerText,
       ),
-    [record.responseText],
+    [normalizedMarkerText],
   );
   const looksLikeBuyerChoice = useMemo(
     () =>
-      /^===\s*VARIANTS\s*===/im.test(record.responseText) ||
-      (/^===\s*VERDICT\s*===/im.test(record.responseText) &&
-        /\b(?:ONLINE_WEIGHT|OFFLINE_WEIGHT)\s*:/i.test(record.responseText)),
-    [record.responseText],
+      /^===\s*VARIANTS\s*===/im.test(normalizedMarkerText) ||
+      (/^===\s*VERDICT\s*===/im.test(normalizedMarkerText) &&
+        /\b(?:ONLINE_WEIGHT|OFFLINE_WEIGHT)\s*:/i.test(normalizedMarkerText)),
+    [normalizedMarkerText],
   );
-  const useTripsDashboard = templateId === 'trips' && hasTripsMarkers;
-  const useCommuteDashboard = templateId === 'commute' && hasCommuteMarkers;
+  const useTripsDashboard =
+    (templateId === 'trips' && hasTripsMarkers) ||
+    (templateId !== 'commute' && templateId !== 'shopping' && looksLikeTripsBlueprint);
+  const useCommuteDashboard =
+    (templateId === 'commute' && hasCommuteMarkers) ||
+    (!useTripsDashboard && templateId !== 'shopping' && looksLikeCommuteBlueprint);
   const useBuyerChoiceDashboard =
     (templateId === 'shopping' && hasBuyerChoiceMarkers) ||
-    (!templateId && looksLikeBuyerChoice);
+    (!useTripsDashboard && !useCommuteDashboard && !templateId && looksLikeBuyerChoice);
   const useDashboard = useTripsDashboard || useCommuteDashboard || useBuyerChoiceDashboard;
 
   const parsed = useMemo(() => parseQuickReadResponse(record.responseText), [record.responseText]);
@@ -879,41 +918,49 @@ export const PublicResponseCard: React.FC<PublicResponseCardProps> = ({
                 {new Date(record.createdAt).toLocaleString()}
               </span>
             </div>
+            {(() => {
+              const promptForCost = record.literalPrompt || activePromptText;
+              const liteEstimate = estimateRunCostInr({
+                promptText: promptForCost,
+                responseText: record.responseText,
+                recordedInputTokens: record.inputTokens,
+                recordedOutputTokens: record.outputTokens,
+                tokensEstimated: record.tokensEstimated,
+                modelId: 'gemini-3.5-flash-lite',
+                provider: 'gemini',
+                useSearchGrounding: false,
+                templateId: useTripsDashboard ? 'trips' : useCommuteDashboard ? 'commute' : templateId,
+              });
+              const receivedTextTokens = estimateTokensFromText(record.responseText);
+              const tokenDetail = liteEstimate.outputTokensExact
+                ? `sent ${liteEstimate.inputTokens.toLocaleString('en-IN')} + received & thinking ${liteEstimate.outputTokensLow.toLocaleString('en-IN')} tokens`
+                : `sent ~${liteEstimate.inputTokens.toLocaleString('en-IN')} + received ~${receivedTextTokens.toLocaleString('en-IN')} + thinking ~${liteEstimate.thinkingTokensLow.toLocaleString('en-IN')}–${liteEstimate.thinkingTokensHigh.toLocaleString('en-IN')} tokens`;
+              return (
+                <p className="text-[11px] font-medium text-slate-600 tabular-nums leading-snug mt-0.5">
+                  Est. {formatInrRange(liteEstimate.tokenOnlyInrLow, liteEstimate.tokenOnlyInrHigh)} / request ({tokenDetail} · Light model)
+                </p>
+              );
+            })()}
           </div>
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
-          <button
-            type="button"
-            onClick={() => void handleCopyPrompt()}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/80 hover:bg-white border border-slate-200/85 text-xs font-semibold text-slate-800 cursor-pointer transition-colors whitespace-nowrap shrink-0"
-          >
-            {copiedPrompt ? (
-              <>
-                <Check className="w-3.5 h-3.5 text-teal-700" aria-hidden="true" />
-                <span>Copied</span>
-              </>
-            ) : (
-              <>
-                <Copy className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Copy prompt</span>
-              </>
-            )}
-          </button>
-          <PromptCostInfoButton
-            promptText={record.literalPrompt || activePromptText}
-            responseText={record.responseText}
-            recordedInputTokens={record.inputTokens}
-            recordedOutputTokens={record.outputTokens}
-            tokensEstimated={record.tokensEstimated}
-            modelId={record.model}
-            provider={record.provider}
-            useSearchGrounding={record.provider === 'gemini'}
-            templateId={templateId}
-            variant="light"
-            align="right"
-          />
-        </div>
+        <button
+          type="button"
+          onClick={() => void handleCopyPrompt()}
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/80 hover:bg-white border border-slate-200/85 text-xs font-semibold text-slate-800 cursor-pointer transition-colors whitespace-nowrap shrink-0"
+        >
+          {copiedPrompt ? (
+            <>
+              <Check className="w-3.5 h-3.5 text-teal-700" aria-hidden="true" />
+              <span>Copied</span>
+            </>
+          ) : (
+            <>
+              <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Copy prompt</span>
+            </>
+          )}
+        </button>
       </div>
 
       {/* Quick-Read Card Dashboard OR Dedicated Trips / Commute / Buyer's Choice Blueprint */}

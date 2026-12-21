@@ -26,7 +26,6 @@ import {
   fetchPromptTemplate,
   resolveActivePromptVersion,
 } from '../../utils/promptRegistry';
-import { PromptCostInfoButton } from '../PromptCostInfoButton';
 
 interface LifeProjectNarrativeBuilderProps {
   templateId: Exclude<LifeProjectTemplateId, 'commute'>;
@@ -524,33 +523,23 @@ export function LifeProjectNarrativeBuilder({
               <span className="text-[11px] font-mono uppercase tracking-wider text-slate-300">
                 Assembled Prompt Sent to Fresh Breath
               </span>
-              <div className="flex items-center gap-1.5 shrink-0">
-                <button
-                  type="button"
-                  onClick={handleCopyPrompt}
-                  className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-white/10 hover:bg-white/20 text-[11px] font-medium text-white cursor-pointer"
-                >
-                  {copiedPrompt ? (
-                    <>
-                      <Check className="w-3 h-3 text-teal-300" aria-hidden="true" />
-                      <span>Copied</span>
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="w-3 h-3" aria-hidden="true" />
-                      <span>Copy</span>
-                    </>
-                  )}
-                </button>
-                <PromptCostInfoButton
-                  promptText={assembledPrompt}
-                  templateId={templateId}
-                  provider="gemini"
-                  useSearchGrounding={true}
-                  variant="dark"
-                  align="right"
-                />
-              </div>
+              <button
+                type="button"
+                onClick={handleCopyPrompt}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-white/10 hover:bg-white/20 text-[11px] font-medium text-white cursor-pointer"
+              >
+                {copiedPrompt ? (
+                  <>
+                    <Check className="w-3 h-3 text-teal-300" aria-hidden="true" />
+                    <span>Copied</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-3 h-3" aria-hidden="true" />
+                    <span>Copy</span>
+                  </>
+                )}
+              </button>
             </div>
             <pre className="text-[12px] font-mono text-slate-100 whitespace-pre-wrap leading-relaxed max-h-56 overflow-y-auto">
               {assembledPrompt}

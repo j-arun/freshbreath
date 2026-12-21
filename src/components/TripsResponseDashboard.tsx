@@ -318,7 +318,16 @@ export function parseTripsBlueprint(
   rawText: string,
   groundingLinks?: Array<{ title: string; uri: string }>,
 ): ParsedTripsBlueprint {
-  const text = rawText.replace(/\r\n/g, '\n').trim();
+  const text = rawText
+    .replace(/^\uFEFF/, '')
+    .replace(/[\u200B-\u200D]/g, '')
+    .replace(/\r\n/g, '\n')
+    .trim()
+    .replace(/^```[a-zA-Z]*\n([\s\S]*?)\n```$/m, '$1')
+    .replace(
+      /^[ \t]*(?:#{1,4}\s*|\*{1,2})?(===\s*[^=\n]+?)(?:\s*=+)?(?:\*{1,2})?[ \t]*$/gm,
+      '$1 ===',
+    );
   const result: ParsedTripsBlueprint = {
     isStructured: false,
     alerts: [],
@@ -2105,47 +2114,41 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
           return (
             <div className="flex flex-col gap-1.5 text-[11px] leading-snug relative z-10">
               {includedText && (
-                <div className="rounded-xl bg-emerald-50/90 border border-emerald-300/80 px-2.5 py-2 text-emerald-950 flex items-start gap-2">
-                  <span
-                    aria-hidden="true"
-                    className="w-5 h-5 rounded-lg bg-emerald-600/15 border border-emerald-500/30 flex items-center justify-center shrink-0 mt-0.5"
-                  >
-                    <ThumbsUp className="w-3 h-3 text-emerald-700 fb-thumb-up" />
-                  </span>
-                  <div className="min-w-0">
-                    <span className="font-bold text-emerald-800">Included: </span>
-                    <span>{includedText}</span>
-                  </div>
+                <div
+                  title="Included"
+                  className="flex items-start gap-1.5 text-emerald-800"
+                >
+                  <ThumbsUp
+                    aria-label="Included"
+                    className="w-3.5 h-3.5 text-emerald-700 fb-thumb-up shrink-0 mt-0.5"
+                  />
+                  <span className="min-w-0 font-medium">{includedText}</span>
                 </div>
               )}
 
               {excludedText && (
-                <div className="rounded-xl bg-rose-50/90 border border-rose-300/80 px-2.5 py-2 text-rose-950 flex items-start gap-2">
-                  <span
-                    aria-hidden="true"
-                    className="w-5 h-5 rounded-lg bg-rose-600/15 border border-rose-500/30 flex items-center justify-center shrink-0 mt-0.5"
-                  >
-                    <ThumbsDown className="w-3 h-3 text-rose-700 fb-thumb-down" />
-                  </span>
-                  <div className="min-w-0">
-                    <span className="font-bold text-rose-800">Not Included: </span>
-                    <span>{excludedText}</span>
-                  </div>
+                <div
+                  title="Not included"
+                  className="flex items-start gap-1.5 text-rose-800"
+                >
+                  <ThumbsDown
+                    aria-label="Not included"
+                    className="w-3.5 h-3.5 text-rose-700 fb-thumb-down shrink-0 mt-0.5"
+                  />
+                  <span className="min-w-0 font-medium">{excludedText}</span>
                 </div>
               )}
 
               {highlightText && (
-                <div className="fb-glitter-box rounded-xl border px-2.5 py-2 text-amber-950 flex items-start gap-2">
-                  <span
-                    aria-hidden="true"
-                    className="w-5 h-5 rounded-lg bg-amber-400/25 border border-amber-500/40 flex items-center justify-center shrink-0 mt-0.5 relative z-10"
-                  >
-                    <Sparkles className="w-3 h-3 text-amber-700 fb-sparkle-glitter" />
-                  </span>
-                  <div className="min-w-0 relative z-10">
-                    <span className="font-bold text-amber-900">Extra Highlights: </span>
-                    <span>{highlightText}</span>
-                  </div>
+                <div
+                  title="Extra highlights"
+                  className="flex items-start gap-1.5 text-amber-700"
+                >
+                  <Sparkles
+                    aria-label="Extra highlights"
+                    className="w-3.5 h-3.5 text-amber-600 fb-sparkle-glitter shrink-0 mt-0.5"
+                  />
+                  <span className="min-w-0 font-medium">{highlightText}</span>
                 </div>
               )}
             </div>

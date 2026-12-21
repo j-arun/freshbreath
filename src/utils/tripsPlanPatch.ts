@@ -84,8 +84,15 @@ const STOP_WORDS = new Set([
 
 function splitTopLevelSections(raw: string): string[] {
   return raw
+    .replace(/^\uFEFF/, '')
+    .replace(/[\u200B-\u200D]/g, '')
     .replace(/\r\n/g, '\n')
     .trim()
+    .replace(/^```[a-zA-Z]*\n([\s\S]*?)\n```$/m, '$1')
+    .replace(
+      /^[ \t]*(?:#{1,4}\s*|\*{1,2})?(===\s*[^=\n]+?)(?:\s*=+)?(?:\*{1,2})?[ \t]*$/gm,
+      '$1 ===',
+    )
     .split(/(?=^===\s*(?:STAY_INSIGHT|ALERTS|TRANSIT|STAY:|PLAN:|EXPLORE|CONTACTS\s*&\s*LINKS))/im)
     .map((s) => s.trim())
     .filter(Boolean);

@@ -40,7 +40,6 @@ import {
 } from '../utils/profileContext';
 import { formatElapsedDuration, useElapsedSeconds } from '../utils/useElapsedTimer';
 import { AuthenticatorEnrollmentPanel } from './SensitiveModeUnlockModal';
-import { PromptCostInfoButton } from './PromptCostInfoButton';
 
 interface EscalationGateModalProps {
   token: string;
@@ -608,19 +607,6 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
                         </>
                       )}
                     </button>
-                    <PromptCostInfoButton
-                      promptText={literalPrompt}
-                      modelId={outboundProviders[selectedProvider]?.model}
-                      provider={selectedProvider}
-                      useSearchGrounding={
-                        selectedProvider === 'gemini'
-                          ? outboundProviders.gemini.useSearchGrounding !== false
-                          : false
-                      }
-                      templateId={challenge.templateId}
-                      variant="light"
-                      align="right"
-                    />
                   </div>
                 </div>
                 <textarea
