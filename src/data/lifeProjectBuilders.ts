@@ -905,8 +905,15 @@ export const LIFE_PROJECT_BUILDERS: Record<
       const stayAmenities = labelsFor(TRIPS_FIELDS, 'stayAmenities', getArr(v, 'stayAmenities'));
       const stayAvoid = labelsFor(TRIPS_FIELDS, 'stayAvoid', getArr(v, 'stayAvoid'));
       const stayRequirement = getStr(v, 'stayRequirement');
-      const exploreCategories = labelsFor(TRIPS_FIELDS, 'exploreCategories', getArr(v, 'exploreCategories'));
+      const exploreCategoryIds = getArr(v, 'exploreCategories');
+      const exploreCategories = labelsFor(TRIPS_FIELDS, 'exploreCategories', exploreCategoryIds);
       const exploreCustom = getStr(v, 'exploreCustom');
+      const wantsFoodInExplore =
+        exploreCategoryIds.includes('veg_food') ||
+        exploreCategoryIds.includes('local_food') ||
+        /\b(food|veg|vegetarian|non[- ]?veg|restaurant|restaurants|hotel|dining|cafe|cafes|buffet|street food|eat)\b/i.test(
+          exploreCustom,
+        );
       const priorities = labelsFor(TRIPS_FIELDS, 'priorities', getArr(v, 'priorities'));
       const note = getStr(v, 'note');
       const checkedOn = new Date().toLocaleDateString('en-US', {
@@ -924,6 +931,9 @@ export const LIFE_PROJECT_BUILDERS: Record<
         stayRequirement ? `Extra stay requirement: ${stayRequirement.replace(/\.$/, '')}.` : '',
         exploreCategories.length > 0 ? `What to explore — prioritize these vibes & signature local experiences: ${exploreCategories.join(', ')}.` : '',
         exploreCustom ? `Specific explore ideas to definitely cover: ${exploreCustom.replace(/\.$/, '')}.` : '',
+        !wantsFoodInExplore
+          ? 'Do NOT include food, restaurants, cafes, or dining spots in the EXPLORE section unless explicitly requested.'
+          : '',
         priorities.length > 0 ? `Must cover: ${priorities.join(', ')}.` : '',
         note ? `Additional preference: ${note.replace(/\.$/, '')}.` : '',
       ]
@@ -1026,7 +1036,7 @@ STOP: <Day label> | <Time> | <Location / Stop name> | <Duration> | <Weather e.g.
 STOP: <Day label> | <Time> | <Location / Stop name> | <Duration> | <Weather> | <What to do> | <Local food to try> | <Watch out for / tip> | <Optional verified HTTPS image URL or blank> | <Optional verified HTTPS URL or blank>
 
 === EXPLORE ===
-(List 6 to 10 concrete, FUN, destination-signature experiences — NO flat generic blurbs! Directly match every requested explore vibe and comma-separated idea. Include what the destination is genuinely famous for — e.g. offshore floating casino ships / night party cruises / yacht parties where applicable, specific party clubs, beaches/seashores, reputable pure-veg restaurants/hotels, heritage forts/churches, and adventure/water sports with real venue or activity names.)
+(List 6 to 10 concrete, FUN, destination-signature experiences — NO flat generic blurbs! Directly match every requested explore vibe and comma-separated idea. Include what the destination is genuinely famous for — e.g. offshore floating casino ships / night party cruises / yacht parties where applicable, specific party clubs, beaches/seashores, heritage forts/churches, and adventure/water sports with real venue or activity names. Do NOT include food, restaurants, cafes, or dining spots unless explicitly requested in the user's explore choices.)
 ITEM: <Specific catchy title & venue/activity name> | <Exact area / location> | <Category matching user vibe> | <1-2 punchy lines on why it's uniquely fun or must-do> | <Approx cost & best time / duration> | <blank> | <Verified official HTTPS URL or blank>
 
 === CONTACTS & LINKS ===

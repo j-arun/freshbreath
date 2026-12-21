@@ -1644,50 +1644,55 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
 
   return (
     <div className="flex flex-col gap-6 w-full">
-      {/* Alerts & Prerequisites — FULL WIDTH stacked cards matching reference layout */}
-      {parsed.alerts.length > 0 && (
-        <section
-          ref={alertsSectionRef}
-          aria-label="Alerts, Precautions and Prerequisites"
-          className="w-full rounded-3xl bg-slate-900/95 border border-white/14 text-white p-4 sm:p-5 shadow-[0_22px_52px_-24px_rgba(15,23,42,0.6),inset_0_1px_0_rgba(255,255,255,0.1)] flex flex-col gap-3 scroll-mt-20"
-        >
+      {/* Floating Right-Hand Full-Height Alerts & Prerequisites Panel (NOT embedded in main flow; lists ALL items at once) */}
+      {parsed.alerts.length > 0 &&
+        (!openSections.alerts ? (
           <button
             type="button"
-            aria-expanded={openSections.alerts}
             onClick={() => toggleSection('alerts')}
-            className="w-full flex items-center justify-between gap-3 text-left cursor-pointer"
+            aria-expanded={false}
+            className="fixed top-20 right-0 z-40 inline-flex items-center gap-2 pl-3.5 pr-4 py-2.5 rounded-l-2xl bg-slate-900/95 hover:bg-slate-900 backdrop-blur-xl text-white border border-r-0 border-amber-300/40 shadow-[0_14px_34px_-10px_rgba(15,23,42,0.55)] cursor-pointer transition-colors"
           >
-            <div className="flex items-start gap-2.5 min-w-0">
-              <ShieldAlert className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" aria-hidden="true" />
-              <div className="min-w-0">
-                <h3 className="text-base font-bold text-white leading-snug">
-                  Alerts &amp; Prerequisites
-                </h3>
-                <p className="text-xs text-white/65 truncate">
-                  {parsed.alerts.length} item{parsed.alerts.length === 1 ? '' : 's'} flagged
-                  {!openSections.alerts && parsed.alerts.length > 0
-                    ? ` · ${parsed.alerts.map((a) => a.title).slice(0, 2).join(' · ')}`
-                    : ''}
-                </p>
-              </div>
-            </div>
-            <span className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 border border-white/15 flex items-center justify-center text-white shrink-0">
-              {openSections.alerts ? (
-                <ChevronUp className="w-4 h-4" aria-hidden="true" />
-              ) : (
-                <ChevronDown className="w-4 h-4" aria-hidden="true" />
-              )}
+            <ShieldAlert className="w-4 h-4 text-amber-400 shrink-0" aria-hidden="true" />
+            <span className="text-xs font-semibold whitespace-nowrap">
+              Alerts &amp; Prerequisites ({parsed.alerts.length})
             </span>
           </button>
+        ) : (
+          <aside
+            ref={alertsSectionRef}
+            aria-label="Alerts, Precautions and Prerequisites"
+            className="fixed top-4 right-4 bottom-4 z-40 w-[min(420px,calc(100vw-2rem))] rounded-3xl bg-slate-900/95 backdrop-blur-2xl border border-white/15 text-white p-4 sm:p-5 shadow-[0_28px_64px_-20px_rgba(15,23,42,0.72),inset_0_1px_0_rgba(255,255,255,0.12)] flex flex-col gap-3.5"
+          >
+            <div className="flex items-start justify-between gap-3 shrink-0">
+              <div className="flex items-start gap-2.5 min-w-0">
+                <ShieldAlert className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" aria-hidden="true" />
+                <div className="min-w-0">
+                  <h3 className="text-base font-bold text-white leading-snug">
+                    Alerts &amp; Prerequisites
+                  </h3>
+                  <p className="text-xs text-white/65 truncate">
+                    {parsed.alerts.length} item{parsed.alerts.length === 1 ? '' : 's'} flagged
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                aria-label="Close alerts panel"
+                onClick={() => toggleSection('alerts')}
+                className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 border border-white/15 flex items-center justify-center text-white cursor-pointer shrink-0 transition-colors"
+              >
+                <X className="w-4 h-4" aria-hidden="true" />
+              </button>
+            </div>
 
-          {openSections.alerts && (
-            <div className="flex flex-col gap-2.5 w-full">
+            <div className="flex-1 overflow-y-auto pr-1 flex flex-col gap-2.5">
               {parsed.alerts.map((alert, idx) => {
                 const tone = getAlertTone(alert.category);
                 return (
                   <article
                     key={`${alert.title}-${idx}`}
-                    className="w-full rounded-2xl bg-slate-950/80 border border-white/12 px-4 py-3 flex flex-col gap-1.5"
+                    className="w-full rounded-2xl bg-slate-950/80 border border-white/12 px-4 py-3 flex flex-col gap-1.5 shrink-0"
                   >
                     <div className="flex items-center justify-between gap-3">
                       <div className="flex items-center gap-2 min-w-0">
@@ -1711,7 +1716,7 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
                         {alert.title}
                       </h4>
                     )}
-                    <p className="text-xs text-white/82 leading-relaxed">
+                    <p className="text-xs text-white/85 leading-relaxed">
                       {alert.detail}
                     </p>
 
@@ -1737,9 +1742,8 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
                 );
               })}
             </div>
-          )}
-        </section>
-      )}
+          </aside>
+        ))}
 
       {/* Commute section (Cab / Bus / Train / Flight) — collapsible */}
       {parsed.transit.length > 0 && (() => {
