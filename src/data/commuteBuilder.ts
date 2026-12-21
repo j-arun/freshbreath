@@ -108,27 +108,71 @@ export const COMMUTE_SAFEGUARD_OPTIONS: Array<{
   },
 ];
 
+const COMMUTE_URL_SAFETY_RULE = `URL SAFETY (STRICT):
+- ONLY include verified, official, trusted HTTPS URLs (.gov/.nic.in, official metro/bus/rail/transit sites like bmrc.co.in, hmrl.co.in, delhimetrorail.com, irctc.co.in, ksrtc.in, tgsrtc.telangana.gov.in, redbus.in, uber.com, olacabs.com, rapido.bike, nammayatri.in, maps.google.com, imd.gov.in, or reputable major news outlets).
+- NEVER include shortened links (bit.ly, tinyurl, etc.), non-HTTPS http:// links, affiliate/redirect URLs, personal blogs, or fabricated URLs. If unsure, omit LINK completely.`;
+
+const COMMUTE_STRUCTURED_FORMAT = `OUTPUT FORMAT — STRUCTURED COMMUTE BLUEPRINT (STRICT, COPY-SAFE):
+Do NOT write long paragraphs. Format every section using these exact plain-text markers so Fresh Breath renders moving timeline cards, mode tabs (no flights), surge guidance, and the floating Alerts & Precautions pane identically in Test Mode and Dev Mode:
+
+=== ALERTS ===
+(Real-time checks for this commute date & time window. Prioritize TRAFFIC JAMS as the main risk, plus processions, local functions/events, road closures, diversions, rain/waterlogging, and surge windows. Tell me clearly what area/road to avoid and which alternate direction to take.)
+ALERT: <Category: Traffic Jam | Procession / Event | Road Closure | Diversion | Rain / Weather | Surge Risk> | <Time window e.g. 7:30–9:00 AM> | <Short crisp title> | <What to avoid, alternate direction, and local precaution> | <Official HTTPS URL or blank>
+
+=== MODES ===
+(Include 2 to 4 viable local commute options from the user's preferences — Cab, Bus, Metro, Train, Auto, or Mixed. NEVER include Flight. Provide rating, approx cost, pre-booking steps, how-to guidance, public contact numbers if verified, and concrete ways to avoid surge pricing.)
+MODE: <Cab | Bus | Metro | Train | Auto | Mixed>
+TITLE: <Short headline e.g. Direct Cab (Ola / Uber / Namma Yatri)>
+RATING: <Score & strength e.g. 4.4/5 · Most Reliable | 4.6/5 · Beats Traffic | 4.1/5 · Best Budget>
+TOP_PICK: <Yes — brief reason | No>
+COST: <Approx fare range incl. normal vs peak/surge estimate>
+DURATION: <Door-to-door time & approx distance>
+PREBOOK: <Yes — book X min ahead, or No — walk in; plus exact how-to pre-book>
+HOW_TO: <Step-by-step what to do, app/counter/gate to use, and how to board or catch it>
+SURGE: <Expected surge window & pricing risk + concrete ways to avoid surge pricing (e.g. fixed-fare apps, depart 15 min earlier, metro-hop past bottleneck)>
+CONTACT: <Public helpline/booking phone if verified; otherwise omit>
+LINK: <Verified official HTTPS URL; omit if unsure>
+(Repeat MODE: ... block for each viable mode — Cab, Bus, Metro/Train, Auto/Mixed. NO Flight.)
+
+=== PLAN: Plan A — <Short Catchy Name> ===
+(Top pick #1: Complete door-to-door timeline from departure to arrival using timed legs, e.g. 7:00–7:20 take Metro, 7:25–7:50 take cab/bus. Target 3 to 6 LEG entries.)
+LEG: <Time window e.g. 7:00–7:20 AM> | <Mode e.g. Metro | Bus | Cab | Auto | Train | Walk> | <From → To (incl. approx distance)> | <Approx cost> | <Weather & Traffic e.g. Heavy Traffic · 26°C / Light Rain · Slow> | <Step-by-step action, stop/gate, or app> | <Avoid / Watch-out> | <Official HTTPS URL or blank>
+
+=== PLAN: Plan B — <Short Catchy Name> ===
+(Top pick #2: Alternative mode mix or bypass route avoiding jams/processions. Target 3 to 6 LEG entries.)
+LEG: <Time window> | <Mode> | <From → To (incl. approx distance)> | <Approx cost> | <Weather & Traffic> | <Step-by-step action> | <Avoid / Watch-out> | <Official HTTPS URL or blank>
+
+=== PLAN: Plan C — <Short Catchy Name> ===
+(Optional #3: Most affordable or backup plan if delays/rain/surge spike. Target 3 to 6 LEG entries.)
+LEG: <Time window> | <Mode> | <From → To (incl. approx distance)> | <Approx cost> | <Weather & Traffic> | <Step-by-step action> | <Avoid / Watch-out> | <Official HTTPS URL or blank>
+
+=== CONTACTS & LINKS ===
+LINK: <Label> | <Verified official HTTPS URL>
+PHONE: <Label e.g. Metro Helpline / City Traffic Helpline> | <Public phone number>
+
+${COMMUTE_URL_SAFETY_RULE}`;
+
 export const COMMUTE_PROMPT_TEMPLATES: CommutePromptTemplate[] = [
   {
     id: 'all_tiers',
     label: 'All 3 Tiers',
     shortHint: 'Fastest · Smart mixed-mode · Most affordable',
     buildPrompt: (narrative) =>
-      `${narrative}\n\nCompare ALL viable single-mode and mixed-mode options across three tiers:\n1. Fastest / Highest-Reliability (direct cab or express, even if costlier)\n2. Smart Mixed-Mode Combinations (balancing speed, comfort, and moderate fare)\n3. Most Affordable / Budget Transit (city bus, rail, or shared shuttle)\n\nFor each option, provide exact cut-off departure times, door-to-door duration, typical fare range, operating hours, boarding points, official public route/booking URLs, helpline numbers where listed, how to board/book each leg, and a fallback route.`,
+      `${narrative}\n\nCompare ALL viable local commute options across three plans (Fastest / Highest-Reliability, Smart Mixed-Mode, and Most Affordable / Budget Transit — NO flights). Include real-time traffic jams, processions/functions, diversions, rain risk, per-mode ratings, pre-booking steps, verified helpline numbers/links, and surge-avoidance tips.\n\n${COMMUTE_STRUCTURED_FORMAT}`,
   },
   {
     id: 'reliability',
     label: 'Cut-Off & Reliability',
     shortHint: 'Safest departure slots, buffers & Plan B',
     buildPrompt: (narrative) =>
-      `${narrative}\n\nPrioritize arriving strictly before the target time with realistic safety buffers. Work backward from the reach-by time to give:\n1. Safest latest departure cut-off times by mode\n2. Peak traffic, weather, or surge risk windows to watch out for\n3. Primary recommended route plus one low-risk Plan B fallback if delays happen\n4. Official live tracking/booking URLs, station/stop details, and boarding tips.`,
+      `${narrative}\n\nPrioritize arriving strictly before the target time with realistic safety buffers. Work backward from the reach-by time to highlight safest departure cut-offs, peak traffic jams, processions/diversions, rain/waterlogging risks, surge windows (and how to avoid them), plus reliable Plan A, Plan B, and Plan C backup timelines (NO flights).\n\n${COMMUTE_STRUCTURED_FORMAT}`,
   },
   {
     id: 'budget_transit',
     label: 'Transit & Budget',
     shortHint: 'Public rail/bus connections, fares & stops',
     buildPrompt: (narrative) =>
-      `${narrative}\n\nFocus primarily on cost-effective public transit and smart last-mile connectors (rail, metro, bus, feeder auto/shuttle) while still arriving on time. Include:\n1. Step-by-step boarding stops, interchange points, and transfer times\n2. Estimated total fare per route and ticket/pass tips\n3. Operating hours, frequency, and official transit URLs\n4. One faster paid upgrade option if running behind schedule.`,
+      `${narrative}\n\nFocus primarily on cost-effective public transit and smart last-mile connectors (metro, train, city bus, feeder auto/bike-taxi — NO flights) while still arriving on time. Detail boarding stops, interchange points, ticket/pass pre-booking steps, verified transit links/helplines, traffic/weather watch-outs, and one faster low-surge paid backup plan.\n\n${COMMUTE_STRUCTURED_FORMAT}`,
   },
 ];
 

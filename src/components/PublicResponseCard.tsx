@@ -23,6 +23,7 @@ import { EscalationRecord, LifeProjectTemplateId } from '../types/planner';
 import { formatProviderDisplayName } from '../utils/outboundProviders';
 import { evaluateUrlTrust } from '../utils/urlTrust';
 import { TripsResponseDashboard } from './TripsResponseDashboard';
+import { CommuteResponseDashboard } from './CommuteResponseDashboard';
 
 interface QuickMetric {
   label: string;
@@ -736,7 +737,16 @@ export const PublicResponseCard: React.FC<PublicResponseCardProps> = ({
       ),
     [record.responseText],
   );
+  const hasCommuteMarkers = useMemo(
+    () =>
+      /^===\s*(?:ALERTS|MODES|TRANSIT|PLAN:|CONTACTS\s*&\s*LINKS)/im.test(
+        record.responseText,
+      ),
+    [record.responseText],
+  );
   const useTripsDashboard = templateId === 'trips' && hasTripsMarkers;
+  const useCommuteDashboard = templateId === 'commute' && hasCommuteMarkers;
+  const useDashboard = useTripsDashboard || useCommuteDashboard;
 
   const parsed = useMemo(() => parseQuickReadResponse(record.responseText), [record.responseText]);
   const providerName = formatProviderDisplayName(record.provider);
@@ -748,13 +758,23 @@ export const PublicResponseCard: React.FC<PublicResponseCardProps> = ({
         .replace(/\s*(?:→|->|—|–)\s*/g, ' to ')
         .trim()
     : '';
+  const formattedCommuteRoute = threadTitle
+    ? threadTitle
+        .replace(/^commute(?:\s*\([^)]*\))?\s*[:·-]?\s*/i, '')
+        .replace(/\s*(?:→|->|—|–)\s*/g, ' to ')
+        .trim()
+    : '';
   const displayTitle = useTripsDashboard
     ? formattedTripRoute
       ? `Real-Time Intelligence Trip Plan: ${formattedTripRoute}`
       : 'Real-Time Intelligence Trip Plan'
-    : threadTitle
-      ? `${briefTitle}: ${threadTitle}`
-      : briefTitle;
+    : useCommuteDashboard
+      ? formattedCommuteRoute
+        ? `Real-Time Intelligence Commute Plan: ${formattedCommuteRoute}`
+        : 'Real-Time Intelligence Commute Plan'
+      : threadTitle
+        ? `${briefTitle}: ${threadTitle}`
+        : briefTitle;
 
   const activePromptText = promptText?.trim() || record.responseText;
 
@@ -771,15 +791,15 @@ export const PublicResponseCard: React.FC<PublicResponseCardProps> = ({
   return (
     <div
       className={
-        useTripsDashboard
+        useDashboard
           ? 'bg-transparent p-0 flex flex-col gap-6'
           : 'glass-panel rounded-3xl p-5 sm:p-6 flex flex-col gap-5 border-white/90 shadow-[0_24px_55px_-28px_rgba(15,23,42,0.28),0_6px_18px_-8px_rgba(15,23,42,0.10),inset_0_1px_0_rgba(255,255,255,0.92)]'
       }
     >
-      {/* Header (floats cleanly with soft frosted glass when on transparent Trips canvas) */}
+      {/* Header (floats cleanly with soft frosted glass when on transparent Trips/Commute canvas) */}
       <div
         className={`flex flex-wrap items-center justify-between gap-3 ${
-          useTripsDashboard
+          useDashboard
             ? 'rounded-2xl bg-white/48 backdrop-blur-xl border border-white/75 px-4 sm:px-5 py-3.5 shadow-[0_14px_34px_-22px_rgba(15,23,42,0.22)]'
             : 'pb-3.5 border-b border-slate-200/60'
         }`}
@@ -829,9 +849,11 @@ export const PublicResponseCard: React.FC<PublicResponseCardProps> = ({
         </button>
       </div>
 
-      {/* Quick-Read Card Dashboard OR Dedicated Trips Blueprint */}
+      {/* Quick-Read Card Dashboard OR Dedicated Trips / Commute Blueprint */}
       {useTripsDashboard ? (
         <TripsResponseDashboard record={record} />
+      ) : useCommuteDashboard ? (
+        <CommuteResponseDashboard record={record} />
       ) : (
         <div className="flex flex-col gap-4">
           {/* At-a-Glance Elevated Hero Stage */}
