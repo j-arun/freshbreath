@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
-  ArrowLeftRight,
   Bus,
   Car,
   ChevronLeft,
@@ -235,7 +234,7 @@ function normalizeTransitMode(raw: string): { key: TransitModeKey; label: string
   if (lower.includes('bus') || lower.includes('coach')) {
     return { key: 'bus', label: 'Bus' };
   }
-  return { key: 'car', label: 'Car / Cab' };
+  return { key: 'car', label: 'Cab' };
 }
 
 export function parseTripsBlueprint(
@@ -1164,8 +1163,8 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
     }
   };
 
-  // Flipped state per transit card (false = From → To, true = To → From)
-  const [flippedTransit, setFlippedTransit] = useState<Record<string, boolean>>({});
+  // Active tab index inside the single unnamed transit pane (Cab / Bus / Train / Flight)
+  const [activeTransitIndex, setActiveTransitIndex] = useState(0);
 
   const [starredStays, setStarredStays] = useState<Record<string, boolean>>({});
   const [selectedStay, setSelectedStay] = useState<TripStayOption | null>(null);
@@ -1221,10 +1220,6 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
 
   const toggleStar = (key: string) => {
     setStarredStays((prev) => ({ ...prev, [key]: !prev[key] }));
-  };
-
-  const toggleTransitFlip = (key: string) => {
-    setFlippedTransit((prev) => ({ ...prev, [key]: !prev[key] }));
   };
 
   const exploreGradients = [
@@ -1764,132 +1759,149 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
         </aside>
       )}
 
-      {/* Part 1: Transit & Connectivity (up to 3 viable cards, flippable From→To / To→From) */}
-      {parsed.transit.length > 0 && (
-        <section className="flex flex-col gap-3">
-          <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <h3 className="text-base font-bold text-slate-900">1. Transit &amp; Connectivity</h3>
-            <span className="text-xs text-slate-600">
-              Top {parsed.transit.length} viable option{parsed.transit.length === 1 ? '' : 's'} · flip any card for return leg
-            </span>
-          </div>
+      {/* Unnamed single glassy tabbed pane (Cab / Bus / Train / Flight) with FULL outbound & return details */}
+      {parsed.transit.length > 0 && (() => {
+        const safeIdx = Math.min(activeTransitIndex, parsed.transit.length - 1);
+        const activeTr = parsed.transit[safeIdx] || parsed.transit[0];
+        const visual = getTransitVisual(activeTr.modeKey);
 
-          <div
-            className={`grid grid-cols-1 gap-4 ${
-              parsed.transit.length >= 3
-                ? 'md:grid-cols-3'
-                : parsed.transit.length === 2
-                  ? 'md:grid-cols-2'
-                  : ''
-            }`}
-          >
-            {parsed.transit.map((tr, idx) => {
-              const cardKey = `${tr.modeKey}-${idx}`;
-              const isReturn = Boolean(flippedTransit[cardKey]);
-              const visual = getTransitVisual(tr.modeKey);
-              return (
-                <div
-                  key={cardKey}
-                  className={`rounded-3xl bg-gradient-to-br ${visual.accent} border text-white p-5 flex flex-col gap-3.5 shadow-[0_22px_50px_-24px_rgba(15,23,42,0.55),inset_0_1px_0_rgba(255,255,255,0.14)]`}
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <div className="w-9 h-9 rounded-xl bg-white/10 border border-white/15 flex items-center justify-center shrink-0">
-                        {visual.icon}
-                      </div>
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="text-xs font-bold text-white">{tr.modeLabel}</span>
-                          {tr.topPick && (
-                            <span
-                              className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border ${visual.chip}`}
-                            >
-                              Top Pick
-                            </span>
-                          )}
-                        </div>
-                        <h4 className="text-xs text-white/75 truncate mt-0.5">{tr.title}</h4>
-                      </div>
-                    </div>
-
+        return (
+          <section className="glass-panel rounded-3xl p-4 sm:p-5 flex flex-col gap-4">
+            {/* Mode tabs row + booking link on the right */}
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
+              <div
+                role="tablist"
+                aria-label="Travel mode options"
+                className="inline-flex flex-wrap items-center gap-1 p-1 rounded-2xl glass-subpanel"
+              >
+                {parsed.transit.map((tr, idx) => {
+                  const isActive = idx === safeIdx;
+                  const tabVisual = getTransitVisual(tr.modeKey);
+                  return (
                     <button
+                      key={`${tr.modeKey}-${idx}`}
+                      role="tab"
                       type="button"
-                      onClick={() => toggleTransitFlip(cardKey)}
-                      aria-pressed={isReturn}
-                      title="Flip between outbound and return leg"
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white/12 hover:bg-white/22 border border-white/18 text-[11px] font-semibold text-white cursor-pointer shrink-0 transition-colors"
+                      aria-selected={isActive}
+                      onClick={() => setActiveTransitIndex(idx)}
+                      className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold cursor-pointer transition-all whitespace-nowrap ${
+                        isActive
+                          ? 'bg-slate-900 text-white shadow-[0_8px_18px_-8px_rgba(15,23,42,0.55)]'
+                          : 'text-slate-700 hover:text-slate-950 hover:bg-white/75'
+                      }`}
                     >
-                      <ArrowLeftRight className="w-3 h-3" aria-hidden="true" />
-                      <span>{isReturn ? 'To → From' : 'From → To'}</span>
+                      <span className={isActive ? 'text-white' : 'text-teal-800'}>
+                        {tabVisual.icon}
+                      </span>
+                      <span>{tr.modeLabel}</span>
+                      {tr.topPick && (
+                        <span
+                          className={`px-1.5 py-0.5 rounded-full text-[9.5px] font-bold ${
+                            isActive
+                              ? 'bg-teal-400/25 text-teal-100'
+                              : 'bg-teal-600/12 text-teal-800'
+                          }`}
+                        >
+                          Top
+                        </span>
+                      )}
                     </button>
-                  </div>
+                  );
+                })}
+              </div>
 
-                  <div className="rounded-2xl bg-slate-950/42 border border-white/12 p-3.5 flex flex-col gap-2">
-                    <div className="text-[10px] font-bold uppercase tracking-wider text-amber-300">
-                      {isReturn ? 'Return Leg (To → From)' : 'Outbound Leg (From → To)'}
-                    </div>
-                    <p className="text-xs text-white/92 leading-relaxed">
-                      {isReturn ? tr.returnRoute : tr.outboundRoute}
-                    </p>
-                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-white/10 text-[11px]">
-                      <span className="inline-flex items-center gap-1 text-white/80 tabular-nums">
-                        <Clock className="w-3 h-3 text-white/60 shrink-0" aria-hidden="true" />
-                        <span>{isReturn ? tr.returnTime : tr.outboundTime}</span>
-                      </span>
-                      <span className="font-bold text-teal-200 tabular-nums">
-                        {isReturn ? tr.returnCost : tr.outboundCost}
-                      </span>
-                    </div>
-                  </div>
-
-                  {tr.detail && (
-                    <p className="text-[11.5px] text-white/78 leading-relaxed">{tr.detail}</p>
+              {activeTr.link && (
+                <a
+                  href={activeTr.link.href}
+                  target="_blank"
+                  rel="noopener noreferrer nofollow"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl glass-subpanel hover:bg-white/90 text-xs font-semibold text-teal-800 hover:text-teal-950 transition-colors"
+                >
+                  {activeTr.link.official ? (
+                    <ShieldCheck className="w-3.5 h-3.5 text-emerald-700 shrink-0" aria-hidden="true" />
+                  ) : (
+                    <ExternalLink className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                   )}
+                  <span className="truncate">Check / Book on {activeTr.link.label}</span>
+                </a>
+              )}
+            </div>
 
-                  {tr.topPick && tr.topPickReason && (
-                    <div className="text-[11px] text-emerald-200/90 font-medium">
-                      {tr.topPickReason}
-                    </div>
-                  )}
-
-                  {tr.link && (
-                    <div className="mt-auto pt-2 border-t border-white/12">
-                      <a
-                        href={tr.link.href}
-                        target="_blank"
-                        rel="noopener noreferrer nofollow"
-                        className="inline-flex items-center gap-1.5 text-xs font-semibold text-teal-200 hover:text-white"
-                      >
-                        {tr.link.official ? (
-                          <ShieldCheck className="w-3.5 h-3.5 text-emerald-300 shrink-0" aria-hidden="true" />
-                        ) : (
-                          <ExternalLink className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                        )}
-                        <span className="truncate">Check / Book on {tr.link.label}</span>
-                      </a>
+            {/* Headline & optional Top Pick reason */}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="w-8 h-8 rounded-xl bg-slate-900/6 border border-slate-200/80 flex items-center justify-center text-teal-800 shrink-0">
+                  {visual.icon}
+                </span>
+                <div className="min-w-0">
+                  <div className="text-sm font-bold text-slate-900 truncate">
+                    {activeTr.title}
+                  </div>
+                  {activeTr.topPick && activeTr.topPickReason && (
+                    <div className="text-[11px] font-semibold text-teal-800">
+                      Top Pick · {activeTr.topPickReason}
                     </div>
                   )}
                 </div>
-              );
-            })}
-          </div>
-        </section>
-      )}
-
-      {/* Part 2: Stay & Resort Options (MOVING translucent 3D cards) */}
-      {parsed.stays.length > 0 && (
-        <section className="flex flex-col gap-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h3 className="text-base font-bold text-slate-900">2. Stay &amp; Resort Options</h3>
-              <p className="text-xs text-slate-600">
-                Below · Within · Slightly above budget · hover to pause
-              </p>
+              </div>
             </div>
+
+            {/* Full Outbound (From → To) AND Return (To → From) details shown together — no flipping */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+              <div className="rounded-2xl bg-white/65 border border-white/90 shadow-[0_0_0_1px_rgba(15,23,42,0.05),inset_0_1px_0_rgba(255,255,255,0.95)] p-4 flex flex-col gap-2">
+                <div className="text-[10px] font-extrabold uppercase tracking-wider text-teal-800">
+                  Outbound · From → To
+                </div>
+                <p className="text-xs sm:text-[13px] text-slate-900 leading-relaxed font-medium">
+                  {activeTr.outboundRoute}
+                </p>
+                <div className="mt-auto pt-2 border-t border-slate-900/8 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="inline-flex items-center gap-1 text-slate-600 tabular-nums">
+                    <Clock className="w-3.5 h-3.5 text-slate-400 shrink-0" aria-hidden="true" />
+                    <span>{activeTr.outboundTime || 'Check live schedule'}</span>
+                  </span>
+                  <span className="font-bold text-slate-900 tabular-nums">
+                    {activeTr.outboundCost || 'Check fare'}
+                  </span>
+                </div>
+              </div>
+
+              <div className="rounded-2xl bg-white/65 border border-white/90 shadow-[0_0_0_1px_rgba(15,23,42,0.05),inset_0_1px_0_rgba(255,255,255,0.95)] p-4 flex flex-col gap-2">
+                <div className="text-[10px] font-extrabold uppercase tracking-wider text-indigo-800">
+                  Return · To → From
+                </div>
+                <p className="text-xs sm:text-[13px] text-slate-900 leading-relaxed font-medium">
+                  {activeTr.returnRoute}
+                </p>
+                <div className="mt-auto pt-2 border-t border-slate-900/8 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="inline-flex items-center gap-1 text-slate-600 tabular-nums">
+                    <Clock className="w-3.5 h-3.5 text-slate-400 shrink-0" aria-hidden="true" />
+                    <span>{activeTr.returnTime || 'Check live schedule'}</span>
+                  </span>
+                  <span className="font-bold text-slate-900 tabular-nums">
+                    {activeTr.returnCost || 'Check fare'}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {activeTr.detail && (
+              <p className="text-xs text-slate-700 leading-relaxed px-1">
+                {activeTr.detail}
+              </p>
+            )}
+          </section>
+        );
+      })()}
+
+      {/* Moving Stay & Resort cards (heading removed for cleaner glass layout) */}
+      {parsed.stays.length > 0 && (
+        <section className="flex flex-col gap-2.5">
+          <div className="flex items-center justify-end">
             <button
               type="button"
               onClick={() => setStaysPlaying((prev) => !prev)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/70 hover:bg-white border border-white/85 text-xs font-semibold text-slate-800 cursor-pointer whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl glass-subpanel hover:bg-white/90 text-xs font-semibold text-slate-800 cursor-pointer whitespace-nowrap"
             >
               {staysPlaying ? (
                 <>
@@ -1909,7 +1921,7 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
             playing={staysPlaying}
             direction="right"
             itemCount={parsed.stays.length}
-            ariaLabel="Stay and Resort Options"
+            ariaLabel="Stay Options"
             renderItems={(duplicate) =>
               parsed.stays.map((stay, idx) => renderStayCard(stay, idx, duplicate))
             }
@@ -1917,12 +1929,12 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
         </section>
       )}
 
-      {/* Part 3: Tour Navigation (MOVING weather + time-of-day 3D translucent cards) */}
+      {/* Tour Navigation (MOVING weather + time-of-day 3D translucent cards) */}
       {parsed.plans.length > 0 && activePlan && (
         <section ref={tourSectionRef} className="flex flex-col gap-3 scroll-mt-20">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-col gap-1">
-              <h3 className="text-base font-bold text-slate-900">3. Tour Navigation</h3>
+              <h3 className="text-base font-bold text-slate-900">Tour Navigation</h3>
               <p className="text-xs text-slate-600">
                 Card glow reflects time of day &amp; weather · hover any stop to pause
               </p>
@@ -2001,12 +2013,12 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
         </section>
       )}
 
-      {/* Part 4: What to Explore (MOVING picture-rich cards) */}
+      {/* What to Explore (MOVING compact stamp-thumbnail cards) */}
       {parsed.explore.length > 0 && (
         <section className="flex flex-col gap-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h3 className="text-base font-bold text-slate-900">4. What to Explore</h3>
+              <h3 className="text-base font-bold text-slate-900">What to Explore</h3>
               <p className="text-xs text-slate-600">
                 {parsed.explore.length} must-do pick{parsed.explore.length === 1 ? '' : 's'} · hover to pause
               </p>
@@ -2014,7 +2026,7 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
             <button
               type="button"
               onClick={() => setExplorePlaying((prev) => !prev)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/70 hover:bg-white border border-white/85 text-xs font-semibold text-slate-800 cursor-pointer whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl glass-subpanel hover:bg-white/90 text-xs font-semibold text-slate-800 cursor-pointer whitespace-nowrap"
             >
               {explorePlaying ? (
                 <>
@@ -2042,13 +2054,13 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
         </section>
       )}
 
-      {/* Part 5: Useful Links & Contacts (strictly safe HTTPS links + sanitized phones) */}
+      {/* Useful Links & Contacts (strictly safe HTTPS links + sanitized phones) */}
       {(parsed.links.length > 0 || parsed.phones.length > 0 || parsed.blockedLinkCount > 0) && (
-        <section className="rounded-2xl bg-white/68 backdrop-blur-xl border border-white/85 p-5 flex flex-col gap-4">
+        <section className="glass-panel rounded-2xl p-5 flex flex-col gap-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <Compass className="w-4 h-4 text-teal-800" aria-hidden="true" />
-              <h3 className="text-base font-bold text-slate-900">5. Useful Links &amp; Contacts</h3>
+              <h3 className="text-base font-bold text-slate-900">Useful Links &amp; Contacts</h3>
             </div>
             {parsed.blockedLinkCount > 0 && (
               <span className="text-[11px] font-medium text-slate-500">
