@@ -297,6 +297,36 @@ const TRIPS_FIELDS: BuilderFieldDef[] = [
     defaultValue: '',
   },
   {
+    key: 'exploreCategories',
+    label: 'What to Explore (pick your vibes)',
+    kind: 'chips',
+    fullWidth: true,
+    options: [
+      { id: 'party_nightlife', label: 'Party & Nightlife' },
+      { id: 'beaches_seashores', label: 'Beaches & Seashores' },
+      { id: 'cruise_casino', label: 'Cruise Parties & Floating Casinos' },
+      { id: 'veg_food', label: 'Good Vegetarian Hotels / Dining' },
+      { id: 'heritage_culture', label: 'Heritage Forts & Culture' },
+      { id: 'adventure_water', label: 'Adventure & Water Sports' },
+      { id: 'local_food', label: 'Iconic Local Food & Cafes' },
+      { id: 'markets_shopping', label: 'Markets & Shopping' },
+      { id: 'viewpoints_nature', label: 'Viewpoints & Nature' },
+      { id: 'live_music', label: 'Live Music, Lounges & Pubs' },
+      { id: 'family_fun', label: 'Family / Group Fun Activities' },
+      { id: 'sunset_relax', label: 'Sunset Spots & Relaxation' },
+    ],
+    defaultValue: [],
+  },
+  {
+    key: 'exploreCustom',
+    label: 'Specific Explore Ideas (comma-separated, optional)',
+    kind: 'text',
+    fullWidth: true,
+    placeholder: 'e.g., night party cruise / floating casino ship, sea shores, pure veg restaurants, heritage forts, parasailing',
+    hint: 'Add anything comma-separated so What to Explore includes signature, fun experiences — not generic spots',
+    defaultValue: '',
+  },
+  {
     key: 'priorities',
     label: 'Focus Areas',
     kind: 'chips',
@@ -875,6 +905,8 @@ export const LIFE_PROJECT_BUILDERS: Record<
       const stayAmenities = labelsFor(TRIPS_FIELDS, 'stayAmenities', getArr(v, 'stayAmenities'));
       const stayAvoid = labelsFor(TRIPS_FIELDS, 'stayAvoid', getArr(v, 'stayAvoid'));
       const stayRequirement = getStr(v, 'stayRequirement');
+      const exploreCategories = labelsFor(TRIPS_FIELDS, 'exploreCategories', getArr(v, 'exploreCategories'));
+      const exploreCustom = getStr(v, 'exploreCustom');
       const priorities = labelsFor(TRIPS_FIELDS, 'priorities', getArr(v, 'priorities'));
       const note = getStr(v, 'note');
       const checkedOn = new Date().toLocaleDateString('en-US', {
@@ -890,6 +922,8 @@ export const LIFE_PROJECT_BUILDERS: Record<
         stayAmenities.length > 0 ? `Preferred stay vibe & amenities: ${stayAmenities.join(', ')}.` : '',
         stayAvoid.length > 0 ? `Do NOT prioritize / avoid at stay: ${stayAvoid.join(', ')}.` : '',
         stayRequirement ? `Extra stay requirement: ${stayRequirement.replace(/\.$/, '')}.` : '',
+        exploreCategories.length > 0 ? `What to explore — prioritize these vibes & signature local experiences: ${exploreCategories.join(', ')}.` : '',
+        exploreCustom ? `Specific explore ideas to definitely cover: ${exploreCustom.replace(/\.$/, '')}.` : '',
         priorities.length > 0 ? `Must cover: ${priorities.join(', ')}.` : '',
         note ? `Additional preference: ${note.replace(/\.$/, '')}.` : '',
       ]
@@ -899,8 +933,8 @@ export const LIFE_PROJECT_BUILDERS: Record<
     templates: [
       {
         id: 'full_reality',
-        label: 'Full Trip Blueprint (v2)',
-        shortHint: 'Below / On Par / Little More (+10–30% max) · up to 3 stays/tab · booking links',
+        label: 'Full Trip Blueprint (v3)',
+        shortHint: '3-tab multi-stay · tailored signature Explore picks · full alerts & links',
         buildPrompt: (n) =>
           `${n}
 
@@ -992,8 +1026,8 @@ STOP: <Day label> | <Time> | <Location / Stop name> | <Duration> | <Weather e.g.
 STOP: <Day label> | <Time> | <Location / Stop name> | <Duration> | <Weather> | <What to do> | <Local food to try> | <Watch out for / tip> | <Optional verified HTTPS image URL or blank> | <Optional verified HTTPS URL or blank>
 
 === EXPLORE ===
-(List 3 to 5 must-do signature experiences across the covered places. Max 5 items.)
-ITEM: <Short action title> | <Location> | <Category> | <1-line "don't miss this" reason> | <Approx cost & time needed> | <Genuine verified HTTPS photo URL or blank> | <Verified official HTTPS URL or blank>
+(List 6 to 10 concrete, FUN, destination-signature experiences — NO flat generic blurbs! Directly match every requested explore vibe and comma-separated idea. Include what the destination is genuinely famous for — e.g. offshore floating casino ships / night party cruises / yacht parties where applicable, specific party clubs, beaches/seashores, reputable pure-veg restaurants/hotels, heritage forts/churches, and adventure/water sports with real venue or activity names.)
+ITEM: <Specific catchy title & venue/activity name> | <Exact area / location> | <Category matching user vibe> | <1-2 punchy lines on why it's uniquely fun or must-do> | <Approx cost & best time / duration> | <blank> | <Verified official HTTPS URL or blank>
 
 === CONTACTS & LINKS ===
 LINK: <Label> | <Verified official HTTPS URL>

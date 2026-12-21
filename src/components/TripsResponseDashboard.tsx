@@ -3,8 +3,10 @@ import {
   AlertTriangle,
   Bus,
   Car,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   Clock,
   Cloud,
   CloudFog,
@@ -12,7 +14,7 @@ import {
   CloudSun,
   Compass,
   ExternalLink,
-  GripHorizontal,
+  GitCommitHorizontal,
   MapPin,
   MessageCircle,
   Moon,
@@ -606,7 +608,7 @@ export function parseTripsBlueprint(
         }
       } else if (/^===\s*EXPLORE/i.test(header)) {
         for (const raw of body) {
-          if (result.explore.length >= 5) break;
+          if (result.explore.length >= 12) break;
           const line = raw.trim().replace(/^[-*•]\s+/, '');
           const m = line.match(/^ITEM:\s*(.+)$/i);
           if (!m) continue;
@@ -1188,72 +1190,89 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
     [record.responseText, record.groundingLinks],
   );
 
-  // Floating right-hand Alerts pane — defaults to OPEN/VISIBLE & DRAGGABLE
-  const [showAlerts, setShowAlerts] = useState(true);
-  const [alertIndex, setAlertIndex] = useState(0);
-  const alertPaneRef = useRef<HTMLElement>(null);
-  const [alertPos, setAlertPos] = useState<{ x: number; y: number } | null>(null);
-  const dragStateRef = useRef<{
-    pointerId: number;
-    offsetX: number;
-    offsetY: number;
-  } | null>(null);
-
-  useEffect(() => {
-    const handleMove = (e: PointerEvent) => {
-      const drag = dragStateRef.current;
-      const pane = alertPaneRef.current;
-      if (!drag || drag.pointerId !== e.pointerId || !pane) return;
-      const rect = pane.getBoundingClientRect();
-      const maxX = Math.max(8, window.innerWidth - rect.width - 8);
-      const maxY = Math.max(8, window.innerHeight - rect.height - 8);
-      const nextX = Math.min(Math.max(8, e.clientX - drag.offsetX), maxX);
-      const nextY = Math.min(Math.max(8, e.clientY - drag.offsetY), maxY);
-      setAlertPos({ x: nextX, y: nextY });
-    };
-    const handleUp = (e: PointerEvent) => {
-      if (dragStateRef.current?.pointerId === e.pointerId) {
-        dragStateRef.current = null;
-      }
-    };
-    window.addEventListener('pointermove', handleMove);
-    window.addEventListener('pointerup', handleUp);
-    window.addEventListener('pointercancel', handleUp);
-    return () => {
-      window.removeEventListener('pointermove', handleMove);
-      window.removeEventListener('pointerup', handleUp);
-      window.removeEventListener('pointercancel', handleUp);
-    };
-  }, []);
-
-  const handleAlertDragStart = (e: React.PointerEvent<HTMLDivElement>) => {
-    if ((e.target as HTMLElement).closest('button, a')) return;
-    const pane = alertPaneRef.current;
-    if (!pane) return;
-    const rect = pane.getBoundingClientRect();
-    dragStateRef.current = {
-      pointerId: e.pointerId,
-      offsetX: e.clientX - rect.left,
-      offsetY: e.clientY - rect.top,
-    };
-    if (!alertPos) {
-      setAlertPos({ x: rect.left, y: rect.top });
-    }
-  };
-
   // Active tab index inside the single unnamed transit pane (Cab / Bus / Train / Flight)
   const [activeTransitIndex, setActiveTransitIndex] = useState(0);
 
   const [starredStays, setStarredStays] = useState<Record<string, boolean>>({});
   const [selectedStay, setSelectedStay] = useState<TripStayOption | null>(null);
 
-  // Independent moving-card toggles for Stays, Tour Navigation, and Explore
+  // Independent moving-card toggles for Stays, Itinerary, and Explore
   const [activeStayTab, setActiveStayTab] = useState<StayTierKey>('within');
   const [planMotionPlaying, setPlanMotionPlaying] = useState(true);
   const [explorePlaying, setExplorePlaying] = useState(true);
+  const [showTimelineModal, setShowTimelineModal] = useState(false);
+
+  useEffect(() => {
+    if (!showTimelineModal) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowTimelineModal(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showTimelineModal]);
 
   const [activePlanIndex, setActivePlanIndex] = useState(0);
+  const alertsSectionRef = useRef<HTMLElement | null>(null);
   const tourSectionRef = useRef<HTMLElement | null>(null);
+  const commuteSectionRef = useRef<HTMLElement | null>(null);
+  const staySectionRef = useRef<HTMLElement | null>(null);
+  const exploreSectionRef = useRef<HTMLElement | null>(null);
+  const resourcesSectionRef = useRef<HTMLElement | null>(null);
+
+  type TripsSectionKey = 'alerts' | 'commute' | 'stay' | 'itinerary' | 'explore' | 'resources';
+  const [openSections, setOpenSections] = useState<Record<TripsSectionKey, boolean>>({
+    alerts: true,
+    commute: true,
+    stay: true,
+    itinerary: true,
+    explore: true,
+    resources: true,
+  });
+
+  const toggleSection = (key: TripsSectionKey) => {
+    setOpenSections((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
+
+  const jumpToSection = (key: TripsSectionKey) => {
+    setOpenSections((prev) => ({ ...prev, [key]: true }));
+    const refMap: Record<TripsSectionKey, React.RefObject<HTMLElement | null>> = {
+      alerts: alertsSectionRef,
+      commute: commuteSectionRef,
+      stay: staySectionRef,
+      itinerary: tourSectionRef,
+      explore: exploreSectionRef,
+      resources: resourcesSectionRef,
+    };
+    window.setTimeout(() => {
+      refMap[key].current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 50);
+  };
+
+  const availableSectionKeys = (
+    [
+      parsed.alerts.length > 0 ? 'alerts' : null,
+      parsed.transit.length > 0 ? 'commute' : null,
+      parsed.stays.length > 0 ? 'stay' : null,
+      parsed.plans.length > 0 ? 'itinerary' : null,
+      parsed.explore.length > 0 ? 'explore' : null,
+      parsed.links.length > 0 || parsed.phones.length > 0 || parsed.blockedLinkCount > 0
+        ? 'resources'
+        : null,
+    ] as Array<TripsSectionKey | null>
+  ).filter((k): k is TripsSectionKey => k !== null);
+
+  const allSectionsOpen = availableSectionKeys.every((k) => openSections[k]);
+  const toggleAllSections = () => {
+    const nextVal = !allSectionsOpen;
+    setOpenSections({
+      alerts: nextVal,
+      commute: nextVal,
+      stay: nextVal,
+      itinerary: nextVal,
+      explore: nextVal,
+      resources: nextVal,
+    });
+  };
 
   const getPlanShortLabel = (plan: TripTourPlan, idx: number): string => {
     const m = plan.name.match(/\bPlan\s+([A-Z])\b/i);
@@ -1293,9 +1312,6 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
       ),
     [parsed.stays, activePlanShortLabel],
   );
-  const safeAlertIdx = parsed.alerts.length > 0 ? alertIndex % parsed.alerts.length : 0;
-  const currentAlert = parsed.alerts[safeAlertIdx];
-
   const toggleStar = (key: string) => {
     setStarredStays((prev) => ({ ...prev, [key]: !prev[key] }));
   };
@@ -1382,7 +1398,7 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
                   key={planLbl}
                   type="button"
                   onClick={() => jumpToPlanLabel(planLbl)}
-                  title={`Jump to ${planLbl} in Tour Navigation`}
+                  title={`Jump to ${planLbl} in Itinerary`}
                   className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold tracking-wide border cursor-pointer transition-transform hover:-translate-y-0.5 ${getPlanStickerClasses(planLbl)}`}
                 >
                   <Compass className="w-2.5 h-2.5 shrink-0" aria-hidden="true" />
@@ -1617,7 +1633,7 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
     <article
       key={`${item.title}-${idx}-${duplicate ? 'dup' : 'orig'}`}
       aria-hidden={duplicate || undefined}
-      className="w-[272px] sm:w-[300px] shrink-0 snap-start rounded-2xl bg-white/76 backdrop-blur-2xl border border-white/85 text-slate-900 p-3 flex flex-col gap-2 shadow-[0_14px_32px_-18px_rgba(15,23,42,0.28),inset_0_1px_0_rgba(255,255,255,0.92)]"
+      className="w-[296px] sm:w-[328px] shrink-0 snap-start rounded-2xl bg-white/76 backdrop-blur-2xl border border-white/85 text-slate-900 p-3 flex flex-col gap-2 shadow-[0_14px_32px_-18px_rgba(15,23,42,0.28),inset_0_1px_0_rgba(255,255,255,0.92)]"
     >
       <div className="flex items-start gap-2.5 min-w-0">
         <PlaceStampThumbnail
@@ -1627,7 +1643,7 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
           gradientClass={exploreGradients[idx % exploreGradients.length]}
         />
         <div className="min-w-0 flex-1 flex flex-col gap-0.5">
-          <h4 className="text-[12.5px] font-bold text-slate-900 leading-tight line-clamp-1">
+          <h4 className="text-[12.5px] font-bold text-slate-900 leading-tight line-clamp-2">
             {item.title}
           </h4>
           {(item.location || item.category) && (
@@ -1636,7 +1652,7 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
             </div>
           )}
           {item.why && (
-            <p className="text-[11px] text-slate-700 leading-snug line-clamp-2 mt-0.5">
+            <p className="text-[11px] text-slate-700 leading-snug line-clamp-3 mt-0.5">
               {item.why}
             </p>
           )}
@@ -1668,166 +1684,194 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
   );
 
   return (
-    <div className="flex flex-col gap-7">
-      {/* Floating Right-Hand Hide / View Alerts Pane (default SHOWN) */}
-      {!showAlerts ? (
-        <button
-          type="button"
-          onClick={() => setShowAlerts(true)}
-          aria-expanded={false}
-          className="fixed top-20 right-0 z-40 inline-flex items-center gap-2 pl-3.5 pr-4 py-2.5 rounded-l-2xl bg-slate-900/92 hover:bg-slate-900 backdrop-blur-xl text-white border border-r-0 border-amber-300/40 shadow-[0_14px_34px_-10px_rgba(15,23,42,0.5)] cursor-pointer transition-colors"
-        >
-          <ShieldAlert className="w-4 h-4 text-amber-400 shrink-0" aria-hidden="true" />
-          <span className="text-xs font-semibold whitespace-nowrap">
-            View Alerts{parsed.alerts.length > 0 ? ` (${parsed.alerts.length})` : ''}
-          </span>
-        </button>
-      ) : (
-        <aside
-          ref={alertPaneRef}
-          aria-label="Alerts, Precautions and Prerequisites"
-          style={
-            alertPos
-              ? { left: `${alertPos.x}px`, top: `${alertPos.y}px` }
-              : { right: '16px', top: '80px' }
-          }
-          className="fixed z-40 w-[min(360px,calc(100vw-2rem))] max-h-[calc(100vh-7rem)] overflow-y-auto rounded-3xl bg-slate-900/90 backdrop-blur-2xl border border-white/18 text-white p-4 sm:p-5 shadow-[0_28px_64px_-20px_rgba(15,23,42,0.62),inset_0_1px_0_rgba(255,255,255,0.16)] flex flex-col gap-3.5"
-        >
-          <div
-            onPointerDown={handleAlertDragStart}
-            title="Drag to move anywhere on screen"
-            className="flex items-start justify-between gap-2.5 cursor-grab active:cursor-grabbing select-none touch-none"
+    <div className="flex flex-col gap-6 w-full">
+      {/* Quick Section Jump Bar + Expand/Collapse All */}
+      {availableSectionKeys.length > 1 && (
+        <div className="glass-subpanel rounded-2xl px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {availableSectionKeys.map((key) => {
+              const labelMap: Record<TripsSectionKey, string> = {
+                alerts: `Alerts & Prerequisites (${parsed.alerts.length})`,
+                commute: 'Commute',
+                stay: 'Stay',
+                itinerary: 'Itinerary',
+                explore: `Explore (${parsed.explore.length})`,
+                resources: 'Links & Contacts',
+              };
+              const isOpen = openSections[key];
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => jumpToSection(key)}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                    isOpen
+                      ? 'bg-white/90 hover:bg-white text-slate-900 border border-slate-200/80'
+                      : 'bg-slate-200/60 hover:bg-white/80 text-slate-600 border border-transparent'
+                  }`}
+                >
+                  <span>{labelMap[key]}</span>
+                </button>
+              );
+            })}
+          </div>
+          <button
+            type="button"
+            onClick={toggleAllSections}
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-[11px] font-bold text-teal-900 hover:bg-white/80 cursor-pointer whitespace-nowrap"
           >
-            <div className="flex items-start gap-2">
-              <div className="flex flex-col items-center gap-0.5 pt-0.5 shrink-0">
-                <GripHorizontal className="w-3.5 h-3.5 text-white/45" aria-hidden="true" />
-                <ShieldAlert className="w-4 h-4 text-amber-400" aria-hidden="true" />
-              </div>
-              <div>
-                <h3 className="text-sm font-bold text-white leading-snug">
+            {allSectionsOpen ? (
+              <>
+                <ChevronUp className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Collapse all</span>
+              </>
+            ) : (
+              <>
+                <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Expand all</span>
+              </>
+            )}
+          </button>
+        </div>
+      )}
+
+      {/* Alerts & Prerequisites — FULL WIDTH, all items visible at once (no next/prev carousel) */}
+      {parsed.alerts.length > 0 && (
+        <section
+          ref={alertsSectionRef}
+          aria-label="Alerts, Precautions and Prerequisites"
+          className="w-full rounded-3xl bg-slate-900/92 backdrop-blur-2xl border border-white/15 text-white p-4 sm:p-5 shadow-[0_22px_52px_-24px_rgba(15,23,42,0.58),inset_0_1px_0_rgba(255,255,255,0.12)] flex flex-col gap-3.5 scroll-mt-20"
+        >
+          <button
+            type="button"
+            aria-expanded={openSections.alerts}
+            onClick={() => toggleSection('alerts')}
+            className="w-full flex items-center justify-between gap-3 text-left cursor-pointer"
+          >
+            <div className="flex items-start gap-2.5 min-w-0">
+              <ShieldAlert className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" aria-hidden="true" />
+              <div className="min-w-0">
+                <h3 className="text-base font-bold text-white leading-snug">
                   Alerts &amp; Prerequisites
                 </h3>
-                <p className="text-[11px] text-white/65 mt-0.5">
-                  {parsed.alerts.length > 0
-                    ? `${parsed.alerts.length} flagged · drag to move`
-                    : 'Drag to move · verify passes before travel'}
+                <p className="text-xs text-white/70 truncate">
+                  {parsed.alerts.length} item{parsed.alerts.length === 1 ? '' : 's'} shown in full
+                  {!openSections.alerts
+                    ? ` · ${parsed.alerts.map((a) => a.title).slice(0, 2).join(' · ')}`
+                    : ' · review all checks & passes before travel'}
                 </p>
               </div>
             </div>
-            <button
-              type="button"
-              onClick={() => setShowAlerts(false)}
-              aria-label="Hide alerts pane"
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/10 hover:bg-white/20 border border-white/15 text-[11px] font-semibold text-white cursor-pointer shrink-0"
-            >
-              <span>Hide</span>
-              <X className="w-3 h-3" aria-hidden="true" />
-            </button>
-          </div>
-
-          {currentAlert && (
-            <div className="flex flex-col gap-3">
-              <div className="rounded-2xl bg-slate-950/55 border border-white/14 p-3.5 flex flex-col gap-2">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5">
-                    <span
-                      className={`w-2 h-2 rounded-full shrink-0 ${getAlertTone(currentAlert.category).dot}`}
-                      aria-hidden="true"
-                    />
-                    <span
-                      className={`text-[11px] font-bold ${getAlertTone(currentAlert.category).badge}`}
-                    >
-                      {currentAlert.category}
-                    </span>
-                  </div>
-                  <span className="text-[11px] font-mono font-semibold tabular-nums text-amber-300">
-                    {currentAlert.window}
-                  </span>
-                </div>
-
-                <h4 className="text-xs font-bold text-white leading-snug">{currentAlert.title}</h4>
-                <p className="text-[11.5px] text-white/82 leading-relaxed">{currentAlert.detail}</p>
-
-                {currentAlert.link && (
-                  <a
-                    href={currentAlert.link.href}
-                    target="_blank"
-                    rel="noopener noreferrer nofollow"
-                    className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-teal-300 hover:text-teal-100 underline underline-offset-2 pt-0.5"
-                  >
-                    {currentAlert.link.official ? (
-                      <ShieldCheck className="w-3 h-3 text-emerald-300 shrink-0" aria-hidden="true" />
-                    ) : (
-                      <ExternalLink className="w-3 h-3 shrink-0" aria-hidden="true" />
-                    )}
-                    <span className="truncate">{currentAlert.link.label}</span>
-                  </a>
-                )}
-              </div>
-
-              {parsed.alerts.length > 1 && (
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5">
-                    {parsed.alerts.map((al, idx) => (
-                      <button
-                        key={`${al.title}-${idx}`}
-                        type="button"
-                        aria-label={`View alert ${idx + 1}: ${al.title}`}
-                        onClick={() => setAlertIndex(idx)}
-                        className={`h-1.5 rounded-full transition-all cursor-pointer ${
-                          idx === safeAlertIdx
-                            ? 'w-5 bg-amber-300'
-                            : 'w-1.5 bg-white/30 hover:bg-white/55'
-                        }`}
-                      />
-                    ))}
-                  </div>
-                  <div className="flex items-center gap-1">
-                    <button
-                      type="button"
-                      aria-label="Previous alert"
-                      onClick={() =>
-                        setAlertIndex(
-                          (prev) => (prev - 1 + parsed.alerts.length) % parsed.alerts.length,
-                        )
-                      }
-                      className="w-7 h-7 rounded-full bg-white/10 hover:bg-white/20 border border-white/15 flex items-center justify-center text-white cursor-pointer"
-                    >
-                      <ChevronLeft className="w-3.5 h-3.5" aria-hidden="true" />
-                    </button>
-                    <button
-                      type="button"
-                      aria-label="Next alert"
-                      onClick={() =>
-                        setAlertIndex((prev) => (prev + 1) % parsed.alerts.length)
-                      }
-                      className="w-7 h-7 rounded-full bg-white/10 hover:bg-white/20 border border-white/15 flex items-center justify-center text-white cursor-pointer"
-                    >
-                      <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
-                    </button>
-                  </div>
-                </div>
+            <span className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 border border-white/15 flex items-center justify-center text-white shrink-0">
+              {openSections.alerts ? (
+                <ChevronUp className="w-4 h-4" aria-hidden="true" />
+              ) : (
+                <ChevronDown className="w-4 h-4" aria-hidden="true" />
               )}
+            </span>
+          </button>
+
+          {openSections.alerts && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3 w-full">
+              {parsed.alerts.map((alert, idx) => {
+                const tone = getAlertTone(alert.category);
+                return (
+                  <article
+                    key={`${alert.title}-${idx}`}
+                    className="rounded-2xl bg-slate-950/60 border border-white/12 p-3.5 flex flex-col gap-2 h-full"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span
+                          className={`w-2 h-2 rounded-full shrink-0 ${tone.dot}`}
+                          aria-hidden="true"
+                        />
+                        <span className={`text-[11px] font-bold truncate ${tone.badge}`}>
+                          {alert.category}
+                        </span>
+                      </div>
+                      {alert.window && (
+                        <span className="text-[10.5px] font-mono font-semibold tabular-nums text-amber-300 shrink-0">
+                          {alert.window}
+                        </span>
+                      )}
+                    </div>
+
+                    <h4 className="text-xs font-bold text-white leading-snug">{alert.title}</h4>
+                    <p className="text-[11.5px] text-white/80 leading-relaxed flex-1">
+                      {alert.detail}
+                    </p>
+
+                    {alert.link && (
+                      <a
+                        href={alert.link.href}
+                        target="_blank"
+                        rel="noopener noreferrer nofollow"
+                        className="mt-auto inline-flex items-center gap-1.5 text-[11px] font-semibold text-teal-300 hover:text-teal-100 underline underline-offset-2 pt-1"
+                      >
+                        {alert.link.official ? (
+                          <ShieldCheck
+                            className="w-3 h-3 text-emerald-300 shrink-0"
+                            aria-hidden="true"
+                          />
+                        ) : (
+                          <ExternalLink className="w-3 h-3 shrink-0" aria-hidden="true" />
+                        )}
+                        <span className="truncate">{alert.link.label}</span>
+                      </a>
+                    )}
+                  </article>
+                );
+              })}
             </div>
           )}
-        </aside>
+        </section>
       )}
 
-      {/* Unnamed single glassy tabbed pane (Cab / Bus / Train / Flight) with FULL outbound & return details */}
+      {/* Commute section (Cab / Bus / Train / Flight) — collapsible */}
       {parsed.transit.length > 0 && (() => {
         const safeIdx = Math.min(activeTransitIndex, parsed.transit.length - 1);
         const activeTr = parsed.transit[safeIdx] || parsed.transit[0];
         const visual = getTransitVisual(activeTr.modeKey);
+        const topPickMode = parsed.transit.find((t) => t.topPick)?.modeLabel;
+        const isCommuteOpen = openSections.commute;
 
         return (
-          <section className="glass-panel rounded-3xl p-4 sm:p-5 flex flex-col gap-4">
-            {/* Mode tabs row + booking link on the right */}
-            <div className="flex flex-wrap items-center justify-between gap-2.5">
-              <div
-                role="tablist"
-                aria-label="Travel mode options"
-                className="inline-flex flex-wrap items-center gap-1 p-1 rounded-2xl glass-subpanel"
-              >
+          <section
+            ref={commuteSectionRef}
+            className="glass-panel rounded-3xl p-4 sm:p-5 flex flex-col gap-4 scroll-mt-20"
+          >
+            <button
+              type="button"
+              aria-expanded={isCommuteOpen}
+              onClick={() => toggleSection('commute')}
+              className="w-full flex items-center justify-between gap-3 text-left cursor-pointer"
+            >
+              <div className="min-w-0">
+                <h3 className="text-base font-bold text-slate-900">Commute</h3>
+                <p className="text-xs text-slate-600 truncate">
+                  {parsed.transit.length} travel mode{parsed.transit.length === 1 ? '' : 's'}
+                  {topPickMode ? ` · ${topPickMode} top pick` : ''} · Outbound &amp; Return legs
+                </p>
+              </div>
+              <span className="w-8 h-8 rounded-full bg-white/75 hover:bg-white border border-slate-200/80 flex items-center justify-center text-slate-700 shrink-0">
+                {isCommuteOpen ? (
+                  <ChevronUp className="w-4 h-4" aria-hidden="true" />
+                ) : (
+                  <ChevronDown className="w-4 h-4" aria-hidden="true" />
+                )}
+              </span>
+            </button>
+
+            {isCommuteOpen && (
+              <>
+                {/* Mode tabs row + booking link on the right */}
+                <div className="flex flex-wrap items-center justify-between gap-2.5">
+                  <div
+                    role="tablist"
+                    aria-label="Travel mode options"
+                    className="inline-flex flex-wrap items-center gap-1 p-1 rounded-2xl glass-subpanel"
+                  >
                 {parsed.transit.map((tr, idx) => {
                   const isActive = idx === safeIdx;
                   const tabVisual = getTransitVisual(tr.modeKey);
@@ -1939,10 +1983,12 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
               </div>
             </div>
 
-            {activeTr.detail && (
-              <p className="text-xs text-slate-700 leading-relaxed px-1">
-                {activeTr.detail}
-              </p>
+                {activeTr.detail && (
+                  <p className="text-xs text-slate-700 leading-relaxed px-1">
+                    {activeTr.detail}
+                  </p>
+                )}
+              </>
             )}
           </section>
         );
@@ -1976,206 +2022,313 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
           tabs.find((t) => t.count > 0)?.key ||
           'within';
         const visibleStays = parsed.stays.filter((s) => s.tierKey === effectiveTab);
+        const isStayOpen = openSections.stay;
 
         return (
-          <section className="flex flex-col gap-3.5">
-            <div className="flex flex-wrap items-center justify-between gap-2.5">
-              <div
-                role="tablist"
-                aria-label="Stay budget tiers"
-                className="inline-flex flex-wrap items-center gap-1 p-1 rounded-2xl glass-subpanel"
-              >
-                {tabs.map((tab) => {
-                  const isActive = effectiveTab === tab.key;
-                  const disabled = tab.count === 0;
-                  return (
-                    <button
-                      key={tab.key}
-                      role="tab"
-                      type="button"
-                      disabled={disabled}
-                      aria-selected={isActive}
-                      onClick={() => setActiveStayTab(tab.key)}
-                      className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-all whitespace-nowrap ${
-                        isActive
-                          ? 'bg-slate-900 text-white shadow-[0_8px_18px_-8px_rgba(15,23,42,0.55)] cursor-pointer'
-                          : disabled
-                            ? 'text-slate-400 opacity-55 cursor-not-allowed'
-                            : 'text-slate-700 hover:text-slate-950 hover:bg-white/75 cursor-pointer'
-                      }`}
-                    >
-                      <span>{tab.label}</span>
-                      <span
-                        className={`text-[10px] font-semibold ${
-                          isActive ? 'text-white/75' : 'text-slate-500'
-                        }`}
-                      >
-                        ({tab.count})
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-
-              <span className="text-[11px] font-medium text-slate-600">
-                {tabs.find((t) => t.key === effectiveTab)?.hint} · approx rates, check live before booking
-              </span>
-            </div>
-
-            <div
-              className={`grid grid-cols-1 gap-4 ${
-                visibleStays.length >= 3
-                  ? 'md:grid-cols-2 lg:grid-cols-3'
-                  : visibleStays.length === 2
-                    ? 'md:grid-cols-2'
-                    : ''
-              }`}
+          <section
+            ref={staySectionRef}
+            className="glass-panel rounded-3xl p-4 sm:p-5 flex flex-col gap-3.5 scroll-mt-20"
+          >
+            <button
+              type="button"
+              aria-expanded={isStayOpen}
+              onClick={() => toggleSection('stay')}
+              className="w-full flex items-center justify-between gap-3 text-left cursor-pointer"
             >
-              {visibleStays.map((stay, idx) => renderStayCard(stay, idx, false))}
-            </div>
+              <div className="min-w-0">
+                <h3 className="text-base font-bold text-slate-900">Stay</h3>
+                <p className="text-xs text-slate-600 truncate">
+                  {parsed.stays.length} option{parsed.stays.length === 1 ? '' : 's'} · Below Budget, On Par &amp; Little More (+10–30% max)
+                </p>
+              </div>
+              <span className="w-8 h-8 rounded-full bg-white/75 hover:bg-white border border-slate-200/80 flex items-center justify-center text-slate-700 shrink-0">
+                {isStayOpen ? (
+                  <ChevronUp className="w-4 h-4" aria-hidden="true" />
+                ) : (
+                  <ChevronDown className="w-4 h-4" aria-hidden="true" />
+                )}
+              </span>
+            </button>
+
+            {isStayOpen && (
+              <>
+                <div className="flex flex-wrap items-center justify-between gap-2.5">
+                  <div
+                    role="tablist"
+                    aria-label="Stay budget tiers"
+                    className="inline-flex flex-wrap items-center gap-1 p-1 rounded-2xl glass-subpanel"
+                  >
+                    {tabs.map((tab) => {
+                      const isActive = effectiveTab === tab.key;
+                      const disabled = tab.count === 0;
+                      return (
+                        <button
+                          key={tab.key}
+                          role="tab"
+                          type="button"
+                          disabled={disabled}
+                          aria-selected={isActive}
+                          onClick={() => setActiveStayTab(tab.key)}
+                          className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-all whitespace-nowrap ${
+                            isActive
+                              ? 'bg-slate-900 text-white shadow-[0_8px_18px_-8px_rgba(15,23,42,0.55)] cursor-pointer'
+                              : disabled
+                                ? 'text-slate-400 opacity-55 cursor-not-allowed'
+                                : 'text-slate-700 hover:text-slate-950 hover:bg-white/75 cursor-pointer'
+                          }`}
+                        >
+                          <span>{tab.label}</span>
+                          <span
+                            className={`text-[10px] font-semibold ${
+                              isActive ? 'text-white/75' : 'text-slate-500'
+                            }`}
+                          >
+                            ({tab.count})
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <span className="text-[11px] font-medium text-slate-600">
+                    {tabs.find((t) => t.key === effectiveTab)?.hint} · approx rates, check live before booking
+                  </span>
+                </div>
+
+                <div
+                  className={`grid grid-cols-1 gap-4 ${
+                    visibleStays.length >= 3
+                      ? 'md:grid-cols-2 lg:grid-cols-3'
+                      : visibleStays.length === 2
+                        ? 'md:grid-cols-2'
+                        : ''
+                  }`}
+                >
+                  {visibleStays.map((stay, idx) => renderStayCard(stay, idx, false))}
+                </div>
+              </>
+            )}
           </section>
         );
       })()}
 
-      {/* Tour Navigation (MOVING weather + time-of-day 3D translucent cards) */}
+      {/* Itinerary (MOVING weather + time-of-day 3D translucent cards) — collapsible */}
       {parsed.plans.length > 0 && activePlan && (
-        <section ref={tourSectionRef} className="flex flex-col gap-3 scroll-mt-20">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-col gap-1">
-              <h3 className="text-base font-bold text-slate-900">Tour Navigation</h3>
-              <p className="text-xs text-slate-600">
-                Card glow reflects time of day &amp; weather · hover any stop to pause
+        <section
+          ref={tourSectionRef}
+          className="glass-panel rounded-3xl p-4 sm:p-5 flex flex-col gap-3 scroll-mt-20"
+        >
+          <button
+            type="button"
+            aria-expanded={openSections.itinerary}
+            onClick={() => toggleSection('itinerary')}
+            className="w-full flex items-center justify-between gap-3 text-left cursor-pointer"
+          >
+            <div className="min-w-0">
+              <h3 className="text-base font-bold text-slate-900">Itinerary</h3>
+              <p className="text-xs text-slate-600 truncate">
+                {parsed.plans.length} plan{parsed.plans.length === 1 ? '' : 's'} · {activePlan.stops.length} stop
+                {activePlan.stops.length === 1 ? '' : 's'} in {activePlanShortLabel} · Card glow reflects time of day &amp; weather
               </p>
-              {staysMatchingActivePlan.length > 0 && (
-                <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
-                  <span className="text-[11px] font-semibold text-slate-700">
-                    Stays near {activePlanShortLabel}:
-                  </span>
-                  {staysMatchingActivePlan.map((st, sIdx) => (
-                    <button
-                      key={`${st.name}-${sIdx}`}
-                      type="button"
-                      onClick={() => setSelectedStay(st)}
-                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/75 hover:bg-white border border-white/90 text-[10.5px] font-semibold text-slate-800 cursor-pointer transition-colors"
-                    >
-                      <MapPin className="w-2.5 h-2.5 text-teal-700 shrink-0" aria-hidden="true" />
-                      <span className="max-w-[160px] truncate">{st.name}</span>
-                    </button>
-                  ))}
-                </div>
-              )}
             </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              {parsed.plans.length > 1 && (
-                <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-white/65 border border-white/80">
-                  {parsed.plans.map((pl, idx) => (
-                    <button
-                      key={pl.id}
-                      type="button"
-                      aria-pressed={activePlanIndex === idx}
-                      onClick={() => setActivePlanIndex(idx)}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap ${
-                        activePlanIndex === idx
-                          ? 'bg-slate-900 text-white'
-                          : 'text-slate-700 hover:text-slate-950'
-                      }`}
-                    >
-                      {pl.name}
-                    </button>
-                  ))}
-                </div>
+            <span className="w-8 h-8 rounded-full bg-white/75 hover:bg-white border border-slate-200/80 flex items-center justify-center text-slate-700 shrink-0">
+              {openSections.itinerary ? (
+                <ChevronUp className="w-4 h-4" aria-hidden="true" />
+              ) : (
+                <ChevronDown className="w-4 h-4" aria-hidden="true" />
               )}
+            </span>
+          </button>
 
-              <button
-                type="button"
-                onClick={() => setPlanMotionPlaying((prev) => !prev)}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/70 hover:bg-white border border-white/85 text-xs font-semibold text-slate-800 cursor-pointer whitespace-nowrap"
-              >
-                {planMotionPlaying ? (
-                  <>
-                    <Pause className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>Browse</span>
-                  </>
-                ) : (
-                  <>
-                    <Play className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>Auto-scroll</span>
-                  </>
-                )}
-              </button>
-            </div>
-          </div>
+          {openSections.itinerary && (
+            <>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-col gap-1">
+                  {staysMatchingActivePlan.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-[11px] font-semibold text-slate-700">
+                        Stays near {activePlanShortLabel}:
+                      </span>
+                      {staysMatchingActivePlan.map((st, sIdx) => (
+                        <button
+                          key={`${st.name}-${sIdx}`}
+                          type="button"
+                          onClick={() => setSelectedStay(st)}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/75 hover:bg-white border border-white/90 text-[10.5px] font-semibold text-slate-800 cursor-pointer transition-colors"
+                        >
+                          <MapPin className="w-2.5 h-2.5 text-teal-700 shrink-0" aria-hidden="true" />
+                          <span className="max-w-[160px] truncate">{st.name}</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
 
-          <MovingCardStrip
-            playing={planMotionPlaying}
-            direction="left"
-            itemCount={activePlan.stops.length}
-            ariaLabel="Tour Navigation"
-            renderItems={(duplicate) =>
-              activePlan.stops.map((stop, idx) =>
-                renderStopCard(stop, `${activePlan.id}-${duplicate ? 'dup' : 'orig'}-${idx}`, duplicate),
-              )
-            }
-          />
+                <div className="flex flex-wrap items-center gap-2">
+                  {parsed.plans.length > 1 && (
+                    <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-white/65 border border-white/80">
+                      {parsed.plans.map((pl, idx) => (
+                        <button
+                          key={pl.id}
+                          type="button"
+                          aria-pressed={activePlanIndex === idx}
+                          onClick={() => setActivePlanIndex(idx)}
+                          className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap ${
+                            activePlanIndex === idx
+                              ? 'bg-slate-900 text-white'
+                              : 'text-slate-700 hover:text-slate-950'
+                          }`}
+                        >
+                          {pl.name}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => setPlanMotionPlaying((prev) => !prev)}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/70 hover:bg-white border border-white/85 text-xs font-semibold text-slate-800 cursor-pointer whitespace-nowrap"
+                  >
+                    {planMotionPlaying ? (
+                      <>
+                        <Pause className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>Browse</span>
+                      </>
+                    ) : (
+                      <>
+                        <Play className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>Auto-scroll</span>
+                      </>
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setShowTimelineModal(true)}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-900 hover:bg-teal-800 text-white text-xs font-semibold cursor-pointer whitespace-nowrap transition-colors shadow-[0_8px_18px_-10px_rgba(15,23,42,0.55)]"
+                  >
+                    <GitCommitHorizontal className="w-3.5 h-3.5 text-teal-300 shrink-0" aria-hidden="true" />
+                    <span>Timeline View</span>
+                  </button>
+                </div>
+              </div>
+
+              <MovingCardStrip
+                playing={planMotionPlaying}
+                direction="left"
+                itemCount={activePlan.stops.length}
+                ariaLabel="Itinerary"
+                renderItems={(duplicate) =>
+                  activePlan.stops.map((stop, idx) =>
+                    renderStopCard(stop, `${activePlan.id}-${duplicate ? 'dup' : 'orig'}-${idx}`, duplicate),
+                  )
+                }
+              />
+            </>
+          )}
         </section>
       )}
 
-      {/* What to Explore (MOVING compact stamp-thumbnail cards) */}
+      {/* What to Explore (MOVING compact stamp-thumbnail cards) — collapsible */}
       {parsed.explore.length > 0 && (
-        <section className="flex flex-col gap-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
+        <section
+          ref={exploreSectionRef}
+          className="glass-panel rounded-3xl p-4 sm:p-5 flex flex-col gap-3 scroll-mt-20"
+        >
+          <button
+            type="button"
+            aria-expanded={openSections.explore}
+            onClick={() => toggleSection('explore')}
+            className="w-full flex items-center justify-between gap-3 text-left cursor-pointer"
+          >
+            <div className="min-w-0">
               <h3 className="text-base font-bold text-slate-900">What to Explore</h3>
-              <p className="text-xs text-slate-600">
+              <p className="text-xs text-slate-600 truncate">
                 {parsed.explore.length} must-do pick{parsed.explore.length === 1 ? '' : 's'} · hover to pause
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => setExplorePlaying((prev) => !prev)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl glass-subpanel hover:bg-white/90 text-xs font-semibold text-slate-800 cursor-pointer whitespace-nowrap"
-            >
-              {explorePlaying ? (
-                <>
-                  <Pause className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>Browse</span>
-                </>
+            <span className="w-8 h-8 rounded-full bg-white/75 hover:bg-white border border-slate-200/80 flex items-center justify-center text-slate-700 shrink-0">
+              {openSections.explore ? (
+                <ChevronUp className="w-4 h-4" aria-hidden="true" />
               ) : (
-                <>
-                  <Play className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>Auto-scroll</span>
-                </>
+                <ChevronDown className="w-4 h-4" aria-hidden="true" />
               )}
-            </button>
-          </div>
+            </span>
+          </button>
 
-          <MovingCardStrip
-            playing={explorePlaying}
-            direction="right"
-            itemCount={parsed.explore.length}
-            ariaLabel="What to Explore"
-            renderItems={(duplicate) =>
-              parsed.explore.map((item, idx) => renderExploreCard(item, idx, duplicate))
-            }
-          />
+          {openSections.explore && (
+            <>
+              <div className="flex items-center justify-end">
+                <button
+                  type="button"
+                  onClick={() => setExplorePlaying((prev) => !prev)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl glass-subpanel hover:bg-white/90 text-xs font-semibold text-slate-800 cursor-pointer whitespace-nowrap"
+                >
+                  {explorePlaying ? (
+                    <>
+                      <Pause className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Browse</span>
+                    </>
+                  ) : (
+                    <>
+                      <Play className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Auto-scroll</span>
+                    </>
+                  )}
+                </button>
+              </div>
+
+              <MovingCardStrip
+                playing={explorePlaying}
+                direction="right"
+                itemCount={parsed.explore.length}
+                ariaLabel="What to Explore"
+                renderItems={(duplicate) =>
+                  parsed.explore.map((item, idx) => renderExploreCard(item, idx, duplicate))
+                }
+              />
+            </>
+          )}
         </section>
       )}
 
-      {/* Useful Links & Contacts (strictly safe HTTPS links + sanitized phones) */}
+      {/* Useful Links & Contacts (strictly safe HTTPS links + sanitized phones) — collapsible */}
       {(parsed.links.length > 0 || parsed.phones.length > 0 || parsed.blockedLinkCount > 0) && (
-        <section className="glass-panel rounded-2xl p-5 flex flex-col gap-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <Compass className="w-4 h-4 text-teal-800" aria-hidden="true" />
-              <h3 className="text-base font-bold text-slate-900">Useful Links &amp; Contacts</h3>
+        <section
+          ref={resourcesSectionRef}
+          className="glass-panel rounded-2xl p-5 flex flex-col gap-4 scroll-mt-20"
+        >
+          <button
+            type="button"
+            aria-expanded={openSections.resources}
+            onClick={() => toggleSection('resources')}
+            className="w-full flex items-center justify-between gap-3 text-left cursor-pointer"
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <Compass className="w-4 h-4 text-teal-800 shrink-0" aria-hidden="true" />
+              <div className="min-w-0">
+                <h3 className="text-base font-bold text-slate-900">Useful Links &amp; Contacts</h3>
+                <p className="text-xs text-slate-600 truncate">
+                  {parsed.links.length} link{parsed.links.length === 1 ? '' : 's'}
+                  {parsed.phones.length > 0 ? ` · ${parsed.phones.length} phone${parsed.phones.length === 1 ? '' : 's'}` : ''}
+                  {parsed.blockedLinkCount > 0
+                    ? ` · ${parsed.blockedLinkCount} untrusted blocked`
+                    : ''}
+                </p>
+              </div>
             </div>
-            {parsed.blockedLinkCount > 0 && (
-              <span className="text-[11px] font-medium text-slate-500">
-                {parsed.blockedLinkCount} untrusted link{parsed.blockedLinkCount === 1 ? '' : 's'} blocked
-              </span>
-            )}
-          </div>
+            <span className="w-8 h-8 rounded-full bg-white/75 hover:bg-white border border-slate-200/80 flex items-center justify-center text-slate-700 shrink-0">
+              {openSections.resources ? (
+                <ChevronUp className="w-4 h-4" aria-hidden="true" />
+              ) : (
+                <ChevronDown className="w-4 h-4" aria-hidden="true" />
+              )}
+            </span>
+          </button>
+
+          {openSections.resources && (
+            <>
 
           {parsed.phones.length > 0 && (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
@@ -2243,6 +2396,8 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
                 </a>
               ))}
             </div>
+          )}
+            </>
           )}
         </section>
       )}
@@ -2388,6 +2543,258 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
           </div>
         </div>
       )}
+
+      {/* Alternating Horizontal Infographic Timeline Modal (excludes break / rest / check-in stops) */}
+      {showTimelineModal && activePlan && (() => {
+        const timelinePalette = [
+          '#5597E2', // Sky Blue
+          '#4AC4A3', // Emerald Teal
+          '#8FCF58', // Fresh Lime
+          '#F8C655', // Warm Amber
+          '#EA575C', // Coral Red
+          '#4C5B71', // Slate Navy
+        ];
+
+        const isBreakOrFillerStop = (stop: TripTimelineStop): boolean => {
+          const loc = stop.location.trim();
+          const combined = `${loc} ${stop.todo}`.toLowerCase();
+          // Bare break/meal/rest location titles (e.g. "Lunch", "Hotel Check-in & Rest", "Tea Break")
+          if (
+            /^(?:quick\s+|short\s+|hotel\s+|resort\s+|overnight\s+|morning\s+|evening\s+|afternoon\s+)?(?:break|rest|lunch|breakfast|dinner|tea|coffee|snack|snacks|freshen[- ]?up|refresh|relax|free\s*time|leisure|sleep|nap|check[- ]?in|check[- ]?out|halt|stopover|pit\s*stop)(?:\s*(?:&|and|\/|-|at|in)\s*(?:rest|break|freshen[- ]?up|refresh|relax|sleep|lunch|dinner|breakfast|tea|coffee|hotel|resort|room|stay))*$/i.test(
+              loc,
+            )
+          ) {
+            return true;
+          }
+          // Explicit break/downtime phrases
+          if (
+            /\b(lunch\s*break|breakfast\s*break|dinner\s*break|tea\s*break|coffee\s*break|bio\s*break|short\s*break|rest\s*break|snack\s*break|refresh(?:ment)?\s*break|comfort\s*break|quick\s*break|freshen\s*up|hotel\s*check[- ]?in|resort\s*check[- ]?in|check[- ]?out\s*(?:&|and)?\s*pack|overnight\s*(?:rest|sleep|stay|halt)|free\s*time|leisure\s*break|buffer\s*time|baggage\s*drop|pit\s*stop|rest\s*at\s*(?:hotel|resort|stay|homestay))\b/i.test(
+              combined,
+            )
+          ) {
+            return true;
+          }
+          return false;
+        };
+
+        const pickTimelineIcon = (stop: TripTimelineStop) => {
+          const text = `${stop.location} ${stop.todo}`.toLowerCase();
+          if (/\b(hill|peak|mountain|valley|viewpoint|falls|waterfall|forest|trek|estate|lake|nature)\b/.test(text)) {
+            return Mountain;
+          }
+          if (/\b(food|cafe|restaurant|dine|dinner|lunch|breakfast|street\s*food|coffee|market|bazaar)\b/.test(text)) {
+            return Utensils;
+          }
+          if (/\b(sunset|dusk|evening)\b/.test(text)) return Sunset;
+          if (/\b(sunrise|dawn|morning)\b/.test(text)) return Sunrise;
+          if (/\b(temple|fort|palace|museum|park|garden|show|safari|boat|entry|ticket)\b/.test(text)) {
+            return Ticket;
+          }
+          if (/\b(beach|river|walk|drive|route|town|road|street)\b/.test(text)) return Compass;
+          return MapPin;
+        };
+
+        const filteredStops = activePlan.stops.filter((s) => !isBreakOrFillerStop(s));
+        const timelineStops = filteredStops.length > 0 ? filteredStops : activePlan.stops;
+        const hiddenBreakCount = activePlan.stops.length - timelineStops.length;
+
+        return (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-slate-950/60 backdrop-blur-md"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setShowTimelineModal(false);
+            }}
+          >
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="trip-timeline-modal-title"
+              className="w-full max-w-6xl max-h-[92vh] rounded-3xl bg-white shadow-[0_32px_90px_-24px_rgba(15,23,42,0.6)] border border-slate-200/80 overflow-hidden flex flex-col"
+            >
+              {/* Crisp Header matching the infographic aesthetic */}
+              <div className="px-5 sm:px-8 pt-5 sm:pt-6 pb-4 border-b border-slate-100 flex flex-wrap items-start justify-between gap-3">
+                <div className="flex flex-col gap-1">
+                  <h3
+                    id="trip-timeline-modal-title"
+                    className="text-xl sm:text-2xl font-extrabold tracking-tight text-slate-900"
+                  >
+                    Timeline View
+                  </h3>
+                  <p className="text-xs sm:text-sm text-slate-500 font-medium">
+                    {activePlan.name} · {timelineStops.length} place
+                    {timelineStops.length === 1 ? '' : 's'} to visit
+                    {hiddenBreakCount > 0
+                      ? ` · ${hiddenBreakCount} break${hiddenBreakCount === 1 ? '' : 's'} hidden`
+                      : ''}
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  {parsed.plans.length > 1 && (
+                    <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-slate-100 border border-slate-200/80">
+                      {parsed.plans.map((pl, idx) => (
+                        <button
+                          key={pl.id}
+                          type="button"
+                          onClick={() => setActivePlanIndex(idx)}
+                          className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer transition-colors whitespace-nowrap ${
+                            activePlanIndex === idx
+                              ? 'bg-slate-900 text-white'
+                              : 'text-slate-600 hover:text-slate-950'
+                          }`}
+                        >
+                          {getPlanShortLabel(pl, idx)}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  <button
+                    type="button"
+                    aria-label="Close Timeline View"
+                    onClick={() => setShowTimelineModal(false)}
+                    className="w-9 h-9 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center justify-center cursor-pointer transition-colors"
+                  >
+                    <X className="w-4 h-4" aria-hidden="true" />
+                  </button>
+                </div>
+              </div>
+
+              {/* Scrollable Alternating Horizontal Infographic */}
+              <div className="flex-1 overflow-x-auto overflow-y-auto px-6 sm:px-10 py-6 sm:py-10 bg-white">
+                <div className="flex items-center w-max mx-auto">
+                  {/* Left neutral end-cap */}
+                  <div
+                    aria-hidden="true"
+                    className="w-7 sm:w-10 h-11 bg-slate-200/85 shrink-0 rounded-l-md"
+                  />
+
+                  {timelineStops.map((stop, idx) => {
+                    const color = timelinePalette[idx % timelinePalette.length];
+                    const isEven = idx % 2 === 0;
+                    const Icon = pickTimelineIcon(stop);
+                    const labelTop = stop.day || `Stop ${idx + 1}`;
+                    const timeSub = stop.time ? ` · ${stop.time}` : '';
+                    const href =
+                      stop.link?.href ||
+                      `https://www.google.com/search?q=${encodeURIComponent(stop.location)}`;
+
+                    const iconNode = (
+                      <a
+                        href={href}
+                        target="_blank"
+                        rel="noopener noreferrer nofollow"
+                        title={`Explore ${stop.location}`}
+                        style={{ backgroundColor: color }}
+                        className="w-16 h-16 sm:w-[70px] sm:h-[70px] rounded-full flex items-center justify-center text-white shadow-[0_10px_24px_-10px_rgba(15,23,42,0.35)] hover:scale-105 transition-transform shrink-0"
+                      >
+                        <Icon className="w-7 h-7 stroke-[1.75]" aria-hidden="true" />
+                      </a>
+                    );
+
+                    const textBlock = (
+                      <div className="flex flex-col items-center text-center px-3 max-w-[205px]">
+                        <div
+                          style={{ color }}
+                          className="text-sm sm:text-base font-extrabold leading-tight tracking-tight"
+                        >
+                          {labelTop}
+                          {timeSub && (
+                            <span className="block text-[11px] font-bold opacity-85 mt-0.5 tabular-nums">
+                              {stop.time}
+                            </span>
+                          )}
+                        </div>
+                        <a
+                          href={href}
+                          target="_blank"
+                          rel="noopener noreferrer nofollow"
+                          className="text-xs font-extrabold text-slate-900 hover:underline leading-snug mt-1.5 line-clamp-2"
+                        >
+                          {stop.location}
+                        </a>
+                        {stop.todo && (
+                          <p className="text-[11px] text-slate-500 leading-snug mt-1 line-clamp-3">
+                            {stop.todo}
+                          </p>
+                        )}
+                      </div>
+                    );
+
+                    return (
+                      <div
+                        key={`${stop.location}-${idx}`}
+                        className="w-[195px] sm:w-[215px] shrink-0 flex flex-col items-center"
+                      >
+                        {/* Top Zone */}
+                        <div className="h-[168px] sm:h-[180px] w-full flex flex-col items-center justify-end">
+                          {isEven ? (
+                            <>
+                              {iconNode}
+                              <div
+                                aria-hidden="true"
+                                style={{ backgroundColor: color }}
+                                className="w-[3px] h-10 sm:h-12"
+                              />
+                            </>
+                          ) : (
+                            <div className="pb-4 sm:pb-5">{textBlock}</div>
+                          )}
+                        </div>
+
+                        {/* Horizontal Colored Bar Segment + White Node Dot */}
+                        <div
+                          style={{ backgroundColor: color }}
+                          className="w-full h-11 flex items-center justify-center relative"
+                        >
+                          <a
+                            href={href}
+                            target="_blank"
+                            rel="noopener noreferrer nofollow"
+                            aria-label={`${stop.location}${stop.time ? ` at ${stop.time}` : ''}`}
+                            className="w-3.5 h-3.5 rounded-full bg-white shadow-[0_1px_4px_rgba(15,23,42,0.22)] hover:scale-125 transition-transform"
+                          />
+                        </div>
+
+                        {/* Bottom Zone */}
+                        <div className="h-[168px] sm:h-[180px] w-full flex flex-col items-center justify-start">
+                          {isEven ? (
+                            <div className="pt-4 sm:pt-5">{textBlock}</div>
+                          ) : (
+                            <>
+                              <div
+                                aria-hidden="true"
+                                style={{ backgroundColor: color }}
+                                className="w-[3px] h-10 sm:h-12"
+                              />
+                              {iconNode}
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+
+                  {/* Right neutral end-cap */}
+                  <div
+                    aria-hidden="true"
+                    className="w-7 sm:w-10 h-11 bg-slate-200/85 shrink-0 rounded-r-md"
+                  />
+                </div>
+              </div>
+
+              {/* Subtle Footer Hint */}
+              <div className="px-5 sm:px-8 py-3 border-t border-slate-100 bg-slate-50/70 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
+                <span>
+                  Click any stop icon or place name to open details &amp; Google Search.
+                </span>
+                <span className="font-semibold text-slate-600">
+                  Scroll horizontally to view full route →
+                </span>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 };

@@ -52,7 +52,7 @@ export function LifeProjectNarrativeBuilder({
   const [showPromptPreview, setShowPromptPreview] = useState(false);
   const [copiedPrompt, setCopiedPrompt] = useState(false);
   const [resolvedVersion, setResolvedVersion] = useState<string>(
-    activePromptVersion || (templateId === 'shopping' ? 'v3' : templateId === 'trips' ? 'v2' : 'v1'),
+    activePromptVersion || (templateId === 'shopping' ? 'v3' : templateId === 'trips' ? 'v3' : 'v1'),
   );
   const [fileTemplateOverride, setFileTemplateOverride] = useState<{
     version: string;

@@ -52,8 +52,8 @@
       "id": "trips",
       "label": "Trips",
       "category": "Travel Planning",
-      "defaultVersion": "v2",
-      "latestVersion": "v2",
+      "defaultVersion": "v3",
+      "latestVersion": "v3",
       "versions": [
         {
           "version": "v1",
@@ -68,6 +68,13 @@
           "createdAt": "2026-12-21",
           "changelog": "Adds stay vibe/amenity & skip preferences, strict +10–30% max cap for Little More, 3-tab stay comparison (Below / On Par / Little More) with up to 3 stays per tab, and guaranteed booking/search links.",
           "file": "trips/v2.md"
+        },
+        {
+          "version": "v3",
+          "name": "Signature Explore & Full Alerts Blueprint",
+          "createdAt": "2026-12-21",
+          "changelog": "Adds customizable Explore vibe chips & comma-separated ideas, requests 6–10 destination-signature experiences (e.g. night party cruises, floating casinos, pure veg dining, heritage forts, water sports), and pairs with full-width Alerts & Prerequisites.",
+          "file": "trips/v3.md"
         }
       ]
     },

@@ -94,7 +94,7 @@ export function resolveActivePromptVersion(
   }
   if (section?.defaultVersion) return section.defaultVersion;
   if (sectionId === 'shopping') return 'v3';
-  if (sectionId === 'trips') return 'v2';
+  if (sectionId === 'trips') return 'v3';
   return 'v1';
 }
 
