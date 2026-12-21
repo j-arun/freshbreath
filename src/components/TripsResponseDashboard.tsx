@@ -1938,7 +1938,7 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
       <div
         key={stayKey}
         style={{ background: style.bg }}
-        className={`w-full rounded-3xl backdrop-blur-2xl border text-slate-900 p-5 flex flex-col gap-3 relative overflow-hidden shadow-[0_22px_48px_-22px_rgba(15,23,42,0.28),inset_0_1px_0_rgba(255,255,255,0.92)] transition-shadow ${
+        className={`w-full rounded-2xl backdrop-blur-2xl border text-slate-900 p-3.5 flex flex-col gap-2 relative overflow-hidden shadow-[0_16px_34px_-20px_rgba(15,23,42,0.26),inset_0_1px_0_rgba(255,255,255,0.92)] transition-shadow ${
           isStarred
             ? 'border-amber-500 ring-2 ring-amber-400/70'
             : style.border
@@ -1946,17 +1946,17 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
       >
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-x-0 top-0 h-14 bg-gradient-to-b from-white/55 to-transparent"
+          className="pointer-events-none absolute inset-x-0 top-0 h-10 bg-gradient-to-b from-white/55 to-transparent"
         />
 
-        <div className="flex items-start justify-between gap-2.5 relative z-10">
+        <div className="flex items-start justify-between gap-2 relative z-10">
           <div className="min-w-0">
-            <h4 className="text-[15px] font-bold leading-snug text-slate-950 line-clamp-2">
+            <h4 className="text-[13.5px] font-bold leading-snug text-slate-950 line-clamp-2">
               {stay.name}
             </h4>
             {(stay.area || stay.rating) && (
-              <div className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-600 mt-0.5 max-w-full">
-                <MapPin className="w-3 h-3 text-teal-700 shrink-0" aria-hidden="true" />
+              <div className="inline-flex items-center gap-1 text-[10px] font-medium text-slate-600 mt-0.5 max-w-full">
+                <MapPin className="w-2.5 h-2.5 text-teal-700 shrink-0" aria-hidden="true" />
                 <span className="truncate">
                   {[stay.area, stay.rating].filter(Boolean).join(' · ')}
                 </span>
@@ -2039,22 +2039,22 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
         {/* Crisp glass rate tile (no fragile external image dependency) */}
         <div
           style={{ background: style.glow }}
-          className="rounded-2xl bg-white/55 border border-white/80 p-3.5 flex flex-wrap items-baseline justify-between gap-2 relative z-10 shadow-[inset_0_1px_0_rgba(255,255,255,0.9)]"
+          className="rounded-xl bg-white/55 border border-white/80 px-2.5 py-2 flex flex-wrap items-baseline justify-between gap-1.5 relative z-10 shadow-[inset_0_1px_0_rgba(255,255,255,0.9)]"
         >
           <div>
-            <div className="text-2xl font-extrabold tracking-tight text-slate-950 tabular-nums">
+            <div className="text-lg font-extrabold tracking-tight text-slate-950 tabular-nums leading-tight">
               {stay.priceHero}
             </div>
-            <div className="text-[10.5px] font-semibold text-slate-600">
+            <div className="text-[9.5px] font-semibold text-slate-600">
               approx / night · check live
             </div>
           </div>
-          <span className={`shrink-0 px-2.5 py-1 rounded-full text-[10px] font-bold border ${style.pill}`}>
+          <span className={`shrink-0 px-2 py-0.5 rounded-full text-[9.5px] font-bold border ${style.pill}`}>
             {stay.tierLabel}
           </span>
         </div>
 
-        <p className="text-xs text-slate-700 leading-relaxed relative z-10">
+        <p className="text-[10.5px] text-slate-700 leading-snug relative z-10">
           {stay.summary}
         </p>
 
@@ -2157,13 +2157,13 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
 
         {/* Guaranteed clickable search, phone & booking links */}
         {(quickLinks.length > 0 || phoneHref) && (
-          <div className="mt-auto pt-2.5 border-t border-slate-900/10 flex flex-wrap gap-1.5 relative z-10">
+          <div className="mt-auto pt-2 border-t border-slate-900/10 flex flex-wrap gap-1 relative z-10">
             {phoneHref && stay.contact && (
               <a
                 href={phoneHref}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white/85 hover:bg-white border border-slate-200/85 text-[11px] font-semibold text-emerald-800 transition-colors"
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white/85 hover:bg-white border border-slate-200/85 text-[10px] font-semibold text-emerald-800 transition-colors"
               >
-                <Phone className="w-3 h-3 shrink-0" aria-hidden="true" />
+                <Phone className="w-2.5 h-2.5 shrink-0" aria-hidden="true" />
                 <span>{stay.contact}</span>
               </a>
             )}
@@ -2173,14 +2173,14 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
                 href={ql.href}
                 target="_blank"
                 rel="noopener noreferrer nofollow"
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white/85 hover:bg-white border border-slate-200/85 text-[11px] font-semibold text-teal-900 transition-colors"
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white/85 hover:bg-white border border-slate-200/85 text-[10px] font-semibold text-teal-900 transition-colors"
               >
                 {ql.official ? (
-                  <ShieldCheck className="w-3 h-3 text-emerald-700 shrink-0" aria-hidden="true" />
+                  <ShieldCheck className="w-2.5 h-2.5 text-emerald-700 shrink-0" aria-hidden="true" />
                 ) : ql.label === 'Google' ? (
-                  <Search className="w-3 h-3 text-slate-600 shrink-0" aria-hidden="true" />
+                  <Search className="w-2.5 h-2.5 text-slate-600 shrink-0" aria-hidden="true" />
                 ) : (
-                  <ExternalLink className="w-3 h-3 shrink-0" aria-hidden="true" />
+                  <ExternalLink className="w-2.5 h-2.5 shrink-0" aria-hidden="true" />
                 )}
                 <span>{ql.label}</span>
               </a>
@@ -2205,7 +2205,7 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
         key={key}
         aria-hidden={duplicate || undefined}
         style={{ background: theme.cardBg }}
-        className={`w-[295px] sm:w-[320px] shrink-0 snap-start rounded-3xl backdrop-blur-2xl border ${theme.border} ${primaryInk} overflow-hidden relative flex flex-col shadow-[0_24px_48px_-22px_rgba(15,23,42,0.34),inset_0_1px_0_rgba(255,255,255,0.58)]`}
+        className={`w-[236px] sm:w-[252px] shrink-0 snap-start rounded-2xl backdrop-blur-2xl border ${theme.border} ${primaryInk} overflow-hidden relative flex flex-col shadow-[0_14px_28px_-16px_rgba(15,23,42,0.3),inset_0_1px_0_rgba(255,255,255,0.58)]`}
       >
         {/* Atmospheric glow & weather texture (sun halo / rain streaks / night stars) */}
         <div
@@ -2221,11 +2221,11 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
         {/* 3D specular top highlight */}
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-x-0 top-0 h-14 bg-gradient-to-b from-white/38 to-transparent"
+          className="pointer-events-none absolute inset-x-0 top-0 h-10 bg-gradient-to-b from-white/38 to-transparent"
         />
 
         {stop.imageUrl && (
-          <div className="relative h-24 w-full overflow-hidden">
+          <div className="relative h-16 w-full overflow-hidden">
             <SafeMediaImage
               src={stop.imageUrl}
               alt={stop.location}
@@ -2243,91 +2243,87 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
           </div>
         )}
 
-        <div className="p-4 sm:p-5 flex flex-col gap-3 flex-1 relative z-10">
-          {/* Highlighted Date & Time Slot Hero Strip */}
-          <div className="flex items-start justify-between gap-2">
-            <div
-              className={`inline-flex flex-wrap items-baseline gap-x-2 gap-y-0.5 px-3 py-1.5 rounded-2xl border ${theme.dayBadge}`}
-            >
-              <span className="text-sm font-extrabold tracking-tight tabular-nums">
-                {dateInfo.dateLabel}
-              </span>
+        <div className="p-2.5 flex flex-col gap-1.5 flex-1 relative z-10">
+          {/* Top line: Date · Time on one single line + small weather icon */}
+          <div className={`flex items-center justify-between gap-1.5 pb-1 border-b ${dividerClass}`}>
+            <div className={`min-w-0 flex items-center gap-1 whitespace-nowrap text-[9.5px] font-bold tracking-tight tabular-nums ${primaryInk}`}>
+              <span className="shrink-0">{dateInfo.dateLabel}</span>
               {timeSlot && (
                 <>
-                  <span className="opacity-55">·</span>
-                  <span className="text-xs font-bold font-mono tabular-nums">
-                    {timeSlot}
-                  </span>
+                  <span className="opacity-50 shrink-0">·</span>
+                  <span className="font-mono font-semibold">{timeSlot}</span>
                 </>
               )}
             </div>
-            <div
-              className={`w-9 h-9 rounded-2xl border flex items-center justify-center shrink-0 ${theme.chip}`}
+            <span
+              className="inline-flex items-center justify-center shrink-0 [&>svg]:w-3.5 [&>svg]:h-3.5"
               title={`${theme.periodLabel} · ${stop.weather}`}
             >
               {theme.icon}
-            </div>
+            </span>
           </div>
 
           {/* Location title + duration & weather */}
           <div>
-            <h4 className={`text-[15.5px] font-extrabold leading-snug ${primaryInk}`}>
+            <h4 className={`text-[11.5px] font-extrabold leading-tight ${primaryInk}`}>
               {stop.location}
             </h4>
-            <div className={`flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11.5px] font-semibold mt-1 ${secondaryInk}`}>
-              {stop.duration && (
-                <span className="inline-flex items-center gap-1">
-                  <Clock className="w-3 h-3 shrink-0" aria-hidden="true" />
-                  <span>{stop.duration}</span>
-                </span>
-              )}
-              {stop.weather && (
-                <span>
-                  {stop.duration ? '· ' : ''}
-                  {stop.weather}
-                </span>
-              )}
-            </div>
+            {(stop.duration || stop.weather) && (
+              <div className={`flex flex-wrap items-center gap-x-1 gap-y-0.5 text-[9.5px] font-medium mt-0.5 leading-snug ${secondaryInk}`}>
+                {stop.duration && (
+                  <span className="inline-flex items-center gap-0.5">
+                    <Clock className="w-2.5 h-2.5 shrink-0" aria-hidden="true" />
+                    <span>{stop.duration}</span>
+                  </span>
+                )}
+                {stop.weather && (
+                  <span>
+                    {stop.duration ? '· ' : ''}
+                    {stop.weather}
+                  </span>
+                )}
+              </div>
+            )}
           </div>
 
           {stop.todo && (
-            <p className={`text-xs leading-relaxed line-clamp-2 font-medium ${secondaryInk}`}>
+            <p className={`text-[9.5px] leading-snug font-medium ${secondaryInk}`}>
               {stop.todo}
             </p>
           )}
 
-          <div className={`mt-auto pt-2.5 border-t ${dividerClass} flex flex-col gap-1.5 text-[11.5px] ${mutedInk}`}>
+          <div className={`mt-auto pt-1.5 border-t ${dividerClass} flex flex-col gap-1 text-[9.5px] leading-snug ${mutedInk}`}>
             {stop.food && (
-              <div className="flex items-start gap-1.5">
+              <div className="flex items-start gap-1">
                 <Utensils
-                  className={`w-3.5 h-3.5 shrink-0 mt-0.5 ${
+                  className={`w-2.5 h-2.5 shrink-0 mt-0.5 ${
                     theme.isDark ? 'text-amber-300' : 'text-orange-700'
                   }`}
                   aria-hidden="true"
                 />
-                <span className="line-clamp-1 font-medium">{stop.food}</span>
+                <span className="font-medium">{stop.food}</span>
               </div>
             )}
             {stop.watchOut && (
-              <div className="flex items-start gap-1.5">
+              <div className="flex items-start gap-1">
                 <AlertTriangle
-                  className={`w-3.5 h-3.5 shrink-0 mt-0.5 ${
+                  className={`w-2.5 h-2.5 shrink-0 mt-0.5 ${
                     theme.isDark ? 'text-rose-300' : 'text-rose-700'
                   }`}
                   aria-hidden="true"
                 />
-                <span className="line-clamp-2">{stop.watchOut}</span>
+                <span>{stop.watchOut}</span>
               </div>
             )}
             {stop.commuteToNext && (
-              <div className="flex items-start gap-1.5 pt-1 border-t border-dashed border-current/15 font-semibold tabular-nums">
+              <div className="flex items-start gap-1 pt-1 border-t border-dashed border-current/15 font-semibold tabular-nums">
                 <Navigation
-                  className={`w-3.5 h-3.5 shrink-0 mt-0.5 ${
+                  className={`w-2.5 h-2.5 shrink-0 mt-0.5 ${
                     theme.isDark ? 'text-teal-300' : 'text-teal-800'
                   }`}
                   aria-hidden="true"
                 />
-                <span className="line-clamp-1">Next leg: {stop.commuteToNext}</span>
+                <span>Next leg: {stop.commuteToNext}</span>
               </div>
             )}
           </div>
@@ -2337,16 +2333,16 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
               href={stop.link.href}
               target="_blank"
               rel="noopener noreferrer nofollow"
-              className={`inline-flex items-center gap-1 text-[11px] font-bold pt-0.5 ${
+              className={`inline-flex items-center gap-1 text-[9.5px] font-bold pt-0.5 ${
                 theme.isDark
                   ? 'text-teal-200 hover:text-white'
                   : 'text-teal-900 hover:text-teal-700'
               }`}
             >
               {stop.link.official ? (
-                <ShieldCheck className="w-3 h-3 shrink-0" aria-hidden="true" />
+                <ShieldCheck className="w-2.5 h-2.5 shrink-0" aria-hidden="true" />
               ) : (
-                <ExternalLink className="w-3 h-3 shrink-0" aria-hidden="true" />
+                <ExternalLink className="w-2.5 h-2.5 shrink-0" aria-hidden="true" />
               )}
               <span className="truncate">{stop.link.label}</span>
             </a>
@@ -2360,9 +2356,9 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
     <article
       key={`${item.title}-${idx}-${duplicate ? 'dup' : 'orig'}`}
       aria-hidden={duplicate || undefined}
-      className="w-[296px] sm:w-[328px] shrink-0 snap-start rounded-2xl bg-white/76 backdrop-blur-2xl border border-white/85 text-slate-900 p-3 flex flex-col gap-2 shadow-[0_14px_32px_-18px_rgba(15,23,42,0.28),inset_0_1px_0_rgba(255,255,255,0.92)]"
+      className="w-[232px] sm:w-[248px] shrink-0 snap-start rounded-2xl bg-white/76 backdrop-blur-2xl border border-white/85 text-slate-900 p-2.5 flex flex-col gap-1.5 shadow-[0_12px_26px_-16px_rgba(15,23,42,0.26),inset_0_1px_0_rgba(255,255,255,0.92)]"
     >
-      <div className="flex items-start gap-2.5 min-w-0">
+      <div className="flex items-start gap-2 min-w-0">
         <PlaceStampThumbnail
           primarySrc={item.imageUrl}
           title={item.title}
@@ -2370,26 +2366,26 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
           gradientClass={exploreGradients[idx % exploreGradients.length]}
         />
         <div className="min-w-0 flex-1 flex flex-col gap-0.5">
-          <h4 className="text-[12.5px] font-bold text-slate-900 leading-tight line-clamp-2">
+          <h4 className="text-[11.5px] font-bold text-slate-900 leading-tight">
             {item.title}
           </h4>
           {(item.location || item.category) && (
-            <div className="text-[10px] font-semibold text-teal-800/85 truncate">
+            <div className="text-[9.5px] font-semibold text-teal-800/85 leading-snug">
               {[item.location, item.category].filter(Boolean).join(' · ')}
             </div>
           )}
           {item.why && (
-            <p className="text-[11px] text-slate-700 leading-snug line-clamp-3 mt-0.5">
+            <p className="text-[9.5px] text-slate-700 leading-snug mt-0.5">
               {item.why}
             </p>
           )}
         </div>
       </div>
 
-      <div className="mt-auto pt-1.5 border-t border-slate-900/10 flex items-center justify-between gap-2 text-[10.5px]">
-        <span className="text-slate-600 font-medium inline-flex items-center gap-1 truncate">
-          <Ticket className="w-3 h-3 text-amber-700 shrink-0" aria-hidden="true" />
-          <span className="truncate">{item.cost || 'Check local fee'}</span>
+      <div className="mt-auto pt-1.5 border-t border-slate-900/10 flex items-start justify-between gap-1.5 text-[9.5px] leading-snug">
+        <span className="text-slate-600 font-medium inline-flex items-start gap-1">
+          <Ticket className="w-2.5 h-2.5 text-amber-700 shrink-0 mt-0.5" aria-hidden="true" />
+          <span>{item.cost || 'Check local fee'}</span>
         </span>
         {item.link && !duplicate && (
           <a
@@ -2399,9 +2395,9 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
             className="inline-flex items-center gap-1 font-bold text-teal-800 hover:underline shrink-0"
           >
             {item.link.official ? (
-              <ShieldCheck className="w-3 h-3 text-emerald-700" aria-hidden="true" />
+              <ShieldCheck className="w-2.5 h-2.5 text-emerald-700" aria-hidden="true" />
             ) : (
-              <ExternalLink className="w-3 h-3" aria-hidden="true" />
+              <ExternalLink className="w-2.5 h-2.5" aria-hidden="true" />
             )}
             <span>Open</span>
           </a>
@@ -2773,12 +2769,12 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
                 </div>
 
                 <div
-                  className={`grid grid-cols-1 gap-4 ${
+                  className={`grid grid-cols-1 gap-3 ${
                     visibleStays.length >= 3
-                      ? 'md:grid-cols-2 lg:grid-cols-3'
+                      ? 'sm:grid-cols-2 lg:grid-cols-3'
                       : visibleStays.length === 2
-                        ? 'md:grid-cols-2'
-                        : ''
+                        ? 'sm:grid-cols-2 lg:grid-cols-3'
+                        : 'sm:max-w-[300px]'
                   }`}
                 >
                   {visibleStays.map((stay, idx) => renderStayCard(stay, idx, false))}
