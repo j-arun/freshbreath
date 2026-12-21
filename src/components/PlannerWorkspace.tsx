@@ -68,6 +68,12 @@ import { PublicResponseCard } from './PublicResponseCard';
 import { QuickAnswerCard } from './QuickAnswerCard';
 import { TRIPS_BLUEPRINT_REDRAW_SUFFIX } from '../data/lifeProjectBuilders';
 import {
+  detectAffectedPlanScope,
+  formatPlanScopeLabel,
+  spliceTargetedPlanUpdate,
+  TargetPlanScope,
+} from '../utils/tripsPlanPatch';
+import {
   ActionTask,
   AdapterTestResult,
   ChallengeItem,
@@ -263,11 +269,14 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
   const [moreClarityOpen, setMoreClarityOpen] = useState(false);
   const [moreClarityMode, setMoreClarityMode] = useState<'qa' | 'redraw'>('qa');
   const [moreClarityNote, setMoreClarityNote] = useState('');
+  const [refreshPlanScope, setRefreshPlanScope] = useState<'auto' | TargetPlanScope>('auto');
   const [showOlderPlans, setShowOlderPlans] = useState(false);
   const moreClarityRef = useRef<HTMLDivElement | null>(null);
   const pendingEscalationMetaRef = useRef<{
     recordKind?: 'main' | 'qa' | 'redraw';
     questionNote?: string;
+    targetPlanScope?: TargetPlanScope;
+    basePlanResponseText?: string;
   } | null>(null);
   const [creatingNew, setCreatingNew] = useState(true);
   const [intakeStage, setIntakeStage] = useState<'pick' | 'compose'>('pick');
@@ -1435,8 +1444,21 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
 
     const pendingMeta = pendingEscalationMetaRef.current;
     pendingEscalationMetaRef.current = null;
+    const finalResponseText =
+      pendingMeta?.recordKind === 'redraw' &&
+      pendingMeta.targetPlanScope &&
+      pendingMeta.targetPlanScope !== 'both' &&
+      pendingMeta.basePlanResponseText
+        ? spliceTargetedPlanUpdate(
+            pendingMeta.basePlanResponseText,
+            record.responseText,
+            pendingMeta.targetPlanScope,
+          )
+        : record.responseText;
+
     const enrichedRecord: EscalationRecord = {
       ...record,
+      responseText: finalResponseText,
       ...(pendingMeta?.recordKind ? { recordKind: pendingMeta.recordKind } : {}),
       ...(pendingMeta?.questionNote ? { questionNote: pendingMeta.questionNote } : {}),
     };
@@ -1458,11 +1480,31 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
 
     setBackgroundReadyTitle(
       enrichedRecord.recordKind === 'qa'
-        ? `${providerLabel} quick answer ready above your plan`
+        ? `${providerLabel} quick answer added below your plan`
         : enrichedRecord.recordKind === 'redraw'
-          ? `${providerLabel} redrew your plan in the same layout`
+          ? pendingMeta?.targetPlanScope && pendingMeta.targetPlanScope !== 'both'
+            ? `${providerLabel} refreshed ${formatPlanScopeLabel(pendingMeta.targetPlanScope)}`
+            : `${providerLabel} refreshed your plan in the same layout`
           : `${providerLabel} response saved — ready on screen`,
     );
+  };
+
+  const handleDeleteEscalationRecord = async (recordId: string) => {
+    const targetChallenge = activeChallenge;
+    if (!targetChallenge || targetChallenge.isLive === false) return;
+    const targetId = targetChallenge.id;
+    await onUpdatePayload((prev) => ({
+      ...prev,
+      challenges: prev.challenges.map((c) => {
+        if (c.id !== targetId) return c;
+        return {
+          ...c,
+          escalationHistory: c.escalationHistory.filter((r) => r.id !== recordId),
+          updatedAt: new Date().toISOString(),
+        };
+      }),
+      updatedAt: new Date().toISOString(),
+    }));
   };
 
   const handleAskPrivateLlmOnRecord = async (recordId: string, question: string) => {
@@ -3062,7 +3104,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                   </div>
                 )}
 
-                {/* Saved Public LLM Responses: minimizable Quick Answers on top + untouched main/redraw layout */}
+                {/* Saved Public LLM Responses: Main plan FIRST, minimizable Quick Answers at the BOTTOM */}
                 {activeChallenge.escalationHistory.length > 0 && (() => {
                   const quickAnswers = activeChallenge.escalationHistory.filter(
                     (r) => r.recordKind === 'qa',
@@ -3073,12 +3115,21 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                   const latestPlanRecord = planRecords[0];
                   const olderPlanRecords = planRecords.slice(1);
                   const routed = getRecommendedProviderForScenario(activeChallenge.templateId);
+                  const isTripsTemplate = activeChallenge.templateId === 'trips';
 
-                  const handleRedrawFromQuickAnswer = (qaRec: EscalationRecord) => {
+                  const handleRefreshFromQuickAnswer = (qaRec: EscalationRecord) => {
                     const snippet = qaRec.responseText.trim().slice(0, 600);
+                    const detected =
+                      isTripsTemplate && latestPlanRecord
+                        ? detectAffectedPlanScope(
+                            `${qaRec.questionNote || ''} ${qaRec.responseText}`,
+                            latestPlanRecord.responseText,
+                          )
+                        : 'both';
                     setMoreClarityMode('redraw');
+                    setRefreshPlanScope(detected);
                     setMoreClarityNote(
-                      `Based on this follow-up answer ("${qaRec.questionNote || 'Quick check'}"), please update the plan accordingly:\n${snippet}`,
+                      `Based on this follow-up answer ("${qaRec.questionNote || 'Quick check'}"), please update the affected stop:\n${snippet}`,
                     );
                     setMoreClarityOpen(true);
                     window.setTimeout(() => {
@@ -3088,22 +3139,6 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
 
                   return (
                     <div className="flex flex-col gap-4">
-                      {quickAnswers.length > 0 && (
-                        <div className="flex flex-col gap-2.5">
-                          {quickAnswers.map((qaRec, idx) => (
-                            <QuickAnswerCard
-                              key={qaRec.id}
-                              record={qaRec}
-                              providerLabel={formatProviderDisplayName(qaRec.provider || routed.provider)}
-                              defaultCollapsed={idx > 0}
-                              onRedrawWithAnswer={
-                                activeChallenge.kind === 'project' ? handleRedrawFromQuickAnswer : undefined
-                              }
-                            />
-                          ))}
-                        </div>
-                      )}
-
                       {latestPlanRecord && (
                         <PublicResponseCard
                           key={latestPlanRecord.id}
@@ -3139,11 +3174,47 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                             ))}
                         </div>
                       )}
+
+                      {/* Minimizable Questions & Quick Answers sit at the BOTTOM of the page */}
+                      {quickAnswers.length > 0 && (
+                        <div className="flex flex-col gap-2.5 pt-1">
+                          {quickAnswers.map((qaRec, idx) => {
+                            const detectedScope =
+                              isTripsTemplate && latestPlanRecord
+                                ? detectAffectedPlanScope(
+                                    `${qaRec.questionNote || ''} ${qaRec.responseText}`,
+                                    latestPlanRecord.responseText,
+                                  )
+                                : undefined;
+                            return (
+                              <QuickAnswerCard
+                                key={qaRec.id}
+                                record={qaRec}
+                                providerLabel={formatProviderDisplayName(qaRec.provider || routed.provider)}
+                                defaultCollapsed={idx > 0}
+                                detectedScopeLabel={
+                                  detectedScope && detectedScope !== 'both'
+                                    ? formatPlanScopeLabel(detectedScope)
+                                    : undefined
+                                }
+                                onDelete={
+                                  isThreadLive ? (id) => void handleDeleteEscalationRecord(id) : undefined
+                                }
+                                onRefreshPlan={
+                                  activeChallenge.kind === 'project' && isThreadLive
+                                    ? handleRefreshFromQuickAnswer
+                                    : undefined
+                                }
+                              />
+                            );
+                          })}
+                        </div>
+                      )}
                     </div>
                   );
                 })()}
 
-                {/* Two-Path More Clarity Flow: (1) Ask Question (keep layout intact) OR (2) Redraw Plan (same structured template) */}
+                {/* Two-Path More Clarity Flow at the BOTTOM: (1) Ask Question (keep layout) OR (2) Refresh Plan (targeted Plan A / Plan B) */}
                 {activeChallenge.kind === 'project' && activeChallenge.escalationHistory.length > 0 && (() => {
                   const latestPlanRecord =
                     activeChallenge.escalationHistory.find((r) => r.recordKind !== 'qa') ||
@@ -3151,6 +3222,11 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                   const routed = getRecommendedProviderForScenario(activeChallenge.templateId);
                   const providerLabel = formatProviderDisplayName(latestPlanRecord.provider || routed.provider);
                   const isTripsTemplate = activeChallenge.templateId === 'trips';
+                  const autoDetectedScope: TargetPlanScope = isTripsTemplate
+                    ? detectAffectedPlanScope(moreClarityNote, latestPlanRecord.responseText)
+                    : 'both';
+                  const effectiveScope: TargetPlanScope =
+                    refreshPlanScope === 'auto' ? autoDetectedScope : refreshPlanScope;
 
                   const handleSubmitMoreClarity = (e: React.FormEvent) => {
                     e.preventDefault();
@@ -3161,6 +3237,12 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                       .split(/OUTPUT FORMAT\s*[—-]\s*(?:QUICK-READ SUMMARY CARDS|STRUCTURED TRIPS BLUEPRINT)/i)[0]
                       .trim();
                     const priorResponse = latestPlanRecord.responseText.trim();
+                    const targetScopeForSubmit: TargetPlanScope =
+                      moreClarityMode === 'redraw' && isTripsTemplate
+                        ? refreshPlanScope === 'auto'
+                          ? detectAffectedPlanScope(note, priorResponse)
+                          : refreshPlanScope
+                        : 'both';
 
                     let bundledPrompt: string;
                     if (moreClarityMode === 'qa') {
@@ -3180,12 +3262,35 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                         '- Answer ONLY my specific question directly, practically, and concisely (short bullets allowed).',
                         '- Check real-time/seasonal conditions (e.g., water flow, closures, hours, weather, better nearby substitute) if relevant.',
                         '- If the original spot is NOT worth visiting right now, say so clearly and name 1–2 better nearby alternatives.',
+                        '- Mention explicitly whether this affects Plan A, Plan B, or both.',
                         '- Do NOT regenerate the full itinerary or output === PLAN === / === STAY === / === CARD === markers.',
+                        '- Include ONLY verified official/trusted HTTPS URLs (no shorteners, http://, or guessed links).',
+                      ].join('\n');
+                    } else if (isTripsTemplate && targetScopeForSubmit !== 'both') {
+                      const targetLabel = targetScopeForSubmit === 'planA' ? 'Plan A' : 'Plan B';
+                      const otherLabel = targetScopeForSubmit === 'planA' ? 'Plan B' : 'Plan A';
+                      bundledPrompt = [
+                        `TARGETED REFRESH — UPDATE ONLY ${targetLabel.toUpperCase()} (DO NOT TOUCH ${otherLabel.toUpperCase()} OR OTHER SECTIONS)`,
+                        '',
+                        '1) ORIGINAL TRIP CONTEXT:',
+                        cleanOriginal || activeChallenge.title,
+                        '',
+                        `2) ${providerLabel.toUpperCase()}'S CURRENT PLAN:`,
+                        priorResponse,
+                        '',
+                        '3) WHAT NEEDS TO BE REPLACED / UPDATED:',
+                        note,
+                        '',
+                        `STRICT INSTRUCTIONS:`,
+                        `- ONLY update the specific affected stop(s) inside ${targetLabel}.`,
+                        `- Do NOT change ${otherLabel}, Alerts, Transit, Stays, Explore, or Contacts & Links.`,
+                        `- Return the updated === PLAN: ${targetLabel} — <Name> === section with all its STOP: lines in the exact pipe-separated format:`,
+                        '  STOP: <Day> | <Time> | <Location> | <Duration> | <Weather> | <What to do> | <Food to try> | <Watch out> | <Optional HTTPS image> | <Optional HTTPS link>',
                         '- Include ONLY verified official/trusted HTTPS URLs (no shorteners, http://, or guessed links).',
                       ].join('\n');
                     } else {
                       const redrawBase = [
-                        'FOLLOW-UP REDRAW — UPDATE MY EXISTING PLAN IN THE EXACT SAME TEMPLATE',
+                        'FOLLOW-UP REFRESH — UPDATE MY EXISTING PLAN IN THE EXACT SAME TEMPLATE',
                         '',
                         '1) WHAT I ORIGINALLY ASKED:',
                         cleanOriginal || activeChallenge.title,
@@ -3212,14 +3317,19 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                     pendingEscalationMetaRef.current = {
                       recordKind: chosenKind,
                       questionNote: chosenKind === 'qa' ? shortQuestion : undefined,
+                      targetPlanScope: chosenKind === 'redraw' ? targetScopeForSubmit : undefined,
+                      basePlanResponseText: chosenKind === 'redraw' ? priorResponse : undefined,
                     };
                     setMoreClarityOpen(false);
                     setMoreClarityNote('');
+                    setRefreshPlanScope('auto');
                     setEscalationModalState({
                       goalNote:
                         chosenKind === 'qa'
                           ? `${activeChallenge.title} · Quick Question`
-                          : `${activeChallenge.title} · Redraw Plan`,
+                          : `${activeChallenge.title} · Refresh ${
+                              isTripsTemplate ? formatPlanScopeLabel(targetScopeForSubmit) : 'Plan'
+                            }`,
                       preparedDraft,
                       suggestedProvider:
                         latestPlanRecord.provider === 'gemini' || latestPlanRecord.provider === 'claude'
@@ -3227,8 +3337,10 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                           : routed.provider,
                       suggestedReason:
                         chosenKind === 'qa'
-                          ? `Answers your specific question without touching your existing layout.`
-                          : `Redraws the same ${isTripsTemplate ? 'Trips' : 'structured'} layout with your requested changes.`,
+                          ? `Adds a minimizable answer at the bottom without touching your plan.`
+                          : isTripsTemplate && targetScopeForSubmit !== 'both'
+                            ? `Updates ONLY ${formatPlanScopeLabel(targetScopeForSubmit)} — everything else stays untouched.`
+                            : `Refreshes the same ${isTripsTemplate ? 'Trips' : 'structured'} layout with your requested changes.`,
                       recordKind: chosenKind,
                       questionNote: chosenKind === 'qa' ? shortQuestion : undefined,
                     });
@@ -3244,7 +3356,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                           <div className="min-w-0 flex-1">
                             <h3 className="text-sm font-bold text-slate-900">Need more clarity or changes?</h3>
                             <p className="text-xs text-slate-600 mt-0.5">
-                              Ask a specific question to keep your layout untouched as a minimizable answer, or redraw the same template with changes.
+                              Ask a specific question to keep your plan untouched — then delete it or refresh only the affected Plan A or Plan B.
                             </p>
                           </div>
                           <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -3270,7 +3382,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                               className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-800 bg-white/80 hover:bg-white border border-slate-300/80 disabled:opacity-45 disabled:cursor-not-allowed rounded-xl cursor-pointer transition-all"
                             >
                               <RefreshCw className="w-3.5 h-3.5 text-teal-800" aria-hidden="true" />
-                              <span>Redraw Plan</span>
+                              <span>Refresh Plan</span>
                             </button>
                           </div>
                         </div>
@@ -3302,15 +3414,50 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                                 }`}
                               >
                                 <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
-                                <span>Redraw Plan</span>
+                                <span>Refresh Plan</span>
                               </button>
                             </div>
                             <span className="text-[11px] font-medium text-slate-500">
                               {moreClarityMode === 'qa'
-                                ? 'Adds a minimizable answer above — current cards stay untouched'
-                                : `Rebuilds the same ${isTripsTemplate ? 'Trips dashboard' : 'card layout'} with your updates`}
+                                ? 'Adds a minimizable answer here at the bottom — current cards stay untouched'
+                                : isTripsTemplate
+                                  ? `Updates: ${formatPlanScopeLabel(effectiveScope)} (other sections stay untouched)`
+                                  : 'Refreshes the same card layout with your updates'}
                             </span>
                           </div>
+
+                          {moreClarityMode === 'redraw' && isTripsTemplate && (
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="text-[11px] font-semibold text-slate-700 mr-1">
+                                Target to refresh:
+                              </span>
+                              {(
+                                [
+                                  {
+                                    id: 'auto',
+                                    label: `Auto (${formatPlanScopeLabel(autoDetectedScope)})`,
+                                  },
+                                  { id: 'planA', label: 'Plan A only' },
+                                  { id: 'planB', label: 'Plan B only' },
+                                  { id: 'both', label: 'Entire trip plan' },
+                                ] as Array<{ id: 'auto' | TargetPlanScope; label: string }>
+                              ).map((opt) => (
+                                <button
+                                  key={opt.id}
+                                  type="button"
+                                  aria-pressed={refreshPlanScope === opt.id}
+                                  onClick={() => setRefreshPlanScope(opt.id)}
+                                  className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border cursor-pointer transition-colors ${
+                                    refreshPlanScope === opt.id
+                                      ? 'bg-teal-700 text-white border-teal-800'
+                                      : 'bg-white/75 text-slate-700 border-slate-200/90 hover:bg-white'
+                                  }`}
+                                >
+                                  {opt.label}
+                                </button>
+                              ))}
+                            </div>
+                          )}
 
                           <textarea
                             rows={3}
@@ -3320,7 +3467,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                             placeholder={
                               moreClarityMode === 'qa'
                                 ? 'Ask a specific question (e.g., does Abbey Falls have enough water at this time of day, or is there a better option nearby?)...'
-                                : 'Describe what to change and redraw (e.g., swap out Abbey Falls for a better sunset spot, pick stays closer to Plan A, adjust departure time)...'
+                                : 'Describe what to replace inside Plan A or Plan B (e.g., replace Abbey Falls with a better waterfall/sunset spot)...'
                             }
                             className="w-full rounded-xl glass-input px-3.5 py-2.5 text-sm leading-relaxed"
                           />
@@ -3346,7 +3493,9 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                               <span>
                                 {moreClarityMode === 'qa'
                                   ? 'Ask in MITM (Keep Layout)'
-                                  : 'Redraw in MITM'}
+                                  : isTripsTemplate
+                                    ? `Refresh ${formatPlanScopeLabel(effectiveScope)} in MITM`
+                                    : 'Refresh Plan in MITM'}
                               </span>
                               <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
                             </button>

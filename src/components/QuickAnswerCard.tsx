@@ -8,6 +8,7 @@ import {
   MessageSquareText,
   RefreshCw,
   ShieldCheck,
+  Trash2,
 } from 'lucide-react';
 import { EscalationRecord } from '../types/planner';
 import { evaluateUrlTrust } from '../utils/urlTrust';
@@ -16,7 +17,10 @@ interface QuickAnswerCardProps {
   record: EscalationRecord;
   providerLabel: string;
   defaultCollapsed?: boolean;
-  onRedrawWithAnswer?: (answerRecord: EscalationRecord) => void;
+  /** Optional short label showing which plan will be targeted (e.g., "Plan A only") */
+  detectedScopeLabel?: string;
+  onRefreshPlan?: (answerRecord: EscalationRecord) => void;
+  onDelete?: (recordId: string) => void;
 }
 
 function renderTextWithSafeLinks(line: string, lineKey: string): React.ReactNode[] {
@@ -69,7 +73,9 @@ export const QuickAnswerCard: React.FC<QuickAnswerCardProps> = ({
   record,
   providerLabel,
   defaultCollapsed = false,
-  onRedrawWithAnswer,
+  detectedScopeLabel,
+  onRefreshPlan,
+  onDelete,
 }) => {
   const [collapsed, setCollapsed] = useState(defaultCollapsed);
   const [copied, setCopied] = useState(false);
@@ -89,7 +95,7 @@ export const QuickAnswerCard: React.FC<QuickAnswerCardProps> = ({
     }
   };
 
-  const title = record.questionNote?.trim() || 'Follow-up Quick Answer';
+  const title = record.questionNote?.trim() || 'Follow-up Question';
 
   return (
     <div className="rounded-2xl bg-white/76 backdrop-blur-2xl border border-teal-600/30 shadow-[0_14px_34px_-18px_rgba(15,23,42,0.28),inset_0_1px_0_rgba(255,255,255,0.92)] overflow-hidden transition-all">
@@ -110,7 +116,8 @@ export const QuickAnswerCard: React.FC<QuickAnswerCardProps> = ({
                 Quick Answer
               </span>
               <span className="text-[10.5px] font-medium text-slate-500">
-                · {providerLabel} · Layout kept intact
+                · {providerLabel}
+                {detectedScopeLabel ? ` · ${detectedScopeLabel}` : ''}
               </span>
             </div>
             <div className="text-xs sm:text-[13px] font-bold text-slate-900 truncate group-hover:text-teal-900">
@@ -138,6 +145,17 @@ export const QuickAnswerCard: React.FC<QuickAnswerCardProps> = ({
                   <span>Copy</span>
                 </>
               )}
+            </button>
+          )}
+          {onDelete && (
+            <button
+              type="button"
+              onClick={() => onDelete(record.id)}
+              aria-label="Delete question and answer"
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/80 hover:bg-rose-50 border border-rose-200/85 text-[11px] font-semibold text-rose-700 hover:text-rose-800 cursor-pointer"
+            >
+              <Trash2 className="w-3 h-3" aria-hidden="true" />
+              <span>Delete</span>
             </button>
           )}
           <button
@@ -187,19 +205,37 @@ export const QuickAnswerCard: React.FC<QuickAnswerCardProps> = ({
             })}
           </div>
 
-          {onRedrawWithAnswer && (
+          {(onDelete || onRefreshPlan) && (
             <div className="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-slate-900/8">
               <span className="text-[11px] text-slate-500">
-                Want to update your trip cards based on this answer?
+                {detectedScopeLabel
+                  ? `Happy with this? Delete it. Need a swap? Refresh ${detectedScopeLabel}.`
+                  : 'Happy with this? Delete it. Need a change? Refresh the affected plan.'}
               </span>
-              <button
-                type="button"
-                onClick={() => onRedrawWithAnswer(record)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-teal-900 text-white text-[11px] font-semibold cursor-pointer transition-colors"
-              >
-                <RefreshCw className="w-3 h-3" aria-hidden="true" />
-                <span>Redraw Plan with This</span>
-              </button>
+              <div className="flex items-center gap-2">
+                {onDelete && (
+                  <button
+                    type="button"
+                    onClick={() => onDelete(record.id)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/85 hover:bg-rose-50 border border-rose-200/85 text-rose-700 hover:text-rose-800 text-[11px] font-semibold cursor-pointer transition-colors"
+                  >
+                    <Trash2 className="w-3 h-3" aria-hidden="true" />
+                    <span>Delete</span>
+                  </button>
+                )}
+                {onRefreshPlan && (
+                  <button
+                    type="button"
+                    onClick={() => onRefreshPlan(record)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-teal-900 text-white text-[11px] font-semibold cursor-pointer transition-colors"
+                  >
+                    <RefreshCw className="w-3 h-3" aria-hidden="true" />
+                    <span>
+                      Refresh Plan{detectedScopeLabel ? ` (${detectedScopeLabel})` : ''}
+                    </span>
+                  </button>
+                )}
+              </div>
             </div>
           )}
         </div>
