@@ -40,6 +40,10 @@ import {
   sanitizePhoneHref,
   sanitizeWhatsAppHref,
 } from '../utils/urlTrust';
+import {
+  fetchPlaceThumbnail,
+  getCachedPlaceThumbnail,
+} from '../utils/placeThumbnails';
 
 export interface TripAlertItem {
   category: string;
@@ -959,6 +963,71 @@ const SafeMediaImage: React.FC<{
   );
 };
 
+const PlaceStampThumbnail: React.FC<{
+  primarySrc?: string;
+  title: string;
+  location?: string;
+  gradientClass: string;
+}> = ({ primarySrc, title, location, gradientClass }) => {
+  const [primaryFailed, setPrimaryFailed] = useState(false);
+  const [wikiSrc, setWikiSrc] = useState<string | null | undefined>(() =>
+    getCachedPlaceThumbnail(title, location),
+  );
+  const [wikiFailed, setWikiFailed] = useState(false);
+
+  useEffect(() => {
+    setPrimaryFailed(false);
+    setWikiFailed(false);
+  }, [primarySrc, title, location]);
+
+  const needWiki = !primarySrc || primaryFailed;
+
+  useEffect(() => {
+    if (!needWiki) return;
+    const cached = getCachedPlaceThumbnail(title, location);
+    if (cached !== undefined) {
+      setWikiSrc(cached);
+      return;
+    }
+    let active = true;
+    void fetchPlaceThumbnail(title, location).then((url) => {
+      if (active) setWikiSrc(url);
+    });
+    return () => {
+      active = false;
+    };
+  }, [needWiki, title, location]);
+
+  const activeUrl =
+    primarySrc && !primaryFailed
+      ? primarySrc
+      : wikiSrc && !wikiFailed
+        ? wikiSrc
+        : null;
+
+  return (
+    <div
+      className={`w-14 h-14 rounded-xl overflow-hidden shrink-0 border border-white/85 shadow-[0_6px_14px_-8px_rgba(15,23,42,0.45)] relative bg-gradient-to-br ${gradientClass} flex items-center justify-center`}
+    >
+      {activeUrl ? (
+        <img
+          src={activeUrl}
+          alt={title}
+          loading="lazy"
+          referrerPolicy="no-referrer"
+          onError={() => {
+            if (activeUrl === primarySrc) setPrimaryFailed(true);
+            else setWikiFailed(true);
+          }}
+          className="w-full h-full object-cover"
+        />
+      ) : (
+        <Mountain className="w-5 h-5 text-white/90" aria-hidden="true" />
+      )}
+    </div>
+  );
+};
+
 interface MovingCardStripProps {
   playing: boolean;
   direction?: 'left' | 'right';
@@ -1499,63 +1568,52 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
     <article
       key={`${item.title}-${idx}-${duplicate ? 'dup' : 'orig'}`}
       aria-hidden={duplicate || undefined}
-      className="w-[285px] sm:w-[310px] shrink-0 snap-start rounded-3xl overflow-hidden bg-white/74 backdrop-blur-2xl border border-white/85 text-slate-900 flex flex-col shadow-[0_22px_48px_-22px_rgba(15,23,42,0.28),inset_0_1px_0_rgba(255,255,255,0.92)]"
+      className="w-[272px] sm:w-[300px] shrink-0 snap-start rounded-2xl bg-white/76 backdrop-blur-2xl border border-white/85 text-slate-900 p-3 flex flex-col gap-2 shadow-[0_14px_32px_-18px_rgba(15,23,42,0.28),inset_0_1px_0_rgba(255,255,255,0.92)]"
     >
-      <div className="relative aspect-[4/3] w-full overflow-hidden">
-        <SafeMediaImage
-          src={item.imageUrl}
-          alt={item.title}
-          className="w-full h-full object-cover"
-          fallback={
-            <div
-              className={`w-full h-full bg-gradient-to-br ${exploreGradients[idx % exploreGradients.length]} flex flex-col items-center justify-center gap-2 p-4 text-center`}
-            >
-              <Mountain className="w-9 h-9 text-white/85" aria-hidden="true" />
-              <span className="text-xs font-semibold text-white/90">
-                {item.category || 'Experience'}
-              </span>
-            </div>
-          }
+      <div className="flex items-start gap-2.5 min-w-0">
+        <PlaceStampThumbnail
+          primarySrc={item.imageUrl}
+          title={item.title}
+          location={item.location}
+          gradientClass={exploreGradients[idx % exploreGradients.length]}
         />
-        <div
-          aria-hidden="true"
-          className="absolute inset-0 bg-gradient-to-t from-slate-950/82 via-slate-950/18 to-transparent"
-        />
-        <div className="absolute bottom-3 left-3.5 right-3.5">
-          <div className="text-[11px] font-medium text-white/85">
-            {[item.location, item.category].filter(Boolean).join(' · ')}
-          </div>
-          <h4 className="text-sm font-bold text-white leading-snug mt-0.5">
+        <div className="min-w-0 flex-1 flex flex-col gap-0.5">
+          <h4 className="text-[12.5px] font-bold text-slate-900 leading-tight line-clamp-1">
             {item.title}
           </h4>
+          {(item.location || item.category) && (
+            <div className="text-[10px] font-semibold text-teal-800/85 truncate">
+              {[item.location, item.category].filter(Boolean).join(' · ')}
+            </div>
+          )}
+          {item.why && (
+            <p className="text-[11px] text-slate-700 leading-snug line-clamp-2 mt-0.5">
+              {item.why}
+            </p>
+          )}
         </div>
       </div>
 
-      <div className="p-4 flex flex-col gap-2.5 flex-1">
-        {item.why && (
-          <p className="text-xs text-slate-700 leading-relaxed line-clamp-3">{item.why}</p>
+      <div className="mt-auto pt-1.5 border-t border-slate-900/10 flex items-center justify-between gap-2 text-[10.5px]">
+        <span className="text-slate-600 font-medium inline-flex items-center gap-1 truncate">
+          <Ticket className="w-3 h-3 text-amber-700 shrink-0" aria-hidden="true" />
+          <span className="truncate">{item.cost || 'Check local fee'}</span>
+        </span>
+        {item.link && !duplicate && (
+          <a
+            href={item.link.href}
+            target="_blank"
+            rel="noopener noreferrer nofollow"
+            className="inline-flex items-center gap-1 font-bold text-teal-800 hover:underline shrink-0"
+          >
+            {item.link.official ? (
+              <ShieldCheck className="w-3 h-3 text-emerald-700" aria-hidden="true" />
+            ) : (
+              <ExternalLink className="w-3 h-3" aria-hidden="true" />
+            )}
+            <span>Open</span>
+          </a>
         )}
-        <div className="mt-auto pt-2 border-t border-slate-900/10 flex items-center justify-between gap-2 text-[11px]">
-          <span className="text-slate-600 font-medium inline-flex items-center gap-1 truncate">
-            <Ticket className="w-3 h-3 text-amber-700 shrink-0" aria-hidden="true" />
-            <span className="truncate">{item.cost || 'Check local fee'}</span>
-          </span>
-          {item.link && !duplicate && (
-            <a
-              href={item.link.href}
-              target="_blank"
-              rel="noopener noreferrer nofollow"
-              className="inline-flex items-center gap-1 font-bold text-teal-800 hover:underline shrink-0"
-            >
-              {item.link.official ? (
-                <ShieldCheck className="w-3 h-3 text-emerald-700" aria-hidden="true" />
-              ) : (
-                <ExternalLink className="w-3 h-3" aria-hidden="true" />
-              )}
-              <span>Open</span>
-            </a>
-          )}
-        </div>
       </div>
     </article>
   );
