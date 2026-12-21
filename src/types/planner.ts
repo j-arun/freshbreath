@@ -119,6 +119,27 @@ export interface GroundingLink {
 
 export type OutboundProviderId = 'gemini' | 'claude';
 
+export interface StayAnchorInsight {
+  timeVerdict?: string;
+  nightSafety?: string;
+  returnCutoff?: string;
+  nightlife?: string;
+  tips: string[];
+}
+
+export interface StayAnchoredPlanCache {
+  stayId: string;
+  stayName: string;
+  stayArea?: string;
+  stayPrice?: string;
+  stayTierLabel?: string;
+  /** Only the rebuilt === PLAN: ... === sections spliced cleanly over the standard itinerary */
+  planSectionsText: string;
+  insight?: StayAnchorInsight;
+  escalationRecordId: string;
+  updatedAt: string;
+}
+
 export interface EscalationRecord {
   id: string;
   provider: OutboundProviderId | 'fable' | 'public-llama';
@@ -140,10 +161,14 @@ export interface EscalationRecord {
   privateJudgmentQuestion?: string;
   privateJudgmentAt?: string;
   privateJudgmentDurationSeconds?: number;
-  /** Distinguishes main plans, minimizable Quick Answers that preserve layout, and full plan redraws */
-  recordKind?: 'main' | 'qa' | 'redraw';
-  /** Short user question displayed on the minimizable Quick Answer header */
+  /** Distinguishes main plans, minimizable Quick Answers, full plan redraws, and stay-anchored itinerary audit logs */
+  recordKind?: 'main' | 'qa' | 'redraw' | 'stay_anchor';
+  /** Short user question or stay-anchor label displayed on audit logs / minimizable headers */
   questionNote?: string;
+  /** Active preferred stay selected on a trip card (undefined = original standard itinerary) */
+  preferredStayId?: string;
+  /** Per-stay cached itinerary rebuilds so switching hotels or reverting to standard is instant */
+  stayAnchoredPlans?: Record<string, StayAnchoredPlanCache>;
   createdAt: string;
 }
 

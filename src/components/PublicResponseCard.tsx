@@ -22,7 +22,10 @@ import {
 import { EscalationRecord, LifeProjectTemplateId } from '../types/planner';
 import { formatProviderDisplayName } from '../utils/outboundProviders';
 import { evaluateUrlTrust } from '../utils/urlTrust';
-import { TripsResponseDashboard } from './TripsResponseDashboard';
+import {
+  SelectedStayAnchorPayload,
+  TripsResponseDashboard,
+} from './TripsResponseDashboard';
 import { CommuteResponseDashboard } from './CommuteResponseDashboard';
 import { BuyerChoiceDashboard } from './BuyerChoiceDashboard';
 
@@ -729,6 +732,12 @@ interface PublicResponseCardProps {
   }) => void;
   existingDigDeepLabels?: Array<{ recordId: string; label: string }>;
   onSelectDigDeepRecord?: (recordId: string) => void;
+  onSelectPreferredStay?: (recordId: string, stay: SelectedStayAnchorPayload) => void;
+  onResetPreferredStay?: (recordId: string) => void;
+  onRebuildPreferredStay?: (recordId: string, stay: SelectedStayAnchorPayload) => void;
+  reanchoringStayId?: string | null;
+  reanchoringSeconds?: number;
+  reanchorError?: string | null;
 }
 
 export const PublicResponseCard: React.FC<PublicResponseCardProps> = ({
@@ -739,6 +748,12 @@ export const PublicResponseCard: React.FC<PublicResponseCardProps> = ({
   onDigDeepPrompt,
   existingDigDeepLabels,
   onSelectDigDeepRecord,
+  onSelectPreferredStay,
+  onResetPreferredStay,
+  onRebuildPreferredStay,
+  reanchoringStayId,
+  reanchoringSeconds,
+  reanchorError,
 }) => {
   const [copiedPrompt, setCopiedPrompt] = useState(false);
 
@@ -887,7 +902,21 @@ export const PublicResponseCard: React.FC<PublicResponseCardProps> = ({
 
       {/* Quick-Read Card Dashboard OR Dedicated Trips / Commute / Buyer's Choice Blueprint */}
       {useTripsDashboard ? (
-        <TripsResponseDashboard record={record} />
+        <TripsResponseDashboard
+          record={record}
+          onSelectPreferredStay={
+            onSelectPreferredStay ? (stay) => onSelectPreferredStay(record.id, stay) : undefined
+          }
+          onResetPreferredStay={
+            onResetPreferredStay ? () => onResetPreferredStay(record.id) : undefined
+          }
+          onRebuildPreferredStay={
+            onRebuildPreferredStay ? (stay) => onRebuildPreferredStay(record.id, stay) : undefined
+          }
+          reanchoringStayId={reanchoringStayId}
+          reanchoringSeconds={reanchoringSeconds}
+          reanchorError={reanchorError}
+        />
       ) : useCommuteDashboard ? (
         <CommuteResponseDashboard record={record} />
       ) : useBuyerChoiceDashboard ? (

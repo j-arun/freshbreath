@@ -72,11 +72,15 @@ import {
 } from './ProfileAvatarPicker';
 import { TRIPS_BLUEPRINT_REDRAW_SUFFIX } from '../data/lifeProjectBuilders';
 import {
+  buildZeroPiiStayAnchorPrompt,
   detectAffectedPlanScope,
+  extractPlanSectionsOnly,
   formatPlanScopeLabel,
+  parseStayAnchorInsight,
   spliceTargetedPlanUpdate,
   TargetPlanScope,
 } from '../utils/tripsPlanPatch';
+import type { SelectedStayAnchorPayload } from './TripsResponseDashboard';
 import {
   ActionTask,
   AdapterTestResult,
@@ -99,6 +103,7 @@ import {
 import {
   clearPendingInferenceBlob,
   fetchPendingInferenceBlob,
+  reanchorTripStayBackground,
   savePendingInferenceBlob,
   SensitiveUnlockError,
   testOutboundAdapter,
@@ -268,12 +273,22 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
   const [refreshPlanScope, setRefreshPlanScope] = useState<'auto' | TargetPlanScope>('auto');
   const [showOlderPlans, setShowOlderPlans] = useState(false);
   const [selectedShoppingRecordId, setSelectedShoppingRecordId] = useState<string | null>(null);
+  const [reanchoringStay, setReanchoringStay] = useState<{
+    recordId: string;
+    stayId: string;
+    stayName: string;
+  } | null>(null);
+  const [reanchorError, setReanchorError] = useState<string | null>(null);
+  const reanchoringSeconds = useElapsedSeconds(reanchoringStay !== null);
+  const reanchorAbortRef = useRef<AbortController | null>(null);
   const moreClarityRef = useRef<HTMLDivElement | null>(null);
   const pendingEscalationMetaRef = useRef<{
-    recordKind?: 'main' | 'qa' | 'redraw';
+    recordKind?: 'main' | 'qa' | 'redraw' | 'stay_anchor';
     questionNote?: string;
     targetPlanScope?: TargetPlanScope;
     basePlanResponseText?: string;
+    basePlanRecordId?: string;
+    stayAnchorPayload?: SelectedStayAnchorPayload;
   } | null>(null);
   const [creatingNew, setCreatingNew] = useState(true);
   const [intakeStage, setIntakeStage] = useState<'pick' | 'compose'>('pick');
@@ -349,7 +364,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
     preparedDraft?: PreparedEscalationDraft | null;
     suggestedProvider?: OutboundProviderId;
     suggestedReason?: string;
-    recordKind?: 'main' | 'qa' | 'redraw';
+    recordKind?: 'main' | 'qa' | 'redraw' | 'stay_anchor';
     questionNote?: string;
   } | null>(null);
 
@@ -1408,6 +1423,65 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
 
     const pendingMeta = pendingEscalationMetaRef.current;
     pendingEscalationMetaRef.current = null;
+
+    // Special path: Test Mode copy-paste stay-anchor rebuild — log in Escalations Audit Log AND cache under targetRecord
+    if (
+      pendingMeta?.recordKind === 'stay_anchor' &&
+      pendingMeta.basePlanRecordId &&
+      pendingMeta.stayAnchorPayload
+    ) {
+      const stay = pendingMeta.stayAnchorPayload;
+      const baseRecId = pendingMeta.basePlanRecordId;
+      const plansOnly = extractPlanSectionsOnly(record.responseText);
+      const insight = parseStayAnchorInsight(record.responseText);
+      const auditRecord: EscalationRecord = {
+        ...record,
+        recordKind: 'stay_anchor',
+        questionNote: `Stay Anchor · ${stay.name}`,
+      };
+      const updatedAt = new Date().toISOString();
+
+      await onUpdatePayload((prev) => ({
+        ...prev,
+        challenges: prev.challenges.map((c) => {
+          if (c.id !== targetId) return c;
+          return {
+            ...c,
+            escalationHistory: [
+              auditRecord,
+              ...c.escalationHistory.map((r) => {
+                if (r.id !== baseRecId) return r;
+                return {
+                  ...r,
+                  preferredStayId: stay.stayId,
+                  stayAnchoredPlans: {
+                    ...(r.stayAnchoredPlans || {}),
+                    [stay.stayId]: {
+                      stayId: stay.stayId,
+                      stayName: stay.name,
+                      stayArea: stay.area || undefined,
+                      stayPrice: stay.price || undefined,
+                      stayTierLabel: stay.tierLabel || undefined,
+                      planSectionsText: plansOnly || record.responseText,
+                      insight,
+                      escalationRecordId: auditRecord.id,
+                      updatedAt,
+                    },
+                  },
+                };
+              }),
+            ],
+            updatedAt,
+          };
+        }),
+        updatedAt,
+      }));
+
+      setReanchorError(null);
+      setBackgroundReadyTitle(`Itinerary tailored to ${stay.name} (logged in Escalations)`);
+      return;
+    }
+
     const finalResponseText =
       pendingMeta?.recordKind === 'redraw' &&
       pendingMeta.targetPlanScope &&
@@ -1451,6 +1525,224 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
             : `${providerLabel} refreshed your plan in the same layout`
           : `${providerLabel} response saved — ready on screen`,
     );
+  };
+
+  const handleResetPreferredStay = async (recordId: string) => {
+    const targetChallenge = activeChallenge;
+    if (!targetChallenge) return;
+    const targetId = targetChallenge.id;
+    setReanchorError(null);
+    await onUpdatePayload((prev) => ({
+      ...prev,
+      challenges: prev.challenges.map((c) => {
+        if (c.id !== targetId) return c;
+        return {
+          ...c,
+          escalationHistory: c.escalationHistory.map((r) =>
+            r.id === recordId ? { ...r, preferredStayId: undefined } : r,
+          ),
+          updatedAt: new Date().toISOString(),
+        };
+      }),
+      updatedAt: new Date().toISOString(),
+    }));
+  };
+
+  const handleSelectPreferredStay = async (
+    recordId: string,
+    stay: SelectedStayAnchorPayload,
+    forceRebuild = false,
+  ) => {
+    const targetChallenge = activeChallenge;
+    if (!targetChallenge) return;
+    const baseRecord = targetChallenge.escalationHistory.find((r) => r.id === recordId);
+    if (!baseRecord) return;
+    const targetId = targetChallenge.id;
+
+    setReanchorError(null);
+
+    // 1. If already built & cached for this stay (and not force-rebuilding), switch instantly!
+    if (!forceRebuild && baseRecord.stayAnchoredPlans?.[stay.stayId]) {
+      await onUpdatePayload((prev) => ({
+        ...prev,
+        challenges: prev.challenges.map((c) => {
+          if (c.id !== targetId) return c;
+          return {
+            ...c,
+            escalationHistory: c.escalationHistory.map((r) =>
+              r.id === recordId ? { ...r, preferredStayId: stay.stayId } : r,
+            ),
+            updatedAt: new Date().toISOString(),
+          };
+        }),
+        updatedAt: new Date().toISOString(),
+      }));
+      return;
+    }
+
+    const plansOnlyText = extractPlanSectionsOnly(baseRecord.responseText);
+    if (!plansOnlyText) {
+      setReanchorError('No structured itinerary plans were found to re-anchor around this stay.');
+      return;
+    }
+
+    const destinationHint = targetChallenge.title
+      .replace(/^trip\s*[:·-]\s*/i, '')
+      .trim();
+    const dateHintMatch = baseRecord.literalPrompt?.match(
+      /starting\s+([^.\n]{4,55})/i,
+    );
+    const tripWindow = dateHintMatch?.[1]?.trim();
+
+    // 2. Test Mode: open Copy-Paste Escalation Gate with the exact Zero-PII stay-anchor prompt
+    if (isTestMode) {
+      const literalPrompt = buildZeroPiiStayAnchorPrompt({
+        destination: destinationHint,
+        tripWindow,
+        stayName: stay.name,
+        stayArea: stay.area || undefined,
+        stayTierLabel: stay.tierLabel || undefined,
+        stayPrice: stay.price || undefined,
+        stayPerks: stay.perks,
+        stayCommuteNote: stay.commuteNote,
+        plansOnlyText,
+      });
+      const preparedDraft = buildPreparedDraftForPrompt(literalPrompt, 'direct-retry');
+      pendingEscalationMetaRef.current = {
+        recordKind: 'stay_anchor',
+        questionNote: `Stay Anchor · ${stay.name}`,
+        basePlanRecordId: recordId,
+        stayAnchorPayload: stay,
+      };
+      setEscalationModalState({
+        goalNote: `${targetChallenge.title} · Tailor to ${stay.name}`,
+        preparedDraft,
+        suggestedProvider:
+          baseRecord.provider === 'gemini' || baseRecord.provider === 'claude'
+            ? baseRecord.provider
+            : 'gemini',
+        suggestedReason: `Zero-PII stay-anchor rebuild for ${stay.name} — paste response to update Itinerary & Timeline and log in Escalations.`,
+        recordKind: 'stay_anchor',
+        questionNote: `Stay Anchor · ${stay.name}`,
+      });
+      return;
+    }
+
+    // 3. Dev Mode: run Zero-PII stay-anchor rebuild silently in the background (no OTP/MITM popup)
+    // and ALWAYS log the prompt + response inside Escalations (the Audit Log).
+    const chosenProvider: OutboundProviderId =
+      baseRecord.provider === 'claude' && normalizedOutbound.claude.enabled
+        ? 'claude'
+        : 'gemini';
+    const providerCfg = normalizedOutbound[chosenProvider];
+
+    if (reanchorAbortRef.current) {
+      reanchorAbortRef.current.abort();
+    }
+    const controller = new AbortController();
+    reanchorAbortRef.current = controller;
+    setReanchoringStay({ recordId, stayId: stay.stayId, stayName: stay.name });
+
+    try {
+      const result = await reanchorTripStayBackground(
+        token,
+        {
+          provider: chosenProvider,
+          providerConfig: providerCfg,
+          apiKey:
+            chosenProvider === 'gemini'
+              ? undefined
+              : sessionProviderKeys[chosenProvider]?.trim() || undefined,
+          destination: destinationHint,
+          tripWindow,
+          stay: {
+            name: stay.name,
+            area: stay.area || undefined,
+            tierLabel: stay.tierLabel || undefined,
+            price: stay.price || undefined,
+            perks: stay.perks,
+            commuteNote: stay.commuteNote,
+          },
+          plansText: plansOnlyText,
+        },
+        controller.signal,
+      );
+
+      const rebuiltPlansOnly = extractPlanSectionsOnly(result.text);
+      if (!rebuiltPlansOnly) {
+        throw new Error('Response did not include updated === PLAN: === stops. Standard itinerary kept.');
+      }
+
+      const insight = parseStayAnchorInsight(result.text);
+      const updatedAt = new Date().toISOString();
+      const auditRecord: EscalationRecord = {
+        id: `esc-stay-${Date.now()}`,
+        provider: result.provider,
+        model: result.model,
+        adapter: result.adapter,
+        literalPrompt: result.literalPrompt,
+        responseText: result.text,
+        groundingLinks: result.groundingLinks,
+        latencyMs: result.latencyMs,
+        inputTokens: result.inputTokens,
+        outputTokens: result.outputTokens,
+        totalTokens: result.totalTokens,
+        tokensEstimated: result.tokensEstimated,
+        recordKind: 'stay_anchor',
+        questionNote: `Stay Anchor · ${stay.name}`,
+        createdAt: updatedAt,
+      };
+
+      await onUpdatePayload((prev) => ({
+        ...prev,
+        challenges: prev.challenges.map((c) => {
+          if (c.id !== targetId) return c;
+          return {
+            ...c,
+            escalationHistory: [
+              auditRecord,
+              ...c.escalationHistory.map((r) => {
+                if (r.id !== recordId) return r;
+                return {
+                  ...r,
+                  preferredStayId: stay.stayId,
+                  stayAnchoredPlans: {
+                    ...(r.stayAnchoredPlans || {}),
+                    [stay.stayId]: {
+                      stayId: stay.stayId,
+                      stayName: stay.name,
+                      stayArea: stay.area || undefined,
+                      stayPrice: stay.price || undefined,
+                      stayTierLabel: stay.tierLabel || undefined,
+                      planSectionsText: rebuiltPlansOnly,
+                      insight,
+                      escalationRecordId: auditRecord.id,
+                      updatedAt,
+                    },
+                  },
+                };
+              }),
+            ],
+            updatedAt,
+          };
+        }),
+        updatedAt,
+      }));
+
+      setBackgroundReadyTitle(`Itinerary tailored to ${stay.name} (logged in Escalations)`);
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return;
+      setReanchorError(
+        err instanceof Error
+          ? err.message
+          : 'Could not optimize itinerary for the selected stay. Standard plan kept.',
+      );
+    } finally {
+      if (reanchorAbortRef.current === controller) {
+        reanchorAbortRef.current = null;
+      }
+      setReanchoringStay((prev) => (prev?.stayId === stay.stayId ? null : prev));
+    }
   };
 
   const handleDeleteEscalationRecord = async (recordId: string) => {
@@ -3051,7 +3343,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                     (r) => r.recordKind === 'qa',
                   );
                   const planRecords = activeChallenge.escalationHistory.filter(
-                    (r) => r.recordKind !== 'qa',
+                    (r) => r.recordKind !== 'qa' && r.recordKind !== 'stay_anchor',
                   );
                   const latestPlanRecord = planRecords[0];
                   const olderPlanRecords = planRecords.slice(1);
@@ -3216,6 +3508,28 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                               ? (recordId) => setSelectedShoppingRecordId(recordId)
                               : undefined
                           }
+                          onSelectPreferredStay={
+                            isTripsTemplate
+                              ? (recId, stay) => void handleSelectPreferredStay(recId, stay, false)
+                              : undefined
+                          }
+                          onResetPreferredStay={
+                            isTripsTemplate
+                              ? (recId) => void handleResetPreferredStay(recId)
+                              : undefined
+                          }
+                          onRebuildPreferredStay={
+                            isTripsTemplate
+                              ? (recId, stay) => void handleSelectPreferredStay(recId, stay, true)
+                              : undefined
+                          }
+                          reanchoringStayId={
+                            reanchoringStay?.recordId === displayedPlanRecord.id
+                              ? reanchoringStay.stayId
+                              : null
+                          }
+                          reanchoringSeconds={reanchoringSeconds}
+                          reanchorError={reanchorError}
                         />
                       )}
 
@@ -3290,8 +3604,9 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                 {/* Two-Path More Clarity Flow at the BOTTOM: (1) Ask Question (keep layout) OR (2) Refresh Plan (targeted Plan A / Plan B) */}
                 {activeChallenge.kind === 'project' && activeChallenge.escalationHistory.length > 0 && (() => {
                   const latestPlanRecord =
-                    activeChallenge.escalationHistory.find((r) => r.recordKind !== 'qa') ||
-                    activeChallenge.escalationHistory[0];
+                    activeChallenge.escalationHistory.find(
+                      (r) => r.recordKind !== 'qa' && r.recordKind !== 'stay_anchor',
+                    ) || activeChallenge.escalationHistory[0];
                   const routed = getRecommendedProviderForScenario(activeChallenge.templateId);
                   const providerLabel = formatProviderDisplayName(latestPlanRecord.provider || routed.provider);
                   const isTripsTemplate = activeChallenge.templateId === 'trips';
@@ -5951,8 +6266,12 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
           initialPreparedDraft={escalationModalState.preparedDraft ?? null}
           initialSuggestedProvider={escalationModalState.suggestedProvider}
           initialSuggestedReason={escalationModalState.suggestedReason}
-          onClose={() => setEscalationModalState(null)}
+          onClose={() => {
+            pendingEscalationMetaRef.current = null;
+            setEscalationModalState(null);
+          }}
           onCancelFlow={() => {
+            pendingEscalationMetaRef.current = null;
             setEscalationModalState(null);
             setPausedNotice(
               activeChallenge.bubbles.length === 0
@@ -6457,6 +6776,11 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                                     {record.model && (
                                       <span className="font-mono text-[11px] px-2 py-0.5 rounded bg-white/75 border border-white/80 text-slate-700">
                                         {record.model}
+                                      </span>
+                                    )}
+                                    {record.recordKind === 'stay_anchor' && (
+                                      <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-amber-50 border border-amber-200 text-amber-900">
+                                        {record.questionNote || 'Stay Anchor'}
                                       </span>
                                     )}
                                     <span className="text-[11px] text-slate-500">

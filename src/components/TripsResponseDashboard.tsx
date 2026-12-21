@@ -16,6 +16,8 @@ import {
   ExternalLink,
   Footprints,
   GitCommitHorizontal,
+  Home,
+  Hourglass,
   MapPin,
   MessageCircle,
   Moon,
@@ -25,11 +27,14 @@ import {
   Phone,
   Plane,
   Play,
+  RotateCcw,
   Search,
   ShieldAlert,
   ShieldCheck,
   Ship,
   Snowflake,
+  Sparkles,
+  Star,
   Sun,
   Sunrise,
   Sunset,
@@ -39,6 +44,11 @@ import {
   X,
 } from 'lucide-react';
 import { EscalationRecord } from '../types/planner';
+import {
+  buildStayId,
+  spliceStayAnchoredPlans,
+} from '../utils/tripsPlanPatch';
+import { formatElapsedDuration } from '../utils/useElapsedTimer';
 import {
   evaluateUrlTrust,
   sanitizePhoneHref,
@@ -99,6 +109,17 @@ export interface TripStayOption {
   commuteNote?: string;
   /** Matched vibe/amenity perks requested by the user */
   matchedPerks: string[];
+}
+
+export interface SelectedStayAnchorPayload {
+  stayId: string;
+  tierKey: StayTierKey;
+  tierLabel: string;
+  name: string;
+  area: string;
+  price: string;
+  perks: string[];
+  commuteNote?: string;
 }
 
 export interface TripTimelineStop {
@@ -1008,16 +1029,69 @@ interface TimelineLegCommute {
   kind: 'walk' | 'cab' | 'bus' | 'train' | 'boat' | 'next-day';
   label: string;
   detail?: string;
+  durationLabel?: string;
+  distanceLabel?: string;
+  durationMinutes?: number;
   href: string | null;
 }
 
-function extractCompactCommuteSnippet(text: string): string | undefined {
-  const minMatch = text.match(/(\d+(?:\s*[–-]\s*\d+)?)\s*(?:mins?|minutes?)\b/i);
-  const kmMatch = text.match(/(\d+(?:\.\d+)?)\s*(?:km|m)\b/i);
+interface ParsedCommuteMetrics {
+  durationLabel?: string;
+  distanceLabel?: string;
+  durationMinutes?: number;
+  combined?: string;
+}
+
+function parseCommuteMetrics(text: string): ParsedCommuteMetrics {
+  if (!text) return {};
+  let totalMinutes = 0;
+  let durationLabel: string | undefined;
+
+  // Match "1 hr 20 min", "1.5 hrs", "2h 15m"
+  const hrMinMatch = text.match(/(\d+(?:\.\d+)?)\s*(?:hrs?|hours?|h)\b(?:\s*(\d+)\s*(?:mins?|minutes?|m)\b)?/i);
+  // Match range like "15-25 min" or single "20 mins"
+  const minRangeMatch = !hrMinMatch
+    ? text.match(/(\d+(?:\s*[–-]\s*\d+)?)\s*(?:mins?|minutes?|m)\b/i)
+    : null;
+
+  if (hrMinMatch) {
+    const hrs = Number(hrMinMatch[1]);
+    const extraMins = hrMinMatch[2] ? Number(hrMinMatch[2]) : 0;
+    totalMinutes = Math.round(hrs * 60) + extraMins;
+    const wholeH = Math.floor(totalMinutes / 60);
+    const remM = totalMinutes % 60;
+    durationLabel = remM > 0 ? `${wholeH} hr ${remM} min` : `${wholeH} hr`;
+  } else if (minRangeMatch) {
+    const compact = minRangeMatch[1].replace(/\s+/g, '');
+    durationLabel = `${compact} min`;
+    const parts = compact.split(/[–-]/).map(Number).filter((n) => !Number.isNaN(n));
+    if (parts.length === 2) {
+      totalMinutes = Math.round((parts[0] + parts[1]) / 2);
+    } else if (parts.length === 1) {
+      totalMinutes = parts[0];
+    }
+  }
+
+  const kmMatch = text.match(/(\d+(?:\.\d+)?)\s*(km|m)\b/i);
+  const distanceLabel = kmMatch ? `${kmMatch[1]} ${kmMatch[2].toLowerCase()}` : undefined;
   const parts: string[] = [];
-  if (minMatch) parts.push(`${minMatch[1].replace(/\s+/g, '')} min`);
-  if (kmMatch) parts.push(kmMatch[0].replace(/\s+/g, ' '));
-  return parts.length > 0 ? parts.join(' · ') : undefined;
+  if (durationLabel) parts.push(durationLabel);
+  if (distanceLabel) parts.push(distanceLabel);
+
+  return {
+    durationLabel,
+    distanceLabel,
+    durationMinutes: totalMinutes > 0 ? totalMinutes : undefined,
+    combined: parts.length > 0 ? parts.join(' · ') : undefined,
+  };
+}
+
+function formatTotalTravelMinutes(mins: number): string {
+  if (mins <= 0) return '';
+  if (mins < 60) return `${mins} min`;
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  return m > 0 ? `${h} hr ${m} min` : `${h} hr`;
 }
 
 function buildDirectionsUrl(
@@ -1054,22 +1128,29 @@ function buildLegCommute(
 
   const explicit = (stop.commuteToNext || '').trim();
   if (explicit && /\b(end\s+of\s+day|overnight|same\s+place|no\s+commute)\b/i.test(explicit)) {
+    const m = parseCommuteMetrics(explicit);
     return {
       kind: 'next-day',
       label: nextDate.dateLabel,
-      detail: 'Break',
+      detail: m.durationLabel ? `Return ${m.durationLabel}` : 'Break',
+      durationLabel: m.durationLabel,
+      distanceLabel: m.distanceLabel,
+      durationMinutes: m.durationMinutes,
       href: null,
     };
   }
 
   if (explicit) {
     const lower = explicit.toLowerCase();
-    const detail = extractCompactCommuteSnippet(explicit);
+    const metrics = parseCommuteMetrics(explicit);
     if (/\b(walk|walking|stroll|on\s*foot)\b/.test(lower)) {
       return {
         kind: 'walk',
         label: 'Walk',
-        detail,
+        detail: metrics.combined,
+        durationLabel: metrics.durationLabel,
+        distanceLabel: metrics.distanceLabel,
+        durationMinutes: metrics.durationMinutes,
         href: buildDirectionsUrl(stop.location, nextStop.location, 'walking', destHint),
       };
     }
@@ -1077,7 +1158,10 @@ function buildLegCommute(
       return {
         kind: 'boat',
         label: 'Ferry',
-        detail,
+        detail: metrics.combined,
+        durationLabel: metrics.durationLabel,
+        distanceLabel: metrics.distanceLabel,
+        durationMinutes: metrics.durationMinutes,
         href: buildDirectionsUrl(stop.location, nextStop.location, 'transit', destHint),
       };
     }
@@ -1085,7 +1169,10 @@ function buildLegCommute(
       return {
         kind: 'train',
         label: 'Train',
-        detail,
+        detail: metrics.combined,
+        durationLabel: metrics.durationLabel,
+        distanceLabel: metrics.distanceLabel,
+        durationMinutes: metrics.durationMinutes,
         href: buildDirectionsUrl(stop.location, nextStop.location, 'transit', destHint),
       };
     }
@@ -1093,7 +1180,10 @@ function buildLegCommute(
       return {
         kind: 'bus',
         label: 'Bus',
-        detail,
+        detail: metrics.combined,
+        durationLabel: metrics.durationLabel,
+        distanceLabel: metrics.distanceLabel,
+        durationMinutes: metrics.durationMinutes,
         href: buildDirectionsUrl(stop.location, nextStop.location, 'transit', destHint),
       };
     }
@@ -1105,7 +1195,10 @@ function buildLegCommute(
     return {
       kind: 'cab',
       label: modeLabel,
-      detail,
+      detail: metrics.combined,
+      durationLabel: metrics.durationLabel,
+      distanceLabel: metrics.distanceLabel,
+      durationMinutes: metrics.durationMinutes,
       href: buildDirectionsUrl(stop.location, nextStop.location, 'driving', destHint),
     };
   }
@@ -1129,27 +1222,39 @@ function buildLegCommute(
   );
 
   if (/\b(ferry|boat\s*ride|jetty)\b/.test(cueText)) {
+    const metrics = parseCommuteMetrics(cueText);
     return {
       kind: 'boat',
       label: 'Ferry',
-      detail: extractCompactCommuteSnippet(cueText),
+      detail: metrics.combined,
+      durationLabel: metrics.durationLabel,
+      distanceLabel: metrics.distanceLabel,
+      durationMinutes: metrics.durationMinutes,
       href: buildDirectionsUrl(stop.location, nextStop.location, 'transit', destHint),
     };
   }
 
   if (sharesLandmark || (walkCue && !hasDriveCue) || (kmVal !== null && kmVal <= 1.5)) {
+    const metrics = walkCue ? parseCommuteMetrics(cueText) : {};
     return {
       kind: 'walk',
       label: 'Walk',
-      detail: walkCue ? extractCompactCommuteSnippet(cueText) : undefined,
+      detail: metrics.combined,
+      durationLabel: metrics.durationLabel,
+      distanceLabel: metrics.distanceLabel,
+      durationMinutes: metrics.durationMinutes,
       href: buildDirectionsUrl(stop.location, nextStop.location, 'walking', destHint),
     };
   }
 
+  const metrics = hasDriveCue || kmVal !== null ? parseCommuteMetrics(cueText) : {};
   return {
     kind: 'cab',
     label: 'Cab',
-    detail: hasDriveCue || kmVal !== null ? extractCompactCommuteSnippet(cueText) : undefined,
+    detail: metrics.combined,
+    durationLabel: metrics.durationLabel,
+    distanceLabel: metrics.distanceLabel,
+    durationMinutes: metrics.durationMinutes,
     href: buildDirectionsUrl(stop.location, nextStop.location, 'driving', destHint),
   };
 }
@@ -1589,14 +1694,35 @@ const MovingCardStrip: React.FC<MovingCardStripProps> = ({
 
 interface TripsResponseDashboardProps {
   record: EscalationRecord;
+  onSelectPreferredStay?: (stay: SelectedStayAnchorPayload) => void;
+  onResetPreferredStay?: () => void;
+  onRebuildPreferredStay?: (stay: SelectedStayAnchorPayload) => void;
+  reanchoringStayId?: string | null;
+  reanchoringSeconds?: number;
+  reanchorError?: string | null;
 }
 
 export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
   record,
+  onSelectPreferredStay,
+  onResetPreferredStay,
+  onRebuildPreferredStay,
+  reanchoringStayId = null,
+  reanchoringSeconds = 0,
+  reanchorError = null,
 }) => {
+  const activeAnchoredCache = record.preferredStayId
+    ? record.stayAnchoredPlans?.[record.preferredStayId]
+    : undefined;
+
+  const effectiveResponseText = useMemo(() => {
+    if (!activeAnchoredCache?.planSectionsText) return record.responseText;
+    return spliceStayAnchoredPlans(record.responseText, activeAnchoredCache.planSectionsText);
+  }, [record.responseText, activeAnchoredCache?.planSectionsText]);
+
   const parsed = useMemo(
-    () => parseTripsBlueprint(record.responseText, record.groundingLinks),
-    [record.responseText, record.groundingLinks],
+    () => parseTripsBlueprint(effectiveResponseText, record.groundingLinks),
+    [effectiveResponseText, record.groundingLinks],
   );
 
   const tripStartDate = useMemo(() => {
@@ -1696,7 +1822,11 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
 
   const renderStayCard = (stay: TripStayOption, idx: number, _duplicate = false) => {
     const style = getStayTierStyle(stay.tierKey);
-    const stayKey = `${stay.tierKey}-${stay.name}-${idx}`;
+    const stayId = buildStayId(stay.tierKey, stay.name);
+    const stayKey = `${stayId}-${idx}`;
+    const isStarred = record.preferredStayId === stayId;
+    const isCached = Boolean(record.stayAnchoredPlans?.[stayId]);
+    const isReanchoringThis = reanchoringStayId === stayId;
     const phoneHref = stay.contact ? sanitizePhoneHref(stay.contact) : null;
     const quickLinks = [
       ...(stay.link
@@ -1705,11 +1835,26 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
       ...stay.bookLinks,
     ].slice(0, 4);
 
+    const stayPayload: SelectedStayAnchorPayload = {
+      stayId,
+      tierKey: stay.tierKey,
+      tierLabel: stay.tierLabel,
+      name: stay.name,
+      area: stay.area,
+      price: stay.price,
+      perks: stay.matchedPerks,
+      commuteNote: stay.commuteNote,
+    };
+
     return (
       <div
         key={stayKey}
         style={{ background: style.bg }}
-        className={`w-full rounded-3xl backdrop-blur-2xl border ${style.border} text-slate-900 p-5 flex flex-col gap-3 relative overflow-hidden shadow-[0_22px_48px_-22px_rgba(15,23,42,0.28),inset_0_1px_0_rgba(255,255,255,0.92)]`}
+        className={`w-full rounded-3xl backdrop-blur-2xl border text-slate-900 p-5 flex flex-col gap-3 relative overflow-hidden shadow-[0_22px_48px_-22px_rgba(15,23,42,0.28),inset_0_1px_0_rgba(255,255,255,0.92)] transition-shadow ${
+          isStarred
+            ? 'border-amber-500 ring-2 ring-amber-400/70'
+            : style.border
+        }`}
       >
         <div
           aria-hidden="true"
@@ -1730,6 +1875,52 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
               </div>
             )}
           </div>
+          {onSelectPreferredStay && (
+            <button
+              type="button"
+              aria-pressed={isStarred}
+              disabled={Boolean(reanchoringStayId) && !isReanchoringThis}
+              onClick={() => {
+                if (isStarred) {
+                  onResetPreferredStay?.();
+                } else {
+                  onSelectPreferredStay(stayPayload);
+                }
+              }}
+              title={
+                isStarred
+                  ? 'Preferred stay selected — click to return to the standard itinerary'
+                  : isCached
+                    ? 'Switch itinerary & timeline to this stay (saved)'
+                    : 'Star as your preferred stay to optimize itinerary, safety & nightlife'
+              }
+              className={`shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap disabled:opacity-45 disabled:cursor-not-allowed ${
+                isStarred
+                  ? 'bg-amber-500 text-white border-amber-600 shadow-sm hover:bg-amber-600'
+                  : 'bg-white/85 text-slate-700 border-slate-300/80 hover:border-amber-400 hover:bg-amber-50/90 hover:text-amber-900'
+              }`}
+            >
+              {isReanchoringThis ? (
+                <Hourglass className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />
+              ) : (
+                <Star
+                  className={`w-3.5 h-3.5 shrink-0 ${
+                    isStarred ? 'fill-white text-white' : 'text-amber-500'
+                  }`}
+                  aria-hidden="true"
+                />
+              )}
+              <span>
+                {isReanchoringThis
+                  ? formatElapsedDuration(reanchoringSeconds)
+                  : isStarred
+                    ? 'Preferred'
+                    : isCached
+                      ? 'Saved'
+                      : 'Star'}
+              </span>
+            </button>
+          )}
         </div>
 
         {/* Plan A / Plan B match stickers linking this stay directly to nearby tour plans */}
@@ -2384,7 +2575,10 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
               <h3 className="text-base font-bold text-slate-900">Itinerary</h3>
               <p className="text-xs text-slate-600 truncate">
                 {parsed.plans.length} plan{parsed.plans.length === 1 ? '' : 's'} · {activePlan.stops.length} stop
-                {activePlan.stops.length === 1 ? '' : 's'} in {activePlanShortLabel} · Card glow reflects time of day &amp; weather
+                {activePlan.stops.length === 1 ? '' : 's'} in {activePlanShortLabel}
+                {activeAnchoredCache
+                  ? ` · Tailored to ${activeAnchoredCache.stayName}`
+                  : ' · Standard plan (star a stay above to optimize around it)'}
               </p>
             </div>
             <span className="w-8 h-8 rounded-full bg-white/75 hover:bg-white border border-slate-200/80 flex items-center justify-center text-slate-700 shrink-0">
@@ -2398,6 +2592,160 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
 
           {openSections.itinerary && (
             <>
+              {/* Background Stay-Anchor Optimization Status */}
+              {reanchoringStayId && (
+                <div
+                  role="status"
+                  aria-live="polite"
+                  className="rounded-2xl bg-amber-50/90 border border-amber-300/80 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs text-amber-950"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <Hourglass className="w-4 h-4 animate-spin text-amber-700 shrink-0" aria-hidden="true" />
+                    <span className="font-semibold">
+                      Re-optimizing itinerary, safety &amp; nightlife around your starred hotel in background...
+                    </span>
+                    <span className="font-mono tabular-nums font-bold text-amber-900">
+                      {formatElapsedDuration(reanchoringSeconds)}
+                    </span>
+                  </div>
+                  <span className="text-[11px] text-amber-900/85">
+                    Zero personal data sent · logged in Escalations
+                  </span>
+                </div>
+              )}
+
+              {reanchorError && !reanchoringStayId && (
+                <div className="rounded-2xl bg-red-50/85 border border-red-200/85 px-4 py-2.5 text-xs text-red-900 flex flex-wrap items-center justify-between gap-2">
+                  <span>{reanchorError}</span>
+                  {onResetPreferredStay && (
+                    <button
+                      type="button"
+                      onClick={onResetPreferredStay}
+                      className="font-semibold underline whitespace-nowrap cursor-pointer"
+                    >
+                      Keep Standard Plan
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {/* Active Preferred Stay Intelligence Card (Time Management, Night Safety & Nightlife) */}
+              {activeAnchoredCache && (
+                <div className="rounded-2xl bg-gradient-to-br from-amber-50/90 via-white/90 to-teal-50/75 border border-amber-300/80 p-4 flex flex-col gap-3 shadow-sm">
+                  <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-amber-200/70">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <Star className="w-4 h-4 fill-amber-500 text-amber-600 shrink-0" aria-hidden="true" />
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-slate-900 truncate">
+                          Preferred Stay Active: {activeAnchoredCache.stayName}
+                        </div>
+                        <div className="text-[11px] text-slate-600 truncate">
+                          {[activeAnchoredCache.stayArea, activeAnchoredCache.stayTierLabel]
+                            .filter(Boolean)
+                            .join(' · ') || 'Itinerary re-sequenced around this hotel'}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                      {onRebuildPreferredStay && (() => {
+                        const matchedStay = parsed.stays.find(
+                          (st) => buildStayId(st.tierKey, st.name) === activeAnchoredCache.stayId,
+                        );
+                        if (!matchedStay) return null;
+                        return (
+                          <button
+                            type="button"
+                            disabled={Boolean(reanchoringStayId)}
+                            onClick={() =>
+                              onRebuildPreferredStay({
+                                stayId: activeAnchoredCache.stayId,
+                                tierKey: matchedStay.tierKey,
+                                tierLabel: matchedStay.tierLabel,
+                                name: matchedStay.name,
+                                area: matchedStay.area,
+                                price: matchedStay.price,
+                                perks: matchedStay.matchedPerks,
+                                commuteNote: matchedStay.commuteNote,
+                              })
+                            }
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white/90 hover:bg-white border border-slate-300/80 text-[11px] font-semibold text-slate-800 cursor-pointer whitespace-nowrap disabled:opacity-45"
+                          >
+                            <Sparkles className="w-3 h-3 text-teal-700" aria-hidden="true" />
+                            <span>Re-run</span>
+                          </button>
+                        );
+                      })()}
+                      {onResetPreferredStay && (
+                        <button
+                          type="button"
+                          onClick={onResetPreferredStay}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white/90 hover:bg-white border border-amber-300/85 text-[11px] font-semibold text-amber-950 cursor-pointer whitespace-nowrap"
+                        >
+                          <RotateCcw className="w-3 h-3" aria-hidden="true" />
+                          <span>Standard Plan</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {activeAnchoredCache.insight && (
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 text-xs">
+                      {activeAnchoredCache.insight.timeVerdict && (
+                        <div className="rounded-xl bg-white/85 border border-slate-200/80 p-3 flex flex-col gap-1">
+                          <div className="inline-flex items-center gap-1.5 text-[11px] font-bold text-teal-900">
+                            <Clock className="w-3.5 h-3.5 text-teal-700 shrink-0" aria-hidden="true" />
+                            <span>Time Management</span>
+                          </div>
+                          <p className="text-[11.5px] text-slate-700 leading-relaxed">
+                            {activeAnchoredCache.insight.timeVerdict}
+                          </p>
+                        </div>
+                      )}
+                      {(activeAnchoredCache.insight.nightSafety || activeAnchoredCache.insight.returnCutoff) && (
+                        <div className="rounded-xl bg-white/85 border border-slate-200/80 p-3 flex flex-col gap-1">
+                          <div className="inline-flex items-center gap-1.5 text-[11px] font-bold text-emerald-900">
+                            <ShieldCheck className="w-3.5 h-3.5 text-emerald-700 shrink-0" aria-hidden="true" />
+                            <span>Night Travel Safety</span>
+                          </div>
+                          {activeAnchoredCache.insight.returnCutoff && (
+                            <div className="text-[11px] font-semibold text-amber-900">
+                              Safe return: {activeAnchoredCache.insight.returnCutoff}
+                            </div>
+                          )}
+                          {activeAnchoredCache.insight.nightSafety && (
+                            <p className="text-[11.5px] text-slate-700 leading-relaxed">
+                              {activeAnchoredCache.insight.nightSafety}
+                            </p>
+                          )}
+                        </div>
+                      )}
+                      {activeAnchoredCache.insight.nightlife && (
+                        <div className="rounded-xl bg-white/85 border border-slate-200/80 p-3 flex flex-col gap-1">
+                          <div className="inline-flex items-center gap-1.5 text-[11px] font-bold text-indigo-900">
+                            <Moon className="w-3.5 h-3.5 text-indigo-700 shrink-0" aria-hidden="true" />
+                            <span>Nearby Nightlife &amp; Evenings</span>
+                          </div>
+                          <p className="text-[11.5px] text-slate-700 leading-relaxed">
+                            {activeAnchoredCache.insight.nightlife}
+                          </p>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {activeAnchoredCache.insight && activeAnchoredCache.insight.tips.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-700 pt-1">
+                      {activeAnchoredCache.insight.tips.map((tip, tIdx) => (
+                        <span key={tIdx} className="inline-flex items-start gap-1.5">
+                          <span aria-hidden="true" className="text-amber-600 font-bold">·</span>
+                          <span>{tip}</span>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex flex-col gap-1">
                   {staysMatchingActivePlan.length > 0 && (
@@ -2814,6 +3162,28 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
         const timelineStops = filteredStops.length > 0 ? filteredStops : activePlan.stops;
         const hiddenBreakCount = activePlan.stops.length - timelineStops.length;
 
+        // Compute total known transit minutes per calendar day for quick pacing clarity
+        const dayTransitTotals: Array<{ dayLabel: string; minutes: number }> = [];
+        const dayTotalsMap = new Map<string, { dayLabel: string; minutes: number }>();
+        timelineStops.forEach((stop, idx) => {
+          if (idx >= timelineStops.length - 1) return;
+          const nextStop = timelineStops[idx + 1];
+          const d1 = resolveStopDateInfo(stop.day, tripStartDate, idx);
+          const d2 = resolveStopDateInfo(nextStop.day, tripStartDate, idx + 1);
+          const leg = buildLegCommute(stop, nextStop, d1, d2, tripDestHint);
+          if (leg && leg.kind !== 'next-day' && leg.durationMinutes) {
+            const label = d1.dayShort || d1.dateLabel;
+            const prev = dayTotalsMap.get(d1.dayKey) || { dayLabel: label, minutes: 0 };
+            prev.minutes += leg.durationMinutes;
+            dayTotalsMap.set(d1.dayKey, prev);
+          }
+        });
+        dayTotalsMap.forEach((val) => {
+          if (val.minutes > 0) dayTransitTotals.push(val);
+        });
+
+        const activeHotelName = activeAnchoredCache?.stayName;
+
         return (
           <div
             className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-slate-950/60 backdrop-blur-md"
@@ -2839,10 +3209,24 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
                   <p className="text-xs sm:text-sm text-slate-500 font-medium">
                     {activePlan.name} · {timelineStops.length} place
                     {timelineStops.length === 1 ? '' : 's'} to visit
+                    {activeHotelName ? ` · Base: ${activeHotelName}` : ''}
                     {hiddenBreakCount > 0
                       ? ` · ${hiddenBreakCount} break${hiddenBreakCount === 1 ? '' : 's'} hidden`
                       : ''}
                   </p>
+                  {dayTransitTotals.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-semibold text-teal-900 tabular-nums pt-0.5">
+                      <span className="inline-flex items-center gap-1 text-slate-500 font-medium">
+                        <Clock className="w-3 h-3" aria-hidden="true" />
+                        <span>Total travel time:</span>
+                      </span>
+                      {dayTransitTotals.map((dt) => (
+                        <span key={dt.dayLabel}>
+                          {dt.dayLabel}: <span className="text-slate-900">{formatTotalTravelMinutes(dt.minutes)}</span>
+                        </span>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
@@ -2878,11 +3262,31 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
               {/* Scrollable Alternating Horizontal Infographic */}
               <div className="flex-1 overflow-x-auto overflow-y-auto px-6 sm:px-10 py-6 sm:py-10 bg-white">
                 <div className="flex items-center w-max mx-auto">
-                  {/* Left neutral end-cap */}
-                  <div
-                    aria-hidden="true"
-                    className="w-7 sm:w-10 h-11 bg-slate-200/85 shrink-0 rounded-l-md"
-                  />
+                  {/* Start Anchor: Starred Hotel node when active, otherwise neutral cap */}
+                  {activeHotelName ? (
+                    <div className="w-[140px] sm:w-[155px] shrink-0 flex flex-col items-center">
+                      <div className="h-[178px] sm:h-[192px] w-full flex flex-col items-center justify-end pb-3 px-2 text-center">
+                        <div className="w-12 h-12 rounded-2xl bg-amber-500 text-white flex items-center justify-center shadow-md mb-1.5">
+                          <Home className="w-6 h-6" aria-hidden="true" />
+                        </div>
+                        <div className="text-[10px] font-bold uppercase tracking-wider text-amber-800">
+                          Start From Stay
+                        </div>
+                        <div className="text-[11px] font-bold text-slate-900 line-clamp-2 leading-tight">
+                          {activeHotelName}
+                        </div>
+                      </div>
+                      <div className="w-full h-11 bg-gradient-to-r from-amber-500 to-teal-500 rounded-l-full flex items-center justify-center">
+                        <Star className="w-4 h-4 fill-white text-white" aria-hidden="true" />
+                      </div>
+                      <div className="h-[178px] sm:h-[192px] w-full" aria-hidden="true" />
+                    </div>
+                  ) : (
+                    <div
+                      aria-hidden="true"
+                      className="w-7 sm:w-10 h-11 bg-slate-200/85 shrink-0 rounded-l-md"
+                    />
+                  )}
 
                   {timelineStops.map((stop, idx) => {
                     const color = timelinePalette[idx % timelinePalette.length];
@@ -3015,10 +3419,16 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
                           </div>
                         </div>
 
-                        {/* Commute Connector Stretch (Walk / Cab button or Next Day divider) */}
+                        {/* Commute Connector Stretch (Mode + exact travel time right on the bar!) */}
                         {leg && (
-                          <div className="w-[106px] sm:w-[118px] shrink-0 flex flex-col items-center">
-                            <div className="h-[178px] sm:h-[192px] w-full" aria-hidden="true" />
+                          <div className="w-[126px] sm:w-[144px] shrink-0 flex flex-col items-center">
+                            <div className="h-[178px] sm:h-[192px] w-full flex flex-col items-center justify-end pb-1.5">
+                              {leg.durationMinutes !== undefined && leg.durationMinutes >= 45 && leg.kind !== 'next-day' && (
+                                <span className="text-[10px] font-bold text-amber-800 whitespace-nowrap">
+                                  Long leg · plan buffer
+                                </span>
+                              )}
+                            </div>
                             <div
                               style={{
                                 background:
@@ -3026,7 +3436,7 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
                                     ? 'linear-gradient(90deg, rgba(203,213,225,0.65) 0%, rgba(226,232,240,0.95) 50%, rgba(203,213,225,0.65) 100%)'
                                     : `linear-gradient(90deg, ${color} 0%, ${nextColor} 100%)`,
                               }}
-                              className="w-full h-11 flex items-center justify-center relative px-1"
+                              className="w-full h-11 flex items-center justify-center relative px-1.5"
                             >
                               {leg.kind === 'next-day' ? (
                                 <span
@@ -3041,26 +3451,40 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
                                   target="_blank"
                                   rel="noopener noreferrer nofollow"
                                   title={`${leg.label}${leg.detail ? ` (${leg.detail})` : ''} from ${stop.location} to ${nextStop?.location || ''} — open Google Maps directions`}
-                                  className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full border shadow-[0_6px_14px_-6px_rgba(15,23,42,0.45)] text-[10.5px] font-extrabold whitespace-nowrap transition-transform hover:scale-105 cursor-pointer ${
-                                    leg.kind === 'walk'
-                                      ? 'bg-emerald-50 hover:bg-white border-emerald-300 text-emerald-900'
-                                      : 'bg-white hover:bg-slate-50 border-slate-300 text-slate-900'
+                                  className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full border shadow-[0_6px_14px_-6px_rgba(15,23,42,0.45)] text-[10.5px] font-extrabold whitespace-nowrap tabular-nums transition-transform hover:scale-105 cursor-pointer ${
+                                    leg.durationMinutes !== undefined && leg.durationMinutes >= 45
+                                      ? 'bg-amber-50 hover:bg-amber-100 border-amber-400 text-amber-950'
+                                      : leg.kind === 'walk'
+                                        ? 'bg-emerald-50 hover:bg-white border-emerald-300 text-emerald-900'
+                                        : 'bg-white hover:bg-slate-50 border-slate-300 text-slate-900'
                                   }`}
                                 >
                                   <LegIcon
                                     className={`w-3.5 h-3.5 shrink-0 ${
-                                      leg.kind === 'walk' ? 'text-emerald-700' : 'text-indigo-700'
+                                      leg.durationMinutes !== undefined && leg.durationMinutes >= 45
+                                        ? 'text-amber-700'
+                                        : leg.kind === 'walk'
+                                          ? 'text-emerald-700'
+                                          : 'text-indigo-700'
                                     }`}
                                     aria-hidden="true"
                                   />
-                                  <span>{leg.label}</span>
+                                  <span>
+                                    {leg.label}
+                                    {leg.durationLabel ? ` · ${leg.durationLabel}` : ''}
+                                  </span>
                                 </a>
                               )}
                             </div>
                             <div className="h-[178px] sm:h-[192px] w-full flex flex-col items-center justify-start pt-1.5">
-                              {leg.detail && leg.kind !== 'next-day' && (
-                                <span className="text-[10px] font-semibold text-slate-500 text-center leading-tight px-1 whitespace-nowrap">
-                                  {leg.detail}
+                              {leg.kind !== 'next-day' && (leg.distanceLabel || (!leg.durationLabel && leg.detail)) && (
+                                <span className="text-[10.5px] font-semibold text-slate-600 text-center leading-tight px-1 whitespace-nowrap tabular-nums">
+                                  {leg.distanceLabel || leg.detail}
+                                </span>
+                              )}
+                              {leg.kind !== 'next-day' && !leg.durationLabel && !leg.distanceLabel && (
+                                <span className="text-[10px] text-slate-400 text-center leading-tight px-1 whitespace-nowrap">
+                                  Check Maps time
                                 </span>
                               )}
                             </div>
@@ -3070,11 +3494,36 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
                     );
                   })}
 
-                  {/* Right neutral end-cap */}
-                  <div
-                    aria-hidden="true"
-                    className="w-7 sm:w-10 h-11 bg-slate-200/85 shrink-0 rounded-r-md"
-                  />
+                  {/* End Anchor: Back to Starred Hotel node when active, otherwise neutral cap */}
+                  {activeHotelName ? (
+                    <div className="w-[140px] sm:w-[155px] shrink-0 flex flex-col items-center">
+                      <div className="h-[178px] sm:h-[192px] w-full" aria-hidden="true" />
+                      <div className="w-full h-11 bg-gradient-to-r from-slate-500 to-amber-500 rounded-r-full flex items-center justify-center">
+                        <ShieldCheck className="w-4 h-4 text-white" aria-hidden="true" />
+                      </div>
+                      <div className="h-[178px] sm:h-[192px] w-full flex flex-col items-center justify-start pt-3 px-2 text-center gap-0.5">
+                        <div className="w-10 h-10 rounded-2xl bg-amber-100 border border-amber-300 text-amber-800 flex items-center justify-center mb-1">
+                          <Home className="w-5 h-5" aria-hidden="true" />
+                        </div>
+                        <div className="text-[10px] font-bold uppercase tracking-wider text-amber-800">
+                          Back to Stay
+                        </div>
+                        <div className="text-[11px] font-bold text-slate-900 line-clamp-2 leading-tight">
+                          {activeHotelName}
+                        </div>
+                        {activeAnchoredCache?.insight?.returnCutoff && (
+                          <div className="text-[10px] font-semibold text-emerald-800 leading-tight mt-0.5">
+                            By {activeAnchoredCache.insight.returnCutoff}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  ) : (
+                    <div
+                      aria-hidden="true"
+                      className="w-7 sm:w-10 h-11 bg-slate-200/85 shrink-0 rounded-r-md"
+                    />
+                  )}
                 </div>
               </div>
 

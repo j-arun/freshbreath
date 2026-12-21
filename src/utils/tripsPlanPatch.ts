@@ -1,4 +1,18 @@
+import type { StayAnchorInsight } from '../types/planner';
+
 export type TargetPlanScope = 'planA' | 'planB' | 'both';
+
+export interface ZeroPiiStayAnchorInput {
+  destination: string;
+  tripWindow?: string;
+  stayName: string;
+  stayArea?: string;
+  stayTierLabel?: string;
+  stayPrice?: string;
+  stayPerks?: string[];
+  stayCommuteNote?: string;
+  plansOnlyText: string;
+}
 
 const STOP_WORDS = new Set([
   'plan',
@@ -72,7 +86,7 @@ function splitTopLevelSections(raw: string): string[] {
   return raw
     .replace(/\r\n/g, '\n')
     .trim()
-    .split(/(?=^===\s*(?:ALERTS|TRANSIT|STAY:|PLAN:|EXPLORE|CONTACTS\s*&\s*LINKS))/im)
+    .split(/(?=^===\s*(?:STAY_INSIGHT|ALERTS|TRANSIT|STAY:|PLAN:|EXPLORE|CONTACTS\s*&\s*LINKS))/im)
     .map((s) => s.trim())
     .filter(Boolean);
 }
@@ -217,4 +231,154 @@ export function spliceTargetedPlanUpdate(
   }
 
   return incomingClean;
+}
+
+/**
+ * Deterministic ID for a stay option so switching hotels or restoring the standard itinerary is stable.
+ */
+export function buildStayId(tierKey: string, name: string): string {
+  const normTier = (tierKey || 'within').trim().toLowerCase();
+  const normName = (name || 'stay')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  return `${normTier}::${normName || 'stay'}`;
+}
+
+/**
+ * Extracts strictly the === PLAN: ... === sections from a Trips response so zero personal info
+ * or unrelated sections ever leave in a background stay-anchor request.
+ */
+export function extractPlanSectionsOnly(rawText: string): string {
+  const sections = splitTopLevelSections(rawText);
+  return sections
+    .filter((s) => /^===\s*PLAN:/i.test(s.split('\n')[0] || ''))
+    .join('\n\n')
+    .trim();
+}
+
+/**
+ * Replaces ONLY the === PLAN: ... === blocks inside originalPlanText with the stay-anchored
+ * plan blocks from incomingText, keeping Alerts, Transit, Stays, Explore, and Contacts untouched.
+ */
+export function spliceStayAnchoredPlans(
+  originalPlanText: string,
+  incomingText: string,
+): string {
+  const origSections = splitTopLevelSections(originalPlanText);
+  const incomingPlanSections = splitTopLevelSections(incomingText).filter((s) =>
+    /^===\s*PLAN:/i.test(s.split('\n')[0] || ''),
+  );
+  if (origSections.length === 0 || incomingPlanSections.length === 0) {
+    return originalPlanText;
+  }
+
+  const firstPlanIdx = origSections.findIndex((s) => /^===\s*PLAN:/i.test(s.split('\n')[0] || ''));
+  if (firstPlanIdx < 0) return originalPlanText;
+
+  const nonPlanBefore = origSections.slice(0, firstPlanIdx).filter((s) => !/^===\s*PLAN:/i.test(s.split('\n')[0] || ''));
+  const nonPlanAfter = origSections.slice(firstPlanIdx).filter((s) => !/^===\s*PLAN:/i.test(s.split('\n')[0] || ''));
+
+  return [...nonPlanBefore, ...incomingPlanSections, ...nonPlanAfter].join('\n\n');
+}
+
+/**
+ * Parses the structured === STAY_INSIGHT === block returned by the stay-anchor rebuild prompt.
+ */
+export function parseStayAnchorInsight(rawText: string): StayAnchorInsight | undefined {
+  const sections = splitTopLevelSections(rawText);
+  const insightBlock = sections.find((s) => /^===\s*STAY_INSIGHT\s*===?$/i.test(s.split('\n')[0] || ''));
+  if (!insightBlock) return undefined;
+
+  const lines = insightBlock.split('\n').slice(1);
+  let timeVerdict: string | undefined;
+  let nightSafety: string | undefined;
+  let returnCutoff: string | undefined;
+  let nightlife: string | undefined;
+  const tips: string[] = [];
+
+  for (const raw of lines) {
+    const line = raw.trim().replace(/^[-*•]\s+/, '');
+    if (!line) continue;
+    const m = line.match(/^\*{0,2}([A-Za-z_ ]+)\*{0,2}:\s*(.+)$/);
+    if (!m) continue;
+    const key = m[1].trim().toUpperCase().replace(/\s+/g, '_');
+    const val = m[2].replace(/\*\*/g, '').trim();
+    if (!val || /^(none|n\/a|blank|omit|-)$/i.test(val)) continue;
+
+    if (key === 'TIME_VERDICT' || key === 'TIME_MANAGEMENT' || key === 'TIME') {
+      timeVerdict = val;
+    } else if (key === 'NIGHT_SAFETY' || key === 'SAFETY') {
+      nightSafety = val;
+    } else if (key === 'RETURN_CUTOFF' || key === 'SAFE_RETURN_BY' || key === 'CUTOFF') {
+      returnCutoff = val;
+    } else if (key === 'NIGHTLIFE' || key === 'NEARBY_NIGHTLIFE' || key === 'EVENINGS') {
+      nightlife = val;
+    } else if (key === 'TIP' || key === 'SMART_TIP' || key === 'TIPS') {
+      if (tips.length < 4) tips.push(val);
+    }
+  }
+
+  if (!timeVerdict && !nightSafety && !returnCutoff && !nightlife && tips.length === 0) {
+    return undefined;
+  }
+
+  return { timeVerdict, nightSafety, returnCutoff, nightlife, tips };
+}
+
+/**
+ * Shared Zero-PII prompt builder for re-anchoring a trip's itinerary & timeline around one preferred stay.
+ * Contains strictly trip geography, selected hotel details, and itinerary stops — zero user personal profile data.
+ */
+export function buildZeroPiiStayAnchorPrompt(input: ZeroPiiStayAnchorInput): string {
+  const perks = (input.stayPerks || []).filter(Boolean).slice(0, 6).join(', ');
+  const stayMeta = [
+    `Name: ${input.stayName}`,
+    input.stayArea ? `Area: ${input.stayArea}` : null,
+    input.stayTierLabel ? `Tier: ${input.stayTierLabel}` : null,
+    input.stayPrice ? `Approx rate: ${input.stayPrice}` : null,
+    perks ? `Amenities: ${perks}` : null,
+    input.stayCommuteNote ? `Baseline commute note: ${input.stayCommuteNote}` : null,
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  return [
+    'STAY-ANCHORED ITINERARY RE-OPTIMIZATION (ZERO PERSONAL DATA — TRIP LOGISTICS ONLY)',
+    '',
+    `DESTINATION: ${input.destination || 'Selected trip destination'}`,
+    ...(input.tripWindow ? [`TRIP WINDOW: ${input.tripWindow}`] : []),
+    '',
+    'SELECTED PREFERRED HOTEL / STAY:',
+    stayMeta,
+    '',
+    'CURRENT STANDARD ITINERARY (RE-OPTIMIZE AROUND THE HOTEL ABOVE):',
+    input.plansOnlyText,
+    '',
+    'GOAL:',
+    'Re-order and fine-tune the itinerary (keeping the same Plan A / Plan B structure and calendar dates) so staying at THIS exact hotel gives the smartest use of time, zero unnecessary backtracking, strong daylight & night-travel safety, and practical nearby evening/nightlife suggestions.',
+    '',
+    'STRICT INTELLIGENCE RULES:',
+    '- Cluster stops geographically around this hotel so each day flows naturally with minimal back-and-forth transit.',
+    '- Include realistic morning departure time FROM this hotel (note commute in Stop 1 Watch Out or What to do) and avoid wasting long midday round-trips back to the hotel if it is far from the sights (explicitly mention when an afternoon rest break IS convenient if central).',
+    '- Schedule remote hills, ghats, waterfalls, beaches, or poorly lit stretches in safe daylight hours and set clear evening return-to-hotel cutoffs.',
+    '- Explicitly tell the traveler whether night travel back to this hotel is safe (lighting, cab/auto availability, traffic) and name nearby nightlife, late cafes, live music, sunset walks, or calm resort evening spots close to THIS hotel.',
+    '- NEVER omit travel time between consecutive stops: every STOP line MUST include the 11th field with travel mode + exact duration + approx distance (e.g. `Cab · 25 min (9 km)`, `Walk · 8 min (600 m)`, `Cab · 1 hr 15 min (38 km)`, or `End of day — 20 min cab back to hotel`).',
+    '- Do NOT regenerate Alerts, Transit, Stays, Explore, or Contacts & Links.',
+    '',
+    'OUTPUT FORMAT (STRICT, EXACT MARKERS):',
+    '=== STAY_INSIGHT ===',
+    'TIME_VERDICT: <1-2 lines on time saved / route flow / whether midday hotel rest breaks make sense from this stay>',
+    'NIGHT_SAFETY: <1-2 lines on whether night travel back to this hotel is safe (roads, lighting, late cab availability)>',
+    'RETURN_CUTOFF: <Short safe return target e.g. 8:30 PM from outer sights · 10:30 PM near town>',
+    'NIGHTLIFE: <1-2 lines naming nearby nightlife, beach clubs, bars, night markets, late cafes, or quiet evening vibe close to this stay>',
+    'TIP: <Small high-signal stay-specific tip 1>',
+    'TIP: <Small high-signal stay-specific tip 2>',
+    '',
+    '=== PLAN: Plan A — <Short Catchy Name> ===',
+    'STOP: <Date e.g. 22/6/2026> | <Time slot e.g. 8:00 AM – 10:00 AM> | <Location> | <Duration> | <Weather> | <What to do> | <Local food to try> | <Watch out / safety / hotel-return tip> | <blank> | <Optional verified HTTPS URL or blank> | <Commute to next stop e.g. Cab · 25 min (9 km) / Walk · 8 min (600 m) / End of day — 20 min cab back to hotel>',
+    '',
+    '(Include === PLAN: Plan B — ... === as well if Plan B is present in the standard itinerary above.)',
+  ].join('\n');
 }

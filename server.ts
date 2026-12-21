@@ -14,6 +14,10 @@ import {
   generateTotpSecret,
   verifyTotpCode,
 } from './server/totp';
+import {
+  buildZeroPiiStayAnchorPrompt,
+  extractPlanSectionsOnly,
+} from './src/utils/tripsPlanPatch';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -714,6 +718,101 @@ async function startServer() {
       res.json(result);
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Outbound gateway request failed.';
+      const status =
+        message.includes('not configured') ||
+        message.includes('Invalid') ||
+        message.includes('required') ||
+        message.includes('valid public') ||
+        message.includes('Unsupported')
+          ? 400
+          : 500;
+      res.status(status).json({ error: message });
+    }
+  });
+
+  // Zero-PII Stay-Anchor Itinerary Re-optimization (runs in background without MITM/OTP popup).
+  // Strictly constructs the prompt server-side from trip destination, selected hotel metadata,
+  // and === PLAN: === blocks ONLY — zero personal profile data is accepted or transmitted.
+  // Returns literalPrompt alongside the response so the frontend records every call in the Escalations Audit Log.
+  app.post('/api/gateway/reanchor-trip-stay', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const username = req.authUsername;
+      if (!username) {
+        res.status(401).json({ error: 'Authentication required.' });
+        return;
+      }
+
+      const {
+        provider,
+        providerConfig,
+        apiKey,
+        destination,
+        tripWindow,
+        stay,
+        plansText,
+      } = req.body ?? {};
+
+      const cleanText = (val: unknown, maxLen: number): string =>
+        typeof val === 'string' ? val.trim().replace(/\r\n/g, '\n').slice(0, maxLen) : '';
+
+      const stayObj = stay && typeof stay === 'object' ? (stay as Record<string, unknown>) : {};
+      const stayName = cleanText(stayObj.name, 140);
+      if (!stayName) {
+        res.status(400).json({ error: 'A selected stay name is required to optimize the itinerary.' });
+        return;
+      }
+
+      const safePlansOnly = extractPlanSectionsOnly(cleanText(plansText, 9000));
+      if (!safePlansOnly) {
+        res.status(400).json({ error: 'No structured === PLAN: === itinerary blocks were found to re-anchor.' });
+        return;
+      }
+
+      const stayPerks = Array.isArray(stayObj.perks)
+        ? stayObj.perks
+            .filter((p): p is string => typeof p === 'string' && p.trim().length > 0)
+            .map((p) => p.trim().slice(0, 60))
+            .slice(0, 6)
+        : [];
+
+      const literalPrompt = buildZeroPiiStayAnchorPrompt({
+        destination: cleanText(destination, 120),
+        tripWindow: cleanText(tripWindow, 80) || undefined,
+        stayName,
+        stayArea: cleanText(stayObj.area, 160) || undefined,
+        stayTierLabel: cleanText(stayObj.tierLabel, 40) || undefined,
+        stayPrice: cleanText(stayObj.price, 80) || undefined,
+        stayPerks,
+        stayCommuteNote: cleanText(stayObj.commuteNote, 180) || undefined,
+        plansOnlyText: safePlansOnly,
+      });
+
+      const adapter = resolveOutboundAdapter(provider || 'gemini');
+      const rawCfg = providerConfig && typeof providerConfig === 'object' ? (providerConfig as Record<string, unknown>) : {};
+      const resolvedSessionKey =
+        adapter.providerId === 'gemini'
+          ? undefined
+          : typeof apiKey === 'string' && apiKey.trim()
+            ? apiKey.trim()
+            : undefined;
+
+      const result = await adapter.sendPrompt(
+        {
+          endpointUrl: typeof rawCfg.endpointUrl === 'string' ? rawCfg.endpointUrl : undefined,
+          model: typeof rawCfg.model === 'string' ? rawCfg.model : undefined,
+          useSearchGrounding:
+            typeof rawCfg.useSearchGrounding === 'boolean' ? rawCfg.useSearchGrounding : true,
+          apiKey: resolvedSessionKey,
+        },
+        literalPrompt,
+      );
+
+      res.json({
+        ...result,
+        literalPrompt,
+      });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Background itinerary re-optimization failed.';
       const status =
         message.includes('not configured') ||
         message.includes('Invalid') ||

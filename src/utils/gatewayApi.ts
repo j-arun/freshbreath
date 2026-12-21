@@ -422,3 +422,88 @@ export async function escalateToSuperiorThought(
     tokensEstimated: Boolean(data.tokensEstimated),
   };
 }
+
+export async function reanchorTripStayBackground(
+  token: string,
+  params: {
+    provider: OutboundProviderId;
+    providerConfig: OutboundProviderEndpointConfig;
+    apiKey?: string;
+    destination: string;
+    tripWindow?: string;
+    stay: {
+      name: string;
+      area?: string;
+      tierLabel?: string;
+      price?: string;
+      perks?: string[];
+      commuteNote?: string;
+    };
+    plansText: string;
+  },
+  signal?: AbortSignal,
+): Promise<{
+  provider: OutboundProviderId;
+  adapter: string;
+  model: string;
+  literalPrompt: string;
+  text: string;
+  groundingLinks: GroundingLink[];
+  latencyMs: number;
+  inputTokens: number;
+  outputTokens: number;
+  totalTokens: number;
+  tokensEstimated: boolean;
+}> {
+  const res = await fetch('/api/gateway/reanchor-trip-stay', {
+    method: 'POST',
+    signal,
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({
+      provider: params.provider,
+      providerConfig: {
+        endpointUrl: params.providerConfig.endpointUrl,
+        model: params.providerConfig.model,
+        useSearchGrounding: params.providerConfig.useSearchGrounding,
+      },
+      apiKey: params.apiKey?.trim() || undefined,
+      destination: params.destination,
+      tripWindow: params.tripWindow,
+      stay: params.stay,
+      plansText: params.plansText,
+    }),
+  });
+  const data = (await res.json()) as {
+    error?: string;
+    provider?: OutboundProviderId;
+    adapter?: string;
+    model?: string;
+    literalPrompt?: string;
+    text?: string;
+    groundingLinks?: GroundingLink[];
+    latencyMs?: number;
+    inputTokens?: number;
+    outputTokens?: number;
+    totalTokens?: number;
+    tokensEstimated?: boolean;
+  };
+  if (!res.ok) {
+    throw new Error(data.error || 'Could not rebuild itinerary for the selected stay.');
+  }
+  return {
+    provider: data.provider ?? params.provider,
+    adapter: data.adapter ?? params.provider,
+    model: data.model ?? params.providerConfig.model ?? '',
+    literalPrompt: data.literalPrompt ?? '',
+    text: data.text ?? '',
+    groundingLinks: Array.isArray(data.groundingLinks) ? data.groundingLinks : [],
+    latencyMs: typeof data.latencyMs === 'number' ? data.latencyMs : 0,
+    inputTokens: typeof data.inputTokens === 'number' ? data.inputTokens : 0,
+    outputTokens: typeof data.outputTokens === 'number' ? data.outputTokens : 0,
+    totalTokens: typeof data.totalTokens === 'number' ? data.totalTokens : 0,
+    tokensEstimated: Boolean(data.tokensEstimated),
+  };
+}
