@@ -28,6 +28,7 @@ import {
 } from './TripsResponseDashboard';
 import { CommuteResponseDashboard } from './CommuteResponseDashboard';
 import { BuyerChoiceDashboard } from './BuyerChoiceDashboard';
+import { PromptCostInfoButton } from './PromptCostInfoButton';
 
 interface QuickMetric {
   label: string;
@@ -881,23 +882,38 @@ export const PublicResponseCard: React.FC<PublicResponseCardProps> = ({
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={() => void handleCopyPrompt()}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/80 hover:bg-white border border-slate-200/85 text-xs font-semibold text-slate-800 cursor-pointer transition-colors whitespace-nowrap shrink-0"
-        >
-          {copiedPrompt ? (
-            <>
-              <Check className="w-3.5 h-3.5 text-teal-700" aria-hidden="true" />
-              <span>Copied</span>
-            </>
-          ) : (
-            <>
-              <Copy className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Copy prompt</span>
-            </>
-          )}
-        </button>
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => void handleCopyPrompt()}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/80 hover:bg-white border border-slate-200/85 text-xs font-semibold text-slate-800 cursor-pointer transition-colors whitespace-nowrap shrink-0"
+          >
+            {copiedPrompt ? (
+              <>
+                <Check className="w-3.5 h-3.5 text-teal-700" aria-hidden="true" />
+                <span>Copied</span>
+              </>
+            ) : (
+              <>
+                <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Copy prompt</span>
+              </>
+            )}
+          </button>
+          <PromptCostInfoButton
+            promptText={record.literalPrompt || activePromptText}
+            responseText={record.responseText}
+            recordedInputTokens={record.inputTokens}
+            recordedOutputTokens={record.outputTokens}
+            tokensEstimated={record.tokensEstimated}
+            modelId={record.model}
+            provider={record.provider}
+            useSearchGrounding={record.provider === 'gemini'}
+            templateId={templateId}
+            variant="light"
+            align="right"
+          />
+        </div>
       </div>
 
       {/* Quick-Read Card Dashboard OR Dedicated Trips / Commute / Buyer's Choice Blueprint */}
