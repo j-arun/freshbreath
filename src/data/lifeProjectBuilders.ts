@@ -251,6 +251,19 @@ const TRIPS_FIELDS: BuilderFieldDef[] = [
     defaultValue: '',
   },
   {
+    key: 'transitModes',
+    label: 'Connectivity Options to Explore',
+    kind: 'chips',
+    fullWidth: true,
+    options: [
+      { id: 'car', label: 'Car / Cab' },
+      { id: 'bus', label: 'Bus' },
+      { id: 'train', label: 'Train' },
+      { id: 'flight', label: 'Flight' },
+    ],
+    defaultValue: ['car', 'bus', 'train', 'flight'],
+  },
+  {
     key: 'stayTypes',
     label: 'Stay Types to Price',
     kind: 'chips',
@@ -836,6 +849,7 @@ export const LIFE_PROJECT_BUILDERS: Record<
       const pace = labelFor(TRIPS_FIELDS, 'pace', getStr(v, 'pace')).toLowerCase();
       const budget = labelFor(TRIPS_FIELDS, 'budgetTier', getStr(v, 'budgetTier')).toLowerCase();
       const nightlyBudget = getStr(v, 'maxNightlyBudget');
+      const transitModes = labelsFor(TRIPS_FIELDS, 'transitModes', getArr(v, 'transitModes'));
       const stayTypes = labelsFor(TRIPS_FIELDS, 'stayTypes', getArr(v, 'stayTypes'));
       const priorities = labelsFor(TRIPS_FIELDS, 'priorities', getArr(v, 'priorities'));
       const note = getStr(v, 'note');
@@ -847,6 +861,7 @@ export const LIFE_PROJECT_BUILDERS: Record<
       return [
         `I am planning a ${days}-day trip from ${origin} to ${dest}${start ? ` starting ${start}` : ''} for ${count} ${count === 1 ? 'traveler' : 'travelers'} (real-time check as of ${checkedOn}).`,
         `Preferred pace is ${pace} with a ${budget} spend tier${nightlyBudget ? ` and target stay budget around ${nightlyBudget}` : ''}.`,
+        transitModes.length > 0 ? `Explore these travel modes (pick up to 3 best viable ones for this route & budget): ${transitModes.join(', ')}.` : '',
         stayTypes.length > 0 ? `Compare approximate nightly rates for: ${stayTypes.join(', ')}.` : '',
         priorities.length > 0 ? `Must cover: ${priorities.join(', ')}.` : '',
         note ? `Additional preference: ${note.replace(/\.$/, '')}.` : '',
@@ -858,7 +873,7 @@ export const LIFE_PROJECT_BUILDERS: Record<
       {
         id: 'full_reality',
         label: 'Full Trip Blueprint',
-        shortHint: 'Alerts · 3 budget stays · 2 timeline plans · Explore · Safe links',
+        shortHint: 'Transit (flip legs) · 3 stays w/ booking links · 2 plans · Explore · Alerts',
         buildPrompt: (n) =>
           `${n}
 
@@ -866,35 +881,51 @@ OUTPUT FORMAT — STRUCTURED TRIPS BLUEPRINT (STRICT, COPY-SAFE):
 Use these exact plain-text markers so every section renders in dedicated visual cards. Do NOT write long prose paragraphs.
 
 === ALERTS ===
-(Check real-time conditions for these exact travel dates — ideal when checking 3+ days before departure. Cover severe weather warnings, local/political unrest or protests, road closures, food/water scarcity, safety advisories to verify locally, AND mandatory prerequisites such as e-passes, trekking/city entry permits, timed slot bookings, or ID requirements.)
-ALERT: <Category e.g. Weather · Watch | Safety · Alert | Scarcity · Watch | Pass Required | Prerequisite> | <Date or window> | <Short crisp title> | <2-line explanation of what to watch out for or confirm locally before going> | <Action / official portal HTTPS URL if verified, else omit URL>
-(Include 2 to 6 ALERT lines covering real risks & passes. If nothing critical is active, still include 1 general advisory & pass check line.)
+(Real-time checks for these travel dates — ideal when checking 3+ days before departure. Cover weather warnings, local/political unrest or protests, road closures, food/water scarcity, safety reminders to confirm locally, AND mandatory prerequisites such as e-passes, trekking/entry permits, or ID requirements.)
+ALERT: <Category e.g. Weather · Watch | Safety · Alert | Scarcity · Watch | Pass Required | Prerequisite> | <Date or window> | <Short crisp title> | <2-line explanation of what to watch out for or confirm locally> | <Official portal HTTPS URL if verified, else blank>
+
+=== TRANSIT ===
+(Include ONLY viable modes from the user's selected options — MAXIMUM 3 cards total, prioritizing the smartest picks for this duration and budget. Never fabricate a train/flight if none serves the destination directly; explain any in-between transit/transfer step. Provide BOTH outbound From→To AND return To→From details so each card can be flipped.)
+MODE: <Car | Bus | Train | Flight>
+TITLE: <Short headline e.g. Self-Drive / Cab via NH 275>
+TOP_PICK: <Yes — brief reason | No>
+OUTBOUND_ROUTE: <From → To step-by-step including boarding point, stations/airports, and ANY in-between transfer/transit steps>
+OUTBOUND_TIME: <Duration or departure → arrival times>
+OUTBOUND_COST: <Approx cost range; for Car include total km, approx ₹/km or fuel+toll, and total>
+RETURN_ROUTE: <To → From return leg step-by-step including any transfer steps>
+RETURN_TIME: <Return duration or departure → arrival times>
+RETURN_COST: <Return cost or round-trip estimate>
+DETAIL: <Key detail: for Flight include travel time to/from airports; for Car include total round-trip km & rate/km; for Bus/Train include transfer/last-mile guidance>
+LINK: <Verified official HTTPS booking URL e.g. irctc.co.in, redbus.in, makemytrip.com, goindigo.in; omit if unsure>
+(Repeat MODE: ... block for each viable mode, max 3 cards total.)
 
 === STAY: Below Budget ===
 NAME: <Specific stay or area name>
 PRICE: <Approx nightly rate e.g. ₹2,200 / night>
 AREA: <Neighborhood / distance from key spots>
 RATING: <Type & approx rating e.g. Basic Lodge · 3.9/5>
-INCLUDED: <Comma-separated what IS included, e.g. Clean AC room, Wi-Fi, parking>
-EXCLUDED: <Comma-separated what is NOT included, e.g. Food separate, no campfire, no pool>
+INCLUDED: <Comma-separated what IS included>
+EXCLUDED: <Comma-separated what is NOT included>
 EXTRA: None — budget-first basic stay
 SUMMARY: <Crisp 1-2 line reality check relative to my stated nightly stay budget>
 IMAGE: <Genuine direct HTTPS public image URL ONLY if verified; otherwise omit>
 CONTACT: <Public phone/WhatsApp if verified; otherwise omit>
-LINK: <Verified official/booking HTTPS URL ONLY if real; otherwise omit>
+LINK: <Verified official stay HTTPS URL if known; otherwise omit>
+BOOK_LINKS: <Up to 2 safe HTTPS cross-check links as Label|URL separated by ; e.g. Booking.com|https://www.booking.com/... ; MakeMyTrip|https://www.makemytrip.com/...>
 
 === STAY: Within Budget ===
 NAME: <Specific stay or area name>
 PRICE: <Approx nightly rate matching my budget>
 AREA: <Neighborhood / distance from key spots>
 RATING: <Type & approx rating e.g. Boutique Hotel / Homestay · 4.4/5>
-INCLUDED: <Comma-separated inclusions e.g. Breakfast, hot water, balcony, parking>
+INCLUDED: <Comma-separated inclusions>
 EXCLUDED: <Comma-separated exclusions if any>
 EXTRA: <Balanced highlights at the exact budget>
 SUMMARY: <Crisp 1-2 line explanation of why this best balances my stay budget>
 IMAGE: <Genuine direct HTTPS public image URL ONLY if verified; otherwise omit>
 CONTACT: <Public phone/WhatsApp if verified; otherwise omit>
-LINK: <Verified official/booking HTTPS URL ONLY if real; otherwise omit>
+LINK: <Verified official stay HTTPS URL if known; otherwise omit>
+BOOK_LINKS: <Up to 2 safe HTTPS cross-check links as Label|URL separated by ;>
 
 === STAY: Slightly Above Budget ===
 NAME: <Specific resort / upgraded stay name>
@@ -903,45 +934,59 @@ AREA: <Neighborhood / scenic setting>
 RATING: <Type & approx rating e.g. Nature Resort · 4.7/5>
 INCLUDED: <Comma-separated base inclusions>
 EXCLUDED: <Any minor exclusions if relevant>
-EXTRA: <EXACT extra features gained by stretching slightly, e.g. All meals included, evening campfire, party lawn, attached bar/pool, panoramic views>
+EXTRA: <EXACT extra features gained: meals included, campfire, party lawn, attached bar/pool, scenic views>
 SUMMARY: <Crisp 1-2 line pitch showing why stretching slightly gives noticeably more experience>
 IMAGE: <Genuine direct HTTPS public image URL ONLY if verified; otherwise omit>
 CONTACT: <Public phone/WhatsApp if verified; otherwise omit>
-LINK: <Verified official/booking HTTPS URL ONLY if real; otherwise omit>
+LINK: <Verified official stay HTTPS URL if known; otherwise omit>
+BOOK_LINKS: <Up to 2 safe HTTPS cross-check links as Label|URL separated by ;>
 
 === PLAN: Plan A — <Short Catchy Name> ===
-(Top pick #1: Complete end-to-end timeline from Start Date departure to Return Home. Start card at origin city, add realistic breaks/sights, reach back to resort at night to freshen up & rest, continue next morning, end final card returning to origin city. Target 6 to 10 STOP entries total.)
-STOP: <Day label e.g. Day 1> | <Time e.g. 08:00 AM> | <Location / Stop name> | <Duration e.g. 1 hr stay / 45 min break / Overnight> | <Weather e.g. Sunny · 28°C / Misty & Cold · 14°C / Light Rain · 19°C> | <What to do in under 16 words> | <Local food to try here> | <Watch out for / tip> | <Optional verified HTTPS image URL or blank> | <Optional verified HTTPS URL or blank>
+(Top pick #1: Complete end-to-end timeline from Start Date departure to Return Home. Target 6 to 10 STOP entries.)
+STOP: <Day label> | <Time> | <Location / Stop name> | <Duration> | <Weather e.g. Sunny · 28°C / Misty & Cold · 14°C / Light Rain · 19°C> | <What to do in under 16 words> | <Local food to try here> | <Watch out for / tip> | <Optional verified HTTPS image URL or blank> | <Optional verified HTTPS URL or blank>
 
 === PLAN: Plan B — <Short Catchy Name> ===
-(Top pick #2: Alternative pace or route from Start Date departure through Return Home. Target 6 to 10 STOP entries total.)
+(Top pick #2: Alternative pace or route from Start Date departure through Return Home. Target 6 to 10 STOP entries.)
 STOP: <Day label> | <Time> | <Location / Stop name> | <Duration> | <Weather> | <What to do> | <Local food to try> | <Watch out for / tip> | <Optional verified HTTPS image URL or blank> | <Optional verified HTTPS URL or blank>
 
 === EXPLORE ===
-(List 3 to 5 must-do signature experiences across the covered places — e.g. zip-lining, viewpoints, parks, river/plantation walks. Max 5 items.)
-ITEM: <Short action title e.g. Zip-lining in Coorg> | <Location> | <Category e.g. Adventure | Nature | Culture | Food | Viewpoint> | <1-line "don't miss this" reason> | <Approx cost & time needed> | <Genuine verified HTTPS photo URL or blank> | <Verified official HTTPS URL or blank>
+(List 3 to 5 must-do signature experiences across the covered places. Max 5 items.)
+ITEM: <Short action title> | <Location> | <Category> | <1-line "don't miss this" reason> | <Approx cost & time needed> | <Genuine verified HTTPS photo URL or blank> | <Verified official HTTPS URL or blank>
 
 === CONTACTS & LINKS ===
-(Only verified official portals, booking/transit sites, emergency/tourism helplines, and public phone/WhatsApp contacts.)
 LINK: <Label> | <Verified official HTTPS URL>
 PHONE: <Label e.g. State Tourism Helpline> | <Public phone number>
 
 URL SAFETY (STRICT):
-- ONLY include verified, official, trusted HTTPS URLs (.gov/.nic.in, official tourism boards, official transit/rail/bus/airline sites, established booking/maps platforms, or reputable major news outlets).
-- NEVER include shortened links (bit.ly, tinyurl, etc.), non-HTTPS http:// links, affiliate/redirect URLs, personal blogs, or fabricated URLs. Omit any URL if unsure.`,
+- ONLY include verified, official, trusted HTTPS URLs (.gov/.nic.in, official tourism boards, irctc.co.in, redbus.in, booking.com, makemytrip.com, agoda.com, airbnb.co.in, airline sites, reputable news).
+- NEVER include shortened links (bit.ly, tinyurl, etc.), non-HTTPS http:// links, affiliate/redirect URLs, personal blogs, or fabricated URLs.`,
       },
       {
         id: 'transit_stays',
-        label: 'Stays, Alerts & Route',
-        shortHint: 'Alerts · 3 budget stays · Compact 2-plan timeline · Links',
+        label: 'Transit, Stays & Alerts',
+        shortHint: 'Up to 3 flippable transit cards · Budget stays · Booking links',
         buildPrompt: (n) =>
           `${n}
 
 OUTPUT FORMAT — STRUCTURED TRIPS BLUEPRINT (STRICT, COPY-SAFE):
-Use these exact markers focusing on budget-matched stays, live alerts/passes, and practical end-to-end timing.
+Use these exact markers focusing on viable connectivity (with From→To and To→From legs), budget-matched stays with cross-check booking links, and live alerts/passes.
 
 === ALERTS ===
-ALERT: <Category e.g. Weather · Watch | Safety · Alert | Scarcity · Watch | Pass Required> | <Date or window> | <Short title> | <2-line explanation & local check reminder> | <Official HTTPS URL or blank>
+ALERT: <Category> | <Date or window> | <Short title> | <2-line explanation & local check reminder> | <Official HTTPS URL or blank>
+
+=== TRANSIT ===
+(Max 3 viable modes from user's selections; include both outbound & return legs.)
+MODE: <Car | Bus | Train | Flight>
+TITLE: <Headline>
+TOP_PICK: <Yes — reason | No>
+OUTBOUND_ROUTE: <From → To incl. transfers>
+OUTBOUND_TIME: <Duration or departure/arrival times>
+OUTBOUND_COST: <Cost; for Car include km & ₹/km>
+RETURN_ROUTE: <To → From incl. transfers>
+RETURN_TIME: <Duration or departure/arrival times>
+RETURN_COST: <Return cost>
+DETAIL: <Airport transit time / total km & rate / transfer instructions>
+LINK: <Verified HTTPS booking URL or omit>
 
 === STAY: Below Budget ===
 NAME: <Stay name>
@@ -953,8 +998,9 @@ EXCLUDED: <What is NOT included>
 EXTRA: Basic stay-only option
 SUMMARY: <1-2 line comparison vs my budget>
 IMAGE: <Verified HTTPS URL or omit>
-CONTACT: <Public phone if verified or omit>
-LINK: <Verified HTTPS URL or omit>
+CONTACT: <Public phone or omit>
+LINK: <Official HTTPS URL or omit>
+BOOK_LINKS: <Label|https://... ; Label|https://...>
 
 === STAY: Within Budget ===
 NAME: <Stay name>
@@ -966,8 +1012,9 @@ EXCLUDED: <What is NOT included>
 EXTRA: <Balanced perks>
 SUMMARY: <1-2 line comparison vs my budget>
 IMAGE: <Verified HTTPS URL or omit>
-CONTACT: <Public phone if verified or omit>
-LINK: <Verified HTTPS URL or omit>
+CONTACT: <Public phone or omit>
+LINK: <Official HTTPS URL or omit>
+BOOK_LINKS: <Label|https://... ; Label|https://...>
 
 === STAY: Slightly Above Budget ===
 NAME: <Stay / resort name>
@@ -979,8 +1026,9 @@ EXCLUDED: <Minor exclusions if any>
 EXTRA: <Exact extra perks: meals, campfire, party space, bar/pool, views>
 SUMMARY: <1-2 line pitch showing what the extra spend unlocks>
 IMAGE: <Verified HTTPS URL or omit>
-CONTACT: <Public phone if verified or omit>
-LINK: <Verified HTTPS URL or omit>
+CONTACT: <Public phone or omit>
+LINK: <Official HTTPS URL or omit>
+BOOK_LINKS: <Label|https://... ; Label|https://...>
 
 === PLAN: Plan A — Direct & Efficient ===
 STOP: <Day> | <Time> | <Location> | <Duration> | <Weather> | <What to do> | <Food to try> | <Watch out> | <Optional HTTPS image> | <Optional HTTPS link>
@@ -1000,15 +1048,29 @@ Only include verified official/trusted HTTPS URLs (no shorteners, http://, affil
       {
         id: 'relaxed_flow',
         label: 'Relaxed Scenic Escape',
-        shortHint: 'Easy-pace timeline · Comfort stays · Weather & must-dos',
+        shortHint: 'Easy-pace timeline · Flippable transit · Comfort stays',
         buildPrompt: (n) =>
           `${n}
 
 OUTPUT FORMAT — STRUCTURED TRIPS BLUEPRINT (STRICT, COPY-SAFE):
-Design a calm, low-fatigue trip with generous breaks, realistic resort returns, and scenic highlights using these exact markers:
+Design a calm, low-fatigue trip with realistic resort returns and scenic highlights using these exact markers:
 
 === ALERTS ===
 ALERT: <Category> | <Date or window> | <Short title> | <2-line explanation & local verification reminder> | <Official HTTPS URL or blank>
+
+=== TRANSIT ===
+(Max 3 calmest viable modes from user's selections; include both outbound & return legs.)
+MODE: <Car | Bus | Train | Flight>
+TITLE: <Headline>
+TOP_PICK: <Yes — reason | No>
+OUTBOUND_ROUTE: <From → To incl. transfers>
+OUTBOUND_TIME: <Duration or departure/arrival times>
+OUTBOUND_COST: <Cost; for Car include km & ₹/km>
+RETURN_ROUTE: <To → From incl. transfers>
+RETURN_TIME: <Duration or departure/arrival times>
+RETURN_COST: <Return cost>
+DETAIL: <Airport transit time / total km & rate / transfer instructions>
+LINK: <Verified HTTPS booking URL or omit>
 
 === STAY: Below Budget ===
 NAME: <Stay name>
@@ -1021,7 +1083,8 @@ EXTRA: Basic quiet stay
 SUMMARY: <1-2 line note vs my budget>
 IMAGE: <Verified HTTPS URL or omit>
 CONTACT: <Public phone or omit>
-LINK: <Verified HTTPS URL or omit>
+LINK: <Official HTTPS URL or omit>
+BOOK_LINKS: <Label|https://... ; Label|https://...>
 
 === STAY: Within Budget ===
 NAME: <Stay name>
@@ -1034,7 +1097,8 @@ EXTRA: <Balanced comfort perks>
 SUMMARY: <1-2 line note vs my budget>
 IMAGE: <Verified HTTPS URL or omit>
 CONTACT: <Public phone or omit>
-LINK: <Verified HTTPS URL or omit>
+LINK: <Official HTTPS URL or omit>
+BOOK_LINKS: <Label|https://... ; Label|https://...>
 
 === STAY: Slightly Above Budget ===
 NAME: <Resort name>
@@ -1047,7 +1111,8 @@ EXTRA: <Exact resort upgrades: meals, campfire, pool/bar, quiet views>
 SUMMARY: <1-2 line note vs my budget>
 IMAGE: <Verified HTTPS URL or omit>
 CONTACT: <Public phone or omit>
-LINK: <Verified HTTPS URL or omit>
+LINK: <Official HTTPS URL or omit>
+BOOK_LINKS: <Label|https://... ; Label|https://...>
 
 === PLAN: Plan A — Calm Highlights ===
 STOP: <Day> | <Time> | <Location> | <Duration> | <Weather> | <What to do> | <Food to try> | <Watch out> | <Optional HTTPS image> | <Optional HTTPS link>

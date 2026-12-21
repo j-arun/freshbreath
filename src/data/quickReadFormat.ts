@@ -40,7 +40,9 @@ export function appendQuickReadFormat(basePrompt: string): string {
   if (
     (trimmed.includes('=== SUMMARY ===') && trimmed.includes('=== CARD:')) ||
     (trimmed.includes('=== ALERTS ===') &&
-      (trimmed.includes('=== STAY:') || trimmed.includes('=== PLAN:')))
+      (trimmed.includes('=== TRANSIT ===') ||
+        trimmed.includes('=== STAY:') ||
+        trimmed.includes('=== PLAN:')))
   ) {
     return trimmed;
   }

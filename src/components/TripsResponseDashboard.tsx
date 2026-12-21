@@ -1,5 +1,9 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
+  ArrowLeftRight,
+  Bus,
+  Car,
   ChevronLeft,
   ChevronRight,
   Clock,
@@ -15,16 +19,19 @@ import {
   Mountain,
   Pause,
   Phone,
+  Plane,
   Play,
   ShieldAlert,
   ShieldCheck,
   Snowflake,
   Star,
   Sun,
+  Sunrise,
+  Sunset,
   Ticket,
+  TrainFront,
   Utensils,
   X,
-  AlertTriangle,
 } from 'lucide-react';
 import { EscalationRecord } from '../types/planner';
 import {
@@ -37,6 +44,24 @@ export interface TripAlertItem {
   category: string;
   window: string;
   title: string;
+  detail: string;
+  link?: { label: string; href: string; official: boolean };
+}
+
+export type TransitModeKey = 'car' | 'bus' | 'train' | 'flight';
+
+export interface TripTransitOption {
+  modeKey: TransitModeKey;
+  modeLabel: string;
+  title: string;
+  topPick: boolean;
+  topPickReason?: string;
+  outboundRoute: string;
+  outboundTime: string;
+  outboundCost: string;
+  returnRoute: string;
+  returnTime: string;
+  returnCost: string;
   detail: string;
   link?: { label: string; href: string; official: boolean };
 }
@@ -58,6 +83,7 @@ export interface TripStayOption {
   imageUrl?: string;
   contact?: string;
   link?: { label: string; href: string; official: boolean };
+  bookLinks: Array<{ label: string; href: string; official: boolean }>;
 }
 
 export interface TripTimelineStop {
@@ -106,6 +132,7 @@ export interface TripPhoneContact {
 export interface ParsedTripsBlueprint {
   isStructured: boolean;
   alerts: TripAlertItem[];
+  transit: TripTransitOption[];
   stays: TripStayOption[];
   plans: TripTourPlan[];
   explore: TripExploreItem[];
@@ -132,7 +159,9 @@ function validateSafeUrl(raw: string | undefined): {
 }
 
 function extractFirstPriceHero(priceText: string): string {
-  const match = priceText.match(/(?:₹|Rs\.?|INR|\$|€|£)\s*[\d,]+(?:\s*[–-]\s*(?:₹|Rs\.?|INR|\$|€|£)?\s*[\d,]+)?/i);
+  const match = priceText.match(
+    /(?:₹|Rs\.?|INR|\$|€|£)\s*[\d,]+(?:\s*[–-]\s*(?:₹|Rs\.?|INR|\$|€|£)?\s*[\d,]+)?/i,
+  );
   if (match) return match[0].replace(/\s+/g, ' ').trim();
   const numMatch = priceText.match(/\d[\d,]*/);
   if (numMatch) return numMatch[0];
@@ -186,6 +215,20 @@ function splitPipeFields(raw: string): string[] {
   return raw.split('|').map((s) => s.trim());
 }
 
+function normalizeTransitMode(raw: string): { key: TransitModeKey; label: string } {
+  const lower = raw.toLowerCase();
+  if (lower.includes('flight') || lower.includes('air') || lower.includes('plane')) {
+    return { key: 'flight', label: 'Flight' };
+  }
+  if (lower.includes('train') || lower.includes('rail')) {
+    return { key: 'train', label: 'Train' };
+  }
+  if (lower.includes('bus') || lower.includes('coach')) {
+    return { key: 'bus', label: 'Bus' };
+  }
+  return { key: 'car', label: 'Car / Cab' };
+}
+
 export function parseTripsBlueprint(
   rawText: string,
   groundingLinks?: Array<{ title: string; uri: string }>,
@@ -194,6 +237,7 @@ export function parseTripsBlueprint(
   const result: ParsedTripsBlueprint = {
     isStructured: false,
     alerts: [],
+    transit: [],
     stays: [],
     plans: [],
     explore: [],
@@ -239,14 +283,13 @@ export function parseTripsBlueprint(
     });
   };
 
-  const hasTripsMarkers = /^===\s*(?:ALERTS|STAY:|PLAN:|EXPLORE|CONTACTS\s*&\s*LINKS)/im.test(
-    text,
-  );
+  const hasTripsMarkers =
+    /^===\s*(?:ALERTS|TRANSIT|STAY:|PLAN:|EXPLORE|CONTACTS\s*&\s*LINKS)/im.test(text);
 
   if (hasTripsMarkers) {
     result.isStructured = true;
     const blocks = text.split(
-      /(?=^===\s*(?:ALERTS|STAY:|PLAN:|EXPLORE|CONTACTS\s*&\s*LINKS))/im,
+      /(?=^===\s*(?:ALERTS|TRANSIT|STAY:|PLAN:|EXPLORE|CONTACTS\s*&\s*LINKS))/im,
     );
 
     for (const block of blocks) {
@@ -283,6 +326,56 @@ export function parseTripsBlueprint(
               : undefined,
           });
         }
+      } else if (/^===\s*TRANSIT/i.test(header)) {
+        let current: Record<string, string> | null = null;
+        const flushTransit = () => {
+          if (!current || !current.MODE || result.transit.length >= 3) return;
+          const modeInfo = normalizeTransitMode(current.MODE);
+          const rawLinkMatch = current.LINK?.match(/https?:\/\/[^\s<>"')\]]+/);
+          const safeLink = rawLinkMatch ? validateSafeUrl(rawLinkMatch[0]) : null;
+          if (rawLinkMatch && !safeLink) result.blockedLinkCount += 1;
+          if (safeLink) pushSafeLink(`${modeInfo.label}: ${current.TITLE || 'Book'}`, safeLink.href);
+
+          const tpRaw = current.TOP_PICK || '';
+          const isTop = /^yes\b/i.test(tpRaw.trim());
+          const tpReason = tpRaw
+            .replace(/^yes\s*[—–-]*\s*/i, '')
+            .replace(/^no\b.*$/i, '')
+            .trim();
+
+          result.transit.push({
+            modeKey: modeInfo.key,
+            modeLabel: modeInfo.label,
+            title: current.TITLE || `${modeInfo.label} Option`,
+            topPick: isTop,
+            topPickReason: tpReason || undefined,
+            outboundRoute: current.OUTBOUND_ROUTE || 'Check direct or transfer route',
+            outboundTime: current.OUTBOUND_TIME || '',
+            outboundCost: current.OUTBOUND_COST || '',
+            returnRoute: current.RETURN_ROUTE || current.OUTBOUND_ROUTE || 'Same route in reverse',
+            returnTime: current.RETURN_TIME || current.OUTBOUND_TIME || '',
+            returnCost: current.RETURN_COST || current.OUTBOUND_COST || '',
+            detail: current.DETAIL || '',
+            link: safeLink
+              ? { label: safeLink.hostname, href: safeLink.href, official: safeLink.official }
+              : undefined,
+          });
+        };
+
+        for (const raw of body) {
+          const line = raw.trim().replace(/^[-*•]\s+/, '');
+          const m = line.match(/^\*{0,2}([A-Za-z_ ]+)\*{0,2}:\s*(.+)$/);
+          if (!m) continue;
+          const key = m[1].trim().toUpperCase().replace(/\s+/g, '_');
+          const val = m[2].replace(/\*\*/g, '').trim();
+          if (key === 'MODE') {
+            flushTransit();
+            current = { MODE: val };
+          } else if (current) {
+            current[key] = val;
+          }
+        }
+        flushTransit();
       } else if (/^===\s*STAY:\s*(.+?)\s*===?$/i.test(header)) {
         const tierRaw = header.match(/^===\s*STAY:\s*(.+?)\s*===?$/i)?.[1]?.trim() || '';
         const lowerTier = tierRaw.toLowerCase();
@@ -301,8 +394,11 @@ export function parseTripsBlueprint(
         const kv: Record<string, string> = {};
         for (const raw of body) {
           const line = raw.trim().replace(/^[-*•]\s+/, '');
-          const m = line.match(/^\*{0,2}([A-Za-z ]+)\*{0,2}:\s*(.+)$/);
-          if (m) kv[m[1].trim().toUpperCase()] = m[2].replace(/\*\*/g, '').trim();
+          const m = line.match(/^\*{0,2}([A-Za-z_ ]+)\*{0,2}:\s*(.+)$/);
+          if (m)
+            kv[m[1].trim().toUpperCase().replace(/\s+/g, '_')] = m[2]
+              .replace(/\*\*/g, '')
+              .trim();
         }
         const safeImg = validateSafeUrl(kv.IMAGE);
         const rawLinkMatch = kv.LINK?.match(/https?:\/\/[^\s<>"')\]]+/);
@@ -310,6 +406,32 @@ export function parseTripsBlueprint(
         if (rawLinkMatch && !safeLink) result.blockedLinkCount += 1;
         if (safeLink) pushSafeLink(kv.NAME || tierLabel, safeLink.href);
         if (kv.CONTACT) pushSafePhone(kv.NAME || `${tierLabel} Stay`, kv.CONTACT);
+
+        const bookLinks: Array<{ label: string; href: string; official: boolean }> = [];
+        const rawBook = kv.BOOK_LINKS || '';
+        if (rawBook && !/^(omit|none|n\/a|blank)$/i.test(rawBook)) {
+          const entries = rawBook
+            .split(';')
+            .map((s) => s.trim())
+            .filter(Boolean);
+          for (const entry of entries) {
+            if (bookLinks.length >= 2) break;
+            const [lbl, urlPart] = entry.includes('|')
+              ? entry.split('|').map((s) => s.trim())
+              : ['Check rate', entry];
+            const urlMatch = (urlPart || '').match(/https?:\/\/[^\s<>"')\]]+/);
+            const safe = urlMatch ? validateSafeUrl(urlMatch[0]) : null;
+            if (urlMatch && !safe) result.blockedLinkCount += 1;
+            if (safe) {
+              bookLinks.push({
+                label: lbl || safe.hostname,
+                href: safe.href,
+                official: safe.official,
+              });
+              pushSafeLink(`${kv.NAME || tierLabel} · ${lbl || safe.hostname}`, safe.href);
+            }
+          }
+        }
 
         const price = kv.PRICE || 'Check live rate';
         result.stays.push({
@@ -329,13 +451,16 @@ export function parseTripsBlueprint(
               ? kv.EXTRA
               : kv.INCLUDED || kv.EXCLUDED || 'Balanced stay option.'),
           imageUrl: safeImg?.href,
-          contact: kv.CONTACT && !/^(omit|none|n\/a)$/i.test(kv.CONTACT) ? kv.CONTACT : undefined,
+          contact:
+            kv.CONTACT && !/^(omit|none|n\/a)$/i.test(kv.CONTACT) ? kv.CONTACT : undefined,
           link: safeLink
             ? { label: safeLink.hostname, href: safeLink.href, official: safeLink.official }
             : undefined,
+          bookLinks,
         });
       } else if (/^===\s*PLAN:\s*(.+?)\s*===?$/i.test(header)) {
-        const name = header.match(/^===\s*PLAN:\s*(.+?)\s*===?$/i)?.[1]?.trim() || 'Tour Plan';
+        const name =
+          header.match(/^===\s*PLAN:\s*(.+?)\s*===?$/i)?.[1]?.trim() || 'Tour Plan';
         const stops: TripTimelineStop[] = [];
         for (const raw of body) {
           const line = raw.trim().replace(/^[-*•]\s+/, '');
@@ -418,14 +543,12 @@ export function parseTripsBlueprint(
     }
   }
 
-  // Always collect safe grounding links as well
   if (groundingLinks && groundingLinks.length > 0) {
     for (const gl of groundingLinks) {
       pushSafeLink(gl.title || 'Verified Source', gl.uri);
     }
   }
 
-  // Fallback for unstructured responses: still sweep safe URLs and phone numbers
   if (!result.isStructured) {
     result.blockedLinkCount += extractUrlsAndCountBlocked(text, seenUrls, result.links);
     const phoneRegex = /(?:\+?\d[\d\s\-()]{7,16}\d)/g;
@@ -434,66 +557,247 @@ export function parseTripsBlueprint(
     }
   }
 
-  // Ensure stays appear in exact tier order: Below -> Within -> Slightly Above
   const order: Record<StayTierKey, number> = { below: 0, within: 1, above: 2 };
   result.stays.sort((a, b) => order[a.tierKey] - order[b.tierKey]);
 
   return result;
 }
 
-function getWeatherVisual(weather: string): {
+type TimePeriod = 'morning' | 'afternoon' | 'evening' | 'night';
+
+function detectTimePeriod(timeStr: string, weatherStr: string): TimePeriod {
+  const combined = `${timeStr} ${weatherStr}`.toLowerCase();
+  if (
+    combined.includes('overnight') ||
+    combined.includes('midnight') ||
+    combined.includes('night')
+  ) {
+    return 'night';
+  }
+  const timeMatch = timeStr.match(/(\d{1,2})(?::(\d{2}))?\s*(am|pm)?/i);
+  if (timeMatch) {
+    let hour = Number(timeMatch[1]);
+    const meridiem = (timeMatch[3] || '').toLowerCase();
+    if (meridiem === 'pm' && hour < 12) hour += 12;
+    if (meridiem === 'am' && hour === 12) hour = 0;
+    if (hour >= 20 || hour < 5) return 'night';
+    if (hour >= 17) return 'evening';
+    if (hour >= 12) return 'afternoon';
+    return 'morning';
+  }
+  if (combined.includes('sunset') || combined.includes('dusk') || combined.includes('evening')) {
+    return 'evening';
+  }
+  if (combined.includes('afternoon') || combined.includes('noon')) {
+    return 'afternoon';
+  }
+  return 'morning';
+}
+
+interface AtmosphereTheme {
+  isDark: boolean;
+  periodLabel: string;
+  cardBg: string;
+  border: string;
+  glow: string;
+  pattern: React.CSSProperties;
   icon: React.ReactNode;
-  tint: string;
-  labelTone: string;
-} {
-  const lower = weather.toLowerCase();
-  if (lower.includes('rain') || lower.includes('shower') || lower.includes('storm') || lower.includes('drizzle')) {
+  dayBadge: string;
+  chip: string;
+}
+
+/**
+ * Generates authentic 3D translucent glass backgrounds matching BOTH
+ * time of day (morning / afternoon / evening / night) AND weather
+ * (sunny / drizzling / rain / mist / cold / cloudy).
+ */
+function getAtmosphereTheme(timeStr: string, weatherStr: string): AtmosphereTheme {
+  const period = detectTimePeriod(timeStr, weatherStr);
+  const w = weatherStr.toLowerCase();
+  const isRain =
+    w.includes('rain') || w.includes('drizzl') || w.includes('shower') || w.includes('storm');
+  const isMist = w.includes('mist') || w.includes('fog') || w.includes('haze');
+  const isCold = w.includes('cold') || w.includes('chill') || w.includes('snow') || w.includes('freez');
+  const isCloud = w.includes('cloud') || w.includes('overcast');
+
+  // Subtle decorative sky/weather texture (rain streaks, sun halo, or starfield)
+  const rainPattern: React.CSSProperties = {
+    backgroundImage:
+      'repeating-linear-gradient(112deg, transparent 0px, transparent 16px, rgba(255,255,255,0.22) 16px, rgba(255,255,255,0.22) 17.5px)',
+    opacity: 0.42,
+  };
+  const starPattern: React.CSSProperties = {
+    backgroundImage:
+      'radial-gradient(circle at 18% 22%, rgba(255,255,255,0.85) 1px, transparent 1.8px), radial-gradient(circle at 76% 16%, rgba(255,255,255,0.75) 1.2px, transparent 2px), radial-gradient(circle at 60% 34%, rgba(224,242,254,0.65) 1px, transparent 1.8px), radial-gradient(circle at 86% 42%, rgba(255,255,255,0.7) 1px, transparent 1.6px)',
+  };
+
+  if (period === 'night') {
     return {
-      icon: <CloudRain className="w-4 h-4 text-sky-200 shrink-0" aria-hidden="true" />,
-      tint: 'from-sky-900/85 via-slate-900/88 to-indigo-950/92 border-sky-300/30',
-      labelTone: 'text-sky-200',
+      isDark: true,
+      periodLabel: 'Night',
+      cardBg:
+        'linear-gradient(148deg, rgba(49,46,129,0.78) 0%, rgba(30,58,138,0.82) 48%, rgba(15,23,42,0.88) 100%)',
+      border: 'border-indigo-200/35',
+      glow: isRain
+        ? 'radial-gradient(circle at 85% 18%, rgba(125,211,252,0.34), transparent 55%)'
+        : 'radial-gradient(circle at 86% 16%, rgba(199,210,254,0.36), transparent 52%)',
+      pattern: isRain ? rainPattern : starPattern,
+      icon: isRain ? (
+        <CloudRain className="w-5 h-5 text-sky-200 shrink-0" aria-hidden="true" />
+      ) : (
+        <Moon className="w-5 h-5 text-indigo-100 shrink-0" aria-hidden="true" />
+      ),
+      dayBadge: 'bg-white/18 text-white border-white/30 shadow-[inset_0_1px_0_rgba(255,255,255,0.35)]',
+      chip: 'bg-indigo-300/20 text-indigo-100 border-indigo-200/30',
     };
   }
-  if (lower.includes('snow') || lower.includes('freez') || lower.includes('cold') || lower.includes('chill')) {
+
+  if (period === 'evening') {
     return {
-      icon: <Snowflake className="w-4 h-4 text-cyan-200 shrink-0" aria-hidden="true" />,
-      tint: 'from-cyan-950/85 via-slate-900/88 to-blue-950/92 border-cyan-300/30',
-      labelTone: 'text-cyan-200',
+      isDark: true,
+      periodLabel: 'Evening',
+      cardBg: isRain
+        ? 'linear-gradient(145deg, rgba(100,116,139,0.82) 0%, rgba(91,33,182,0.68) 54%, rgba(30,41,59,0.84) 100%)'
+        : 'linear-gradient(145deg, rgba(251,146,60,0.76) 0%, rgba(217,70,114,0.68) 48%, rgba(67,56,202,0.82) 100%)',
+      border: 'border-orange-200/45',
+      glow: 'radial-gradient(circle at 82% 20%, rgba(254,215,170,0.52), transparent 56%)',
+      pattern: isRain ? rainPattern : {},
+      icon: isRain ? (
+        <CloudRain className="w-5 h-5 text-amber-100 shrink-0" aria-hidden="true" />
+      ) : (
+        <Sunset className="w-5 h-5 text-amber-100 shrink-0" aria-hidden="true" />
+      ),
+      dayBadge: 'bg-slate-950/32 text-white border-white/35 shadow-[inset_0_1px_0_rgba(255,255,255,0.3)]',
+      chip: 'bg-amber-200/22 text-amber-50 border-amber-100/35',
     };
   }
-  if (lower.includes('mist') || lower.includes('fog') || lower.includes('haze')) {
+
+  if (period === 'afternoon') {
+    if (isRain) {
+      return {
+        isDark: false,
+        periodLabel: 'Afternoon',
+        cardBg:
+          'linear-gradient(145deg, rgba(224,242,254,0.82) 0%, rgba(147,197,253,0.70) 52%, rgba(186,230,253,0.80) 100%)',
+        border: 'border-sky-300/65',
+        glow: 'radial-gradient(circle at 85% 18%, rgba(255,255,255,0.68), transparent 55%)',
+        pattern: rainPattern,
+        icon: <CloudRain className="w-5 h-5 text-sky-800 shrink-0" aria-hidden="true" />,
+        dayBadge: 'bg-sky-900/88 text-white border-sky-700/40',
+        chip: 'bg-white/62 text-sky-950 border-sky-300/60',
+      };
+    }
+    if (isCloud || isMist) {
+      return {
+        isDark: false,
+        periodLabel: 'Afternoon',
+        cardBg:
+          'linear-gradient(145deg, rgba(241,245,249,0.84) 0%, rgba(203,213,225,0.72) 56%, rgba(226,232,240,0.84) 100%)',
+        border: 'border-white/85',
+        glow: 'radial-gradient(circle at 85% 16%, rgba(255,255,255,0.75), transparent 55%)',
+        pattern: {},
+        icon: isMist ? (
+          <CloudFog className="w-5 h-5 text-slate-700 shrink-0" aria-hidden="true" />
+        ) : (
+          <Cloud className="w-5 h-5 text-slate-700 shrink-0" aria-hidden="true" />
+        ),
+        dayBadge: 'bg-slate-900/88 text-white border-slate-700/40',
+        chip: 'bg-white/65 text-slate-900 border-slate-300/70',
+      };
+    }
     return {
-      icon: <CloudFog className="w-4 h-4 text-slate-200 shrink-0" aria-hidden="true" />,
-      tint: 'from-slate-800/88 via-slate-900/90 to-zinc-900/92 border-slate-300/25',
-      labelTone: 'text-slate-200',
+      isDark: false,
+      periodLabel: 'Afternoon',
+      cardBg:
+        'linear-gradient(145deg, rgba(254,243,199,0.86) 0%, rgba(253,224,71,0.40) 42%, rgba(125,211,252,0.70) 100%)',
+      border: 'border-amber-200/85',
+      glow: 'radial-gradient(circle at 86% 16%, rgba(254,240,138,0.88), transparent 50%)',
+      pattern: {},
+      icon: <Sun className="w-5 h-5 text-amber-700 shrink-0" aria-hidden="true" />,
+      dayBadge: 'bg-amber-950/88 text-amber-50 border-amber-800/40',
+      chip: 'bg-white/68 text-amber-950 border-amber-300/70',
     };
   }
-  if (lower.includes('night') || lower.includes('evening') || lower.includes('resort') || lower.includes('overnight')) {
+
+  // Morning atmosphere (sunrise golden sky, morning drizzle, misty/cold, or soft cloud)
+  if (isRain) {
     return {
-      icon: <Moon className="w-4 h-4 text-indigo-200 shrink-0" aria-hidden="true" />,
-      tint: 'from-indigo-950/90 via-slate-900/90 to-slate-950/94 border-indigo-300/28',
-      labelTone: 'text-indigo-200',
+      isDark: false,
+      periodLabel: 'Morning',
+      cardBg:
+        'linear-gradient(148deg, rgba(219,234,254,0.84) 0%, rgba(165,243,252,0.62) 50%, rgba(147,197,253,0.74) 100%)',
+      border: 'border-sky-200/85',
+      glow: 'radial-gradient(circle at 86% 16%, rgba(255,255,255,0.75), transparent 54%)',
+      pattern: rainPattern,
+      icon: <CloudRain className="w-5 h-5 text-sky-800 shrink-0" aria-hidden="true" />,
+      dayBadge: 'bg-sky-900/88 text-white border-sky-700/40',
+      chip: 'bg-white/66 text-sky-950 border-sky-300/65',
     };
   }
-  if (lower.includes('sun') || lower.includes('clear') || lower.includes('warm') || lower.includes('bright')) {
+  if (isCold || isMist) {
     return {
-      icon: <Sun className="w-4 h-4 text-amber-200 shrink-0" aria-hidden="true" />,
-      tint: 'from-amber-900/72 via-slate-900/88 to-orange-950/85 border-amber-300/30',
-      labelTone: 'text-amber-200',
-    };
-  }
-  if (lower.includes('cloud')) {
-    return {
-      icon: <Cloud className="w-4 h-4 text-slate-200 shrink-0" aria-hidden="true" />,
-      tint: 'from-slate-800/85 via-slate-900/88 to-slate-950/92 border-white/20',
-      labelTone: 'text-slate-200',
+      isDark: false,
+      periodLabel: 'Morning',
+      cardBg:
+        'linear-gradient(148deg, rgba(236,254,255,0.86) 0%, rgba(186,230,253,0.68) 54%, rgba(226,232,240,0.80) 100%)',
+      border: 'border-cyan-200/85',
+      glow: 'radial-gradient(circle at 84% 18%, rgba(255,255,255,0.82), transparent 54%)',
+      pattern: {},
+      icon: isCold ? (
+        <Snowflake className="w-5 h-5 text-cyan-800 shrink-0" aria-hidden="true" />
+      ) : (
+        <CloudFog className="w-5 h-5 text-cyan-900 shrink-0" aria-hidden="true" />
+      ),
+      dayBadge: 'bg-cyan-950/88 text-white border-cyan-800/40',
+      chip: 'bg-white/68 text-cyan-950 border-cyan-300/65',
     };
   }
   return {
-    icon: <CloudSun className="w-4 h-4 text-teal-200 shrink-0" aria-hidden="true" />,
-    tint: 'from-teal-950/82 via-slate-900/88 to-slate-950/92 border-teal-300/28',
-    labelTone: 'text-teal-200',
+    isDark: false,
+    periodLabel: 'Morning',
+    cardBg:
+      'linear-gradient(148deg, rgba(254,249,195,0.84) 0%, rgba(254,215,170,0.64) 44%, rgba(186,230,253,0.78) 100%)',
+    border: 'border-amber-200/80',
+    glow: 'radial-gradient(circle at 86% 18%, rgba(254,240,138,0.82), transparent 52%)',
+    pattern: {},
+    icon: <Sunrise className="w-5 h-5 text-orange-700 shrink-0" aria-hidden="true" />,
+    dayBadge: 'bg-slate-900/88 text-white border-slate-700/40',
+    chip: 'bg-white/68 text-slate-900 border-amber-300/60',
   };
+}
+
+function getTransitVisual(mode: TransitModeKey): {
+  icon: React.ReactNode;
+  accent: string;
+  chip: string;
+} {
+  switch (mode) {
+    case 'flight':
+      return {
+        icon: <Plane className="w-5 h-5 text-sky-200 shrink-0" aria-hidden="true" />,
+        accent: 'from-sky-900/88 via-slate-900/90 to-indigo-950/92 border-sky-300/30',
+        chip: 'bg-sky-500/20 text-sky-200 border-sky-300/35',
+      };
+    case 'train':
+      return {
+        icon: <TrainFront className="w-5 h-5 text-teal-200 shrink-0" aria-hidden="true" />,
+        accent: 'from-teal-900/85 via-slate-900/90 to-emerald-950/92 border-teal-300/30',
+        chip: 'bg-teal-500/20 text-teal-200 border-teal-300/35',
+      };
+    case 'bus':
+      return {
+        icon: <Bus className="w-5 h-5 text-amber-200 shrink-0" aria-hidden="true" />,
+        accent: 'from-amber-900/75 via-slate-900/90 to-orange-950/90 border-amber-300/30',
+        chip: 'bg-amber-500/20 text-amber-200 border-amber-300/35',
+      };
+    case 'car':
+    default:
+      return {
+        icon: <Car className="w-5 h-5 text-indigo-200 shrink-0" aria-hidden="true" />,
+        accent: 'from-indigo-900/82 via-slate-900/90 to-slate-950/94 border-indigo-300/30',
+        chip: 'bg-indigo-500/20 text-indigo-200 border-indigo-300/35',
+      };
+  }
 }
 
 function getAlertTone(category: string): { dot: string; badge: string } {
@@ -501,39 +805,49 @@ function getAlertTone(category: string): { dot: string; badge: string } {
   if (lower.includes('pass') || lower.includes('permit') || lower.includes('prereq')) {
     return { dot: 'bg-amber-400', badge: 'text-amber-200' };
   }
-  if (lower.includes('safety') || lower.includes('unrest') || lower.includes('protest') || lower.includes('closure') || lower.includes('danger')) {
+  if (
+    lower.includes('safety') ||
+    lower.includes('unrest') ||
+    lower.includes('protest') ||
+    lower.includes('closure') ||
+    lower.includes('danger')
+  ) {
     return { dot: 'bg-rose-400', badge: 'text-rose-200' };
   }
   return { dot: 'bg-sky-400', badge: 'text-sky-200' };
 }
 
 function getStayTierStyle(tier: StayTierKey): {
+  bg: string;
+  border: string;
   glow: string;
   pill: string;
   starActive: string;
-  icon: string;
 } {
   if (tier === 'below') {
     return {
-      glow: 'radial-gradient(circle, rgba(245,158,11,0.34) 0%, rgba(245,158,11,0.08) 46%, transparent 72%)',
-      pill: 'bg-amber-500/20 text-amber-200 border-amber-300/35',
-      starActive: 'bg-amber-400/25 border-amber-300/50 text-amber-200',
-      icon: '× Budget',
+      bg: 'linear-gradient(148deg, rgba(254,243,199,0.78) 0%, rgba(255,255,255,0.68) 55%, rgba(241,245,249,0.78) 100%)',
+      border: 'border-amber-200/85',
+      glow: 'radial-gradient(circle, rgba(245,158,11,0.28) 0%, rgba(245,158,11,0.06) 52%, transparent 74%)',
+      pill: 'bg-amber-900/85 text-amber-50 border-amber-700/40',
+      starActive: 'bg-amber-500/25 border-amber-500/50 text-amber-800',
     };
   }
   if (tier === 'above') {
     return {
-      glow: 'radial-gradient(circle, rgba(244,114,182,0.34) 0%, rgba(168,85,247,0.12) 48%, transparent 72%)',
-      pill: 'bg-rose-500/20 text-rose-200 border-rose-300/35',
-      starActive: 'bg-rose-400/25 border-rose-300/50 text-rose-200',
-      icon: '▲ Upgraded',
+      bg: 'linear-gradient(148deg, rgba(252,231,243,0.78) 0%, rgba(237,233,254,0.68) 52%, rgba(224,242,254,0.78) 100%)',
+      border: 'border-fuchsia-200/80',
+      glow: 'radial-gradient(circle, rgba(217,70,239,0.26) 0%, rgba(129,140,248,0.08) 52%, transparent 74%)',
+      pill: 'bg-fuchsia-950/88 text-fuchsia-50 border-fuchsia-800/40',
+      starActive: 'bg-rose-500/25 border-rose-500/50 text-rose-800',
     };
   }
   return {
-    glow: 'radial-gradient(circle, rgba(45,212,191,0.34) 0%, rgba(20,184,166,0.1) 48%, transparent 72%)',
-    pill: 'bg-teal-500/22 text-teal-200 border-teal-300/35',
-    starActive: 'bg-teal-400/25 border-teal-300/50 text-teal-200',
-    icon: '✓ Best Fit',
+    bg: 'linear-gradient(148deg, rgba(204,251,241,0.78) 0%, rgba(240,253,250,0.72) 55%, rgba(224,242,254,0.78) 100%)',
+    border: 'border-teal-200/85',
+    glow: 'radial-gradient(circle, rgba(20,184,166,0.30) 0%, rgba(14,165,233,0.08) 52%, transparent 74%)',
+    pill: 'bg-teal-900/88 text-teal-50 border-teal-700/40',
+    starActive: 'bg-teal-500/25 border-teal-500/50 text-teal-800',
   };
 }
 
@@ -557,6 +871,77 @@ const SafeMediaImage: React.FC<{
   );
 };
 
+interface MovingCardStripProps {
+  playing: boolean;
+  direction?: 'left' | 'right';
+  itemCount: number;
+  renderItems: (duplicate: boolean) => React.ReactNode;
+  ariaLabel: string;
+}
+
+const MovingCardStrip: React.FC<MovingCardStripProps> = ({
+  playing,
+  direction = 'left',
+  itemCount,
+  renderItems,
+  ariaLabel,
+}) => {
+  const stripRef = useRef<HTMLDivElement>(null);
+
+  const scrollStrip = (dir: 'left' | 'right') => {
+    const el = stripRef.current;
+    if (!el) return;
+    el.scrollBy({ left: dir === 'left' ? -330 : 330, behavior: 'smooth' });
+  };
+
+  if (playing && itemCount >= 2) {
+    return (
+      <div className="fb-marquee-viewport py-2" aria-label={ariaLabel}>
+        <div
+          className={
+            direction === 'right' ? 'fb-marquee-track-right' : 'fb-marquee-track-left'
+          }
+        >
+          {renderItems(false)}
+          {renderItems(true)}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="relative">
+      <div
+        ref={stripRef}
+        aria-label={ariaLabel}
+        className="flex gap-4 overflow-x-auto pb-2 pt-1 snap-x snap-mandatory"
+      >
+        {renderItems(false)}
+      </div>
+      {itemCount > 1 && (
+        <div className="flex items-center justify-end gap-2 mt-1">
+          <button
+            type="button"
+            aria-label={`Scroll ${ariaLabel} left`}
+            onClick={() => scrollStrip('left')}
+            className="w-8 h-8 rounded-full bg-white/80 hover:bg-white border border-slate-200 flex items-center justify-center text-slate-800 cursor-pointer"
+          >
+            <ChevronLeft className="w-4 h-4" aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            aria-label={`Scroll ${ariaLabel} right`}
+            onClick={() => scrollStrip('right')}
+            className="w-8 h-8 rounded-full bg-white/80 hover:bg-white border border-slate-200 flex items-center justify-center text-slate-800 cursor-pointer"
+          >
+            <ChevronRight className="w-4 h-4" aria-hidden="true" />
+          </button>
+        </div>
+      )}
+    </div>
+  );
+};
+
 interface TripsResponseDashboardProps {
   record: EscalationRecord;
 }
@@ -569,16 +954,22 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
     [record.responseText, record.groundingLinks],
   );
 
-  // Alerts default to OPEN/VISIBLE as requested ("Defaultly it should show. I can hide it").
+  // Floating right-hand Alerts pane — defaults to OPEN/VISIBLE
   const [showAlerts, setShowAlerts] = useState(true);
   const [alertIndex, setAlertIndex] = useState(0);
+
+  // Flipped state per transit card (false = From → To, true = To → From)
+  const [flippedTransit, setFlippedTransit] = useState<Record<string, boolean>>({});
 
   const [starredStays, setStarredStays] = useState<Record<string, boolean>>({});
   const [selectedStay, setSelectedStay] = useState<TripStayOption | null>(null);
 
-  const [activePlanIndex, setActivePlanIndex] = useState(0);
+  // Independent moving-card toggles for Stays, Tour Navigation, and Explore
+  const [staysPlaying, setStaysPlaying] = useState(true);
   const [planMotionPlaying, setPlanMotionPlaying] = useState(true);
-  const scrollStripRef = useRef<HTMLDivElement>(null);
+  const [explorePlaying, setExplorePlaying] = useState(true);
+
+  const [activePlanIndex, setActivePlanIndex] = useState(0);
 
   const activePlan = parsed.plans[activePlanIndex] || parsed.plans[0];
   const safeAlertIdx = parsed.alerts.length > 0 ? alertIndex % parsed.alerts.length : 0;
@@ -588,83 +979,283 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
     setStarredStays((prev) => ({ ...prev, [key]: !prev[key] }));
   };
 
-  const scrollStops = (dir: 'left' | 'right') => {
-    const el = scrollStripRef.current;
-    if (!el) return;
-    el.scrollBy({ left: dir === 'left' ? -320 : 320, behavior: 'smooth' });
+  const toggleTransitFlip = (key: string) => {
+    setFlippedTransit((prev) => ({ ...prev, [key]: !prev[key] }));
   };
 
   const exploreGradients = [
-    'from-teal-700 via-emerald-800 to-slate-900',
-    'from-indigo-700 via-sky-800 to-slate-900',
-    'from-amber-600 via-orange-800 to-slate-900',
-    'from-rose-700 via-purple-800 to-slate-900',
-    'from-cyan-700 via-teal-800 to-slate-900',
+    'from-sky-600 via-teal-600 to-emerald-700',
+    'from-indigo-600 via-sky-600 to-cyan-700',
+    'from-amber-500 via-orange-600 to-rose-600',
+    'from-fuchsia-600 via-violet-600 to-indigo-700',
+    'from-cyan-600 via-teal-600 to-sky-700',
   ];
 
+  const renderStayCard = (stay: TripStayOption, idx: number, duplicate: boolean) => {
+    const style = getStayTierStyle(stay.tierKey);
+    const stayKey = `${stay.tierKey}-${stay.name}-${idx}`;
+    const isStarred = Boolean(starredStays[stayKey]);
+    const quickLinks = [
+      ...(stay.link
+        ? [{ label: 'Official Site', href: stay.link.href, official: stay.link.official }]
+        : []),
+      ...stay.bookLinks,
+    ].slice(0, 2);
+
+    return (
+      <div
+        key={`${stayKey}-${duplicate ? 'dup' : 'orig'}`}
+        aria-hidden={duplicate || undefined}
+        style={{ background: style.bg }}
+        className={`w-[300px] sm:w-[328px] shrink-0 snap-start rounded-3xl backdrop-blur-2xl border ${style.border} text-slate-900 p-5 flex flex-col gap-3.5 relative overflow-hidden shadow-[0_22px_48px_-22px_rgba(15,23,42,0.28),inset_0_1px_0_rgba(255,255,255,0.92)]`}
+      >
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 top-0 h-16 bg-gradient-to-b from-white/55 to-transparent"
+        />
+
+        <div className="flex items-start justify-between gap-2.5 relative z-10">
+          <h4 className="text-[15px] font-bold leading-snug text-slate-900 line-clamp-2">
+            {stay.name}
+          </h4>
+          {!duplicate && (
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                aria-label={isStarred ? 'Remove saved stay' : 'Save stay option'}
+                aria-pressed={isStarred}
+                onClick={() => toggleStar(stayKey)}
+                className={`w-8 h-8 rounded-full border flex items-center justify-center cursor-pointer transition-colors ${
+                  isStarred
+                    ? style.starActive
+                    : 'bg-white/70 border-white/90 text-slate-600 hover:bg-white'
+                }`}
+              >
+                <Star
+                  className="w-3.5 h-3.5"
+                  fill={isStarred ? 'currentColor' : 'none'}
+                  aria-hidden="true"
+                />
+              </button>
+              <button
+                type="button"
+                aria-label={`View full details for ${stay.name}`}
+                onClick={() => setSelectedStay(stay)}
+                className="w-8 h-8 rounded-full bg-white/75 hover:bg-white border border-white/90 flex items-center justify-center text-slate-900 cursor-pointer transition-colors"
+              >
+                <ChevronRight className="w-4 h-4" aria-hidden="true" />
+              </button>
+            </div>
+          )}
+        </div>
+
+        <div className="relative rounded-2xl h-28 flex items-center justify-center overflow-hidden border border-white/60">
+          <SafeMediaImage
+            src={stay.imageUrl}
+            alt={stay.name}
+            className="w-full h-full object-cover opacity-85"
+            fallback={
+              <div
+                aria-hidden="true"
+                style={{ background: style.glow }}
+                className="absolute inset-0 bg-white/45"
+              />
+            }
+          />
+          {stay.imageUrl && (
+            <div
+              aria-hidden="true"
+              className="absolute inset-0 bg-gradient-to-t from-slate-950/65 via-slate-950/25 to-slate-950/15"
+            />
+          )}
+          <div
+            className={`relative z-10 text-center px-3 ${
+              stay.imageUrl ? 'text-white' : 'text-slate-900'
+            }`}
+          >
+            <div className="text-3xl font-extrabold tracking-tight tabular-nums">
+              {stay.priceHero}
+            </div>
+            <div
+              className={`text-[11px] font-semibold mt-0.5 ${
+                stay.imageUrl ? 'text-white/90' : 'text-slate-700'
+              }`}
+            >
+              per night · {stay.tierLabel}
+            </div>
+          </div>
+        </div>
+
+        <p className="text-xs text-slate-700 leading-relaxed line-clamp-3 min-h-[3.1rem] relative z-10">
+          {stay.summary}
+        </p>
+
+        {quickLinks.length > 0 && !duplicate && (
+          <div className="flex flex-wrap gap-1.5 relative z-10">
+            {quickLinks.map((ql, qIdx) => (
+              <a
+                key={`${ql.href}-${qIdx}`}
+                href={ql.href}
+                target="_blank"
+                rel="noopener noreferrer nofollow"
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/80 hover:bg-white border border-slate-200/80 text-[11px] font-semibold text-teal-900 transition-colors"
+              >
+                {ql.official ? (
+                  <ShieldCheck className="w-3 h-3 text-emerald-700 shrink-0" aria-hidden="true" />
+                ) : (
+                  <ExternalLink className="w-3 h-3 shrink-0" aria-hidden="true" />
+                )}
+                <span>{ql.label}</span>
+              </a>
+            ))}
+          </div>
+        )}
+
+        <div className="mt-auto pt-2.5 border-t border-slate-900/10 flex items-center justify-between gap-2 text-[11px] relative z-10">
+          <span className="text-slate-600 font-medium truncate">
+            {[stay.area, stay.rating].filter(Boolean).join(' · ') || 'Tap > for details'}
+          </span>
+          {duplicate ? (
+            <span className={`shrink-0 px-2.5 py-1 rounded-full text-[10px] font-bold border ${style.pill}`}>
+              {stay.tierLabel}
+            </span>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setSelectedStay(stay)}
+              className={`shrink-0 px-2.5 py-1 rounded-full text-[10px] font-bold border cursor-pointer ${style.pill}`}
+            >
+              {stay.tierLabel}
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  };
+
   const renderStopCard = (stop: TripTimelineStop, key: string, duplicate = false) => {
-    const weather = getWeatherVisual(stop.weather);
+    const theme = getAtmosphereTheme(stop.time, stop.weather);
+    const primaryInk = theme.isDark ? 'text-white' : 'text-slate-900';
+    const secondaryInk = theme.isDark ? 'text-white/85' : 'text-slate-700';
+    const mutedInk = theme.isDark ? 'text-white/75' : 'text-slate-600';
+    const dividerClass = theme.isDark ? 'border-white/18' : 'border-slate-900/12';
+
     return (
       <div
         key={key}
         aria-hidden={duplicate || undefined}
-        className={`w-[285px] sm:w-[305px] shrink-0 rounded-2xl bg-gradient-to-br ${weather.tint} border text-white overflow-hidden shadow-[0_18px_36px_-18px_rgba(15,23,42,0.5)] flex flex-col`}
+        style={{ background: theme.cardBg }}
+        className={`w-[295px] sm:w-[320px] shrink-0 snap-start rounded-3xl backdrop-blur-2xl border ${theme.border} ${primaryInk} overflow-hidden relative flex flex-col shadow-[0_24px_48px_-22px_rgba(15,23,42,0.34),inset_0_1px_0_rgba(255,255,255,0.58)]`}
       >
-        {/* Optional scenic header image or weather atmosphere */}
+        {/* Atmospheric glow & weather texture (sun halo / rain streaks / night stars) */}
+        <div
+          aria-hidden="true"
+          style={{ background: theme.glow }}
+          className="pointer-events-none absolute inset-0"
+        />
+        <div
+          aria-hidden="true"
+          style={theme.pattern}
+          className="pointer-events-none absolute inset-0"
+        />
+        {/* 3D specular top highlight */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 top-0 h-14 bg-gradient-to-b from-white/38 to-transparent"
+        />
+
         {stop.imageUrl && (
           <div className="relative h-24 w-full overflow-hidden">
             <SafeMediaImage
               src={stop.imageUrl}
               alt={stop.location}
-              className="w-full h-full object-cover"
+              className="w-full h-full object-cover opacity-90"
               fallback={null}
             />
-            <div className="absolute inset-0 bg-gradient-to-t from-slate-950/90 via-slate-950/25 to-transparent" />
+            <div
+              aria-hidden="true"
+              className={`absolute inset-0 bg-gradient-to-t ${
+                theme.isDark
+                  ? 'from-slate-950/75 via-slate-950/20 to-transparent'
+                  : 'from-white/65 via-white/15 to-transparent'
+              }`}
+            />
           </div>
         )}
 
-        <div className="p-4 flex flex-col gap-2.5 flex-1">
+        <div className="p-4 sm:p-5 flex flex-col gap-3 flex-1 relative z-10">
+          {/* Highlighted Day & Time Hero Strip */}
           <div className="flex items-start justify-between gap-2">
-            <div className="min-w-0">
-              <div className="text-[11px] font-mono tabular-nums text-white/75">
+            <div
+              className={`inline-flex items-baseline gap-2 px-3 py-1.5 rounded-2xl border ${theme.dayBadge}`}
+            >
+              <span className="text-sm font-extrabold tracking-tight uppercase">
                 {stop.day}
-                {stop.time ? ` · ${stop.time}` : ''}
-              </div>
-              <h4 className="text-sm font-bold text-white leading-snug mt-0.5 truncate">
-                {stop.location}
-              </h4>
+              </span>
+              {stop.time && (
+                <>
+                  <span className="opacity-55">·</span>
+                  <span className="text-sm font-bold font-mono tabular-nums">
+                    {stop.time}
+                  </span>
+                </>
+              )}
             </div>
-            <div className="flex items-center gap-1.5 shrink-0 pt-0.5" title={stop.weather}>
-              {weather.icon}
+            <div
+              className={`w-9 h-9 rounded-2xl border flex items-center justify-center shrink-0 ${theme.chip}`}
+              title={`${theme.periodLabel} · ${stop.weather}`}
+            >
+              {theme.icon}
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-white/80">
-            {stop.duration && (
-              <span className="inline-flex items-center gap-1">
-                <Clock className="w-3 h-3 text-white/65" aria-hidden="true" />
-                <span>{stop.duration}</span>
-              </span>
-            )}
-            {stop.weather && (
-              <span className={`font-medium ${weather.labelTone}`}>{stop.weather}</span>
-            )}
+          {/* Location title + duration & weather */}
+          <div>
+            <h4 className={`text-[15.5px] font-extrabold leading-snug ${primaryInk}`}>
+              {stop.location}
+            </h4>
+            <div className={`flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11.5px] font-semibold mt-1 ${secondaryInk}`}>
+              {stop.duration && (
+                <span className="inline-flex items-center gap-1">
+                  <Clock className="w-3 h-3 shrink-0" aria-hidden="true" />
+                  <span>{stop.duration}</span>
+                </span>
+              )}
+              {stop.weather && (
+                <span>
+                  {stop.duration ? '· ' : ''}
+                  {stop.weather}
+                </span>
+              )}
+            </div>
           </div>
 
           {stop.todo && (
-            <p className="text-xs text-white/92 leading-relaxed line-clamp-2">{stop.todo}</p>
+            <p className={`text-xs leading-relaxed line-clamp-2 font-medium ${secondaryInk}`}>
+              {stop.todo}
+            </p>
           )}
 
-          <div className="mt-auto pt-2 border-t border-white/12 flex flex-col gap-1 text-[11px] text-white/78">
+          <div className={`mt-auto pt-2.5 border-t ${dividerClass} flex flex-col gap-1.5 text-[11.5px] ${mutedInk}`}>
             {stop.food && (
               <div className="flex items-start gap-1.5">
-                <Utensils className="w-3 h-3 text-amber-300 shrink-0 mt-0.5" aria-hidden="true" />
-                <span className="line-clamp-1">{stop.food}</span>
+                <Utensils
+                  className={`w-3.5 h-3.5 shrink-0 mt-0.5 ${
+                    theme.isDark ? 'text-amber-300' : 'text-orange-700'
+                  }`}
+                  aria-hidden="true"
+                />
+                <span className="line-clamp-1 font-medium">{stop.food}</span>
               </div>
             )}
             {stop.watchOut && (
               <div className="flex items-start gap-1.5">
-                <AlertTriangle className="w-3 h-3 text-rose-300 shrink-0 mt-0.5" aria-hidden="true" />
+                <AlertTriangle
+                  className={`w-3.5 h-3.5 shrink-0 mt-0.5 ${
+                    theme.isDark ? 'text-rose-300' : 'text-rose-700'
+                  }`}
+                  aria-hidden="true"
+                />
                 <span className="line-clamp-2">{stop.watchOut}</span>
               </div>
             )}
@@ -675,10 +1266,14 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
               href={stop.link.href}
               target="_blank"
               rel="noopener noreferrer nofollow"
-              className="inline-flex items-center gap-1 text-[11px] font-semibold text-teal-200 hover:text-white pt-1"
+              className={`inline-flex items-center gap-1 text-[11px] font-bold pt-0.5 ${
+                theme.isDark
+                  ? 'text-teal-200 hover:text-white'
+                  : 'text-teal-900 hover:text-teal-700'
+              }`}
             >
               {stop.link.official ? (
-                <ShieldCheck className="w-3 h-3 text-emerald-300 shrink-0" aria-hidden="true" />
+                <ShieldCheck className="w-3 h-3 shrink-0" aria-hidden="true" />
               ) : (
                 <ExternalLink className="w-3 h-3 shrink-0" aria-hidden="true" />
               )}
@@ -690,103 +1285,158 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
     );
   };
 
-  return (
-    <div className="flex flex-col gap-6">
-      {/* Top Action Row: Show / Hide Alerts Toggle (non-movable, defaults to SHOWN) */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="text-xs font-medium text-slate-600">
-          {parsed.alerts.length > 0
-            ? `${parsed.alerts.length} travel alert${parsed.alerts.length === 1 ? '' : 's'} & prerequisite check${parsed.alerts.length === 1 ? '' : 's'}`
-            : 'Check alerts & permits before departing'}
+  const renderExploreCard = (item: TripExploreItem, idx: number, duplicate: boolean) => (
+    <article
+      key={`${item.title}-${idx}-${duplicate ? 'dup' : 'orig'}`}
+      aria-hidden={duplicate || undefined}
+      className="w-[285px] sm:w-[310px] shrink-0 snap-start rounded-3xl overflow-hidden bg-white/74 backdrop-blur-2xl border border-white/85 text-slate-900 flex flex-col shadow-[0_22px_48px_-22px_rgba(15,23,42,0.28),inset_0_1px_0_rgba(255,255,255,0.92)]"
+    >
+      <div className="relative aspect-[4/3] w-full overflow-hidden">
+        <SafeMediaImage
+          src={item.imageUrl}
+          alt={item.title}
+          className="w-full h-full object-cover"
+          fallback={
+            <div
+              className={`w-full h-full bg-gradient-to-br ${exploreGradients[idx % exploreGradients.length]} flex flex-col items-center justify-center gap-2 p-4 text-center`}
+            >
+              <Mountain className="w-9 h-9 text-white/85" aria-hidden="true" />
+              <span className="text-xs font-semibold text-white/90">
+                {item.category || 'Experience'}
+              </span>
+            </div>
+          }
+        />
+        <div
+          aria-hidden="true"
+          className="absolute inset-0 bg-gradient-to-t from-slate-950/82 via-slate-950/18 to-transparent"
+        />
+        <div className="absolute bottom-3 left-3.5 right-3.5">
+          <div className="text-[11px] font-medium text-white/85">
+            {[item.location, item.category].filter(Boolean).join(' · ')}
+          </div>
+          <h4 className="text-sm font-bold text-white leading-snug mt-0.5">
+            {item.title}
+          </h4>
         </div>
-        <button
-          type="button"
-          aria-expanded={showAlerts}
-          onClick={() => setShowAlerts((prev) => !prev)}
-          className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold border transition-colors cursor-pointer whitespace-nowrap ${
-            showAlerts
-              ? 'bg-slate-900 text-white border-slate-800 hover:bg-slate-800'
-              : 'bg-amber-500/18 text-amber-950 border-amber-400/55 hover:bg-amber-500/28'
-          }`}
-        >
-          <ShieldAlert className="w-3.5 h-3.5 text-amber-400 shrink-0" aria-hidden="true" />
-          <span>
-            {showAlerts ? 'Hide Alerts' : `Show Alerts${parsed.alerts.length > 0 ? ` (${parsed.alerts.length})` : ''}`}
-          </span>
-        </button>
       </div>
 
-      {/* Dedicated Alerts, Precautions & Prerequisites Overlay Panel (styled after Screenshot 1) */}
-      {showAlerts && (
-        <div className="rounded-3xl bg-slate-900/86 backdrop-blur-2xl border border-white/15 text-white p-5 sm:p-6 shadow-[0_26px_60px_-20px_rgba(15,23,42,0.55),inset_0_1px_0_rgba(255,255,255,0.16)] flex flex-col gap-4">
-          <div className="flex items-start justify-between gap-3">
-            <div className="flex items-start gap-2.5">
-              <ShieldAlert className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" aria-hidden="true" />
+      <div className="p-4 flex flex-col gap-2.5 flex-1">
+        {item.why && (
+          <p className="text-xs text-slate-700 leading-relaxed line-clamp-3">{item.why}</p>
+        )}
+        <div className="mt-auto pt-2 border-t border-slate-900/10 flex items-center justify-between gap-2 text-[11px]">
+          <span className="text-slate-600 font-medium inline-flex items-center gap-1 truncate">
+            <Ticket className="w-3 h-3 text-amber-700 shrink-0" aria-hidden="true" />
+            <span className="truncate">{item.cost || 'Check local fee'}</span>
+          </span>
+          {item.link && !duplicate && (
+            <a
+              href={item.link.href}
+              target="_blank"
+              rel="noopener noreferrer nofollow"
+              className="inline-flex items-center gap-1 font-bold text-teal-800 hover:underline shrink-0"
+            >
+              {item.link.official ? (
+                <ShieldCheck className="w-3 h-3 text-emerald-700" aria-hidden="true" />
+              ) : (
+                <ExternalLink className="w-3 h-3" aria-hidden="true" />
+              )}
+              <span>Open</span>
+            </a>
+          )}
+        </div>
+      </div>
+    </article>
+  );
+
+  return (
+    <div className="flex flex-col gap-7">
+      {/* Floating Right-Hand Hide / View Alerts Pane (default SHOWN) */}
+      {!showAlerts ? (
+        <button
+          type="button"
+          onClick={() => setShowAlerts(true)}
+          aria-expanded={false}
+          className="fixed top-20 right-0 z-40 inline-flex items-center gap-2 pl-3.5 pr-4 py-2.5 rounded-l-2xl bg-slate-900/92 hover:bg-slate-900 backdrop-blur-xl text-white border border-r-0 border-amber-300/40 shadow-[0_14px_34px_-10px_rgba(15,23,42,0.5)] cursor-pointer transition-colors"
+        >
+          <ShieldAlert className="w-4 h-4 text-amber-400 shrink-0" aria-hidden="true" />
+          <span className="text-xs font-semibold whitespace-nowrap">
+            View Alerts{parsed.alerts.length > 0 ? ` (${parsed.alerts.length})` : ''}
+          </span>
+        </button>
+      ) : (
+        <aside
+          aria-label="Alerts, Precautions and Prerequisites"
+          className="fixed top-20 right-4 z-40 w-[min(360px,calc(100vw-2rem))] max-h-[calc(100vh-7rem)] overflow-y-auto rounded-3xl bg-slate-900/90 backdrop-blur-2xl border border-white/18 text-white p-4 sm:p-5 shadow-[0_28px_64px_-20px_rgba(15,23,42,0.62),inset_0_1px_0_rgba(255,255,255,0.16)] flex flex-col gap-3.5"
+        >
+          <div className="flex items-start justify-between gap-2.5">
+            <div className="flex items-start gap-2">
+              <ShieldAlert className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" aria-hidden="true" />
               <div>
-                <h3 className="text-base font-bold text-white tracking-tight">
-                  Alerts, Precautions &amp; Prerequisites
+                <h3 className="text-sm font-bold text-white leading-snug">
+                  Alerts &amp; Prerequisites
                 </h3>
-                <p className="text-xs text-white/65 mt-0.5">
+                <p className="text-[11px] text-white/65 mt-0.5">
                   {parsed.alerts.length > 0
-                    ? `${parsed.alerts.length} item${parsed.alerts.length === 1 ? '' : 's'} flagged · verify locally before departure`
-                    : 'No structured alert items returned — verify weather, local conditions, and required passes before travel'}
+                    ? `${parsed.alerts.length} flagged · check locally before travel`
+                    : 'Verify weather, conditions & passes before travel'}
                 </p>
               </div>
             </div>
             <button
               type="button"
-              aria-label="Hide alerts panel"
               onClick={() => setShowAlerts(false)}
-              className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 border border-white/15 flex items-center justify-center text-white/85 hover:text-white cursor-pointer shrink-0 transition-colors"
+              aria-label="Hide alerts pane"
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/10 hover:bg-white/20 border border-white/15 text-[11px] font-semibold text-white cursor-pointer shrink-0"
             >
-              <X className="w-4 h-4" aria-hidden="true" />
+              <span>Hide</span>
+              <X className="w-3 h-3" aria-hidden="true" />
             </button>
           </div>
 
           {currentAlert && (
             <div className="flex flex-col gap-3">
-              <div className="rounded-2xl bg-slate-950/52 border border-white/14 p-4 sm:p-5 flex flex-col gap-2.5">
+              <div className="rounded-2xl bg-slate-950/55 border border-white/14 p-3.5 flex flex-col gap-2">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-1.5">
                     <span
                       className={`w-2 h-2 rounded-full shrink-0 ${getAlertTone(currentAlert.category).dot}`}
                       aria-hidden="true"
                     />
                     <span
-                      className={`text-xs font-bold tracking-wide ${getAlertTone(currentAlert.category).badge}`}
+                      className={`text-[11px] font-bold ${getAlertTone(currentAlert.category).badge}`}
                     >
                       {currentAlert.category}
                     </span>
                   </div>
-                  <span className="text-xs font-mono font-semibold tabular-nums text-amber-300">
+                  <span className="text-[11px] font-mono font-semibold tabular-nums text-amber-300">
                     {currentAlert.window}
                   </span>
                 </div>
 
-                <h4 className="text-sm font-bold text-white">{currentAlert.title}</h4>
-                <p className="text-xs text-white/82 leading-relaxed">{currentAlert.detail}</p>
+                <h4 className="text-xs font-bold text-white leading-snug">{currentAlert.title}</h4>
+                <p className="text-[11.5px] text-white/82 leading-relaxed">{currentAlert.detail}</p>
 
                 {currentAlert.link && (
-                  <div className="pt-1">
-                    <a
-                      href={currentAlert.link.href}
-                      target="_blank"
-                      rel="noopener noreferrer nofollow"
-                      className="inline-flex items-center gap-1.5 text-xs font-semibold text-teal-300 hover:text-teal-100 underline underline-offset-2"
-                    >
-                      {currentAlert.link.official ? (
-                        <ShieldCheck className="w-3.5 h-3.5 text-emerald-300 shrink-0" aria-hidden="true" />
-                      ) : (
-                        <ExternalLink className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                      )}
-                      <span>{currentAlert.link.label}</span>
-                    </a>
-                  </div>
+                  <a
+                    href={currentAlert.link.href}
+                    target="_blank"
+                    rel="noopener noreferrer nofollow"
+                    className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-teal-300 hover:text-teal-100 underline underline-offset-2 pt-0.5"
+                  >
+                    {currentAlert.link.official ? (
+                      <ShieldCheck className="w-3 h-3 text-emerald-300 shrink-0" aria-hidden="true" />
+                    ) : (
+                      <ExternalLink className="w-3 h-3 shrink-0" aria-hidden="true" />
+                    )}
+                    <span className="truncate">{currentAlert.link.label}</span>
+                  </a>
                 )}
               </div>
 
               {parsed.alerts.length > 1 && (
-                <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5">
                     {parsed.alerts.map((al, idx) => (
                       <button
@@ -796,13 +1446,13 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
                         onClick={() => setAlertIndex(idx)}
                         className={`h-1.5 rounded-full transition-all cursor-pointer ${
                           idx === safeAlertIdx
-                            ? 'w-6 bg-amber-300'
+                            ? 'w-5 bg-amber-300'
                             : 'w-1.5 bg-white/30 hover:bg-white/55'
                         }`}
                       />
                     ))}
                   </div>
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex items-center gap-1">
                     <button
                       type="button"
                       aria-label="Previous alert"
@@ -811,9 +1461,9 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
                           (prev) => (prev - 1 + parsed.alerts.length) % parsed.alerts.length,
                         )
                       }
-                      className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 border border-white/15 flex items-center justify-center text-white cursor-pointer"
+                      className="w-7 h-7 rounded-full bg-white/10 hover:bg-white/20 border border-white/15 flex items-center justify-center text-white cursor-pointer"
                     >
-                      <ChevronLeft className="w-4 h-4" aria-hidden="true" />
+                      <ChevronLeft className="w-3.5 h-3.5" aria-hidden="true" />
                     </button>
                     <button
                       type="button"
@@ -821,120 +1471,123 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
                       onClick={() =>
                         setAlertIndex((prev) => (prev + 1) % parsed.alerts.length)
                       }
-                      className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 border border-white/15 flex items-center justify-center text-white cursor-pointer"
+                      className="w-7 h-7 rounded-full bg-white/10 hover:bg-white/20 border border-white/15 flex items-center justify-center text-white cursor-pointer"
                     >
-                      <ChevronRight className="w-4 h-4" aria-hidden="true" />
+                      <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
                     </button>
                   </div>
                 </div>
               )}
             </div>
           )}
-        </div>
+        </aside>
       )}
 
-      {/* Part 1: Resort & Stay Planning (3 budget-tiered cards styled after Screenshot 2) */}
-      {parsed.stays.length > 0 && (
+      {/* Part 1: Transit & Connectivity (up to 3 viable cards, flippable From→To / To→From) */}
+      {parsed.transit.length > 0 && (
         <section className="flex flex-col gap-3">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <h3 className="text-base font-bold text-slate-900">1. Stay &amp; Resort Options</h3>
+            <h3 className="text-base font-bold text-slate-900">1. Transit &amp; Connectivity</h3>
             <span className="text-xs text-slate-600">
-              Below budget · Within budget · Slightly above budget
+              Top {parsed.transit.length} viable option{parsed.transit.length === 1 ? '' : 's'} · flip any card for return leg
             </span>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            {parsed.stays.map((stay, idx) => {
-              const style = getStayTierStyle(stay.tierKey);
-              const stayKey = `${stay.tierKey}-${stay.name}-${idx}`;
-              const isStarred = Boolean(starredStays[stayKey]);
+          <div
+            className={`grid grid-cols-1 gap-4 ${
+              parsed.transit.length >= 3
+                ? 'md:grid-cols-3'
+                : parsed.transit.length === 2
+                  ? 'md:grid-cols-2'
+                  : ''
+            }`}
+          >
+            {parsed.transit.map((tr, idx) => {
+              const cardKey = `${tr.modeKey}-${idx}`;
+              const isReturn = Boolean(flippedTransit[cardKey]);
+              const visual = getTransitVisual(tr.modeKey);
               return (
                 <div
-                  key={stayKey}
-                  className="rounded-3xl bg-slate-900/84 backdrop-blur-xl border border-white/16 text-white p-5 flex flex-col gap-4 shadow-[0_22px_50px_-24px_rgba(15,23,42,0.55),inset_0_1px_0_rgba(255,255,255,0.14)] relative overflow-hidden"
+                  key={cardKey}
+                  className={`rounded-3xl bg-gradient-to-br ${visual.accent} border text-white p-5 flex flex-col gap-3.5 shadow-[0_22px_50px_-24px_rgba(15,23,42,0.55),inset_0_1px_0_rgba(255,255,255,0.14)]`}
                 >
-                  {/* Top row: Title + Star + Detail chevron */}
-                  <div className="flex items-start justify-between gap-3 relative z-10">
-                    <h4 className="text-[15px] font-bold leading-snug text-white line-clamp-2">
-                      {stay.name}
-                    </h4>
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <button
-                        type="button"
-                        aria-label={isStarred ? 'Remove saved stay' : 'Save stay option'}
-                        aria-pressed={isStarred}
-                        onClick={() => toggleStar(stayKey)}
-                        className={`w-8 h-8 rounded-full border flex items-center justify-center cursor-pointer transition-colors ${
-                          isStarred
-                            ? style.starActive
-                            : 'bg-white/8 border-white/18 text-white/75 hover:bg-white/16'
-                        }`}
-                      >
-                        <Star
-                          className="w-3.5 h-3.5"
-                          fill={isStarred ? 'currentColor' : 'none'}
-                          aria-hidden="true"
-                        />
-                      </button>
-                      <button
-                        type="button"
-                        aria-label={`View full details for ${stay.name}`}
-                        onClick={() => setSelectedStay(stay)}
-                        className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/22 border border-white/18 flex items-center justify-center text-white cursor-pointer transition-colors"
-                      >
-                        <ChevronRight className="w-4 h-4" aria-hidden="true" />
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Center hero area: ambient glow or safe resort photo + bold nightly price */}
-                  <div className="relative rounded-2xl h-28 flex items-center justify-center overflow-hidden">
-                    <SafeMediaImage
-                      src={stay.imageUrl}
-                      alt={stay.name}
-                      className="w-full h-full object-cover opacity-55"
-                      fallback={
-                        <div
-                          aria-hidden="true"
-                          style={{ background: style.glow }}
-                          className="absolute inset-0"
-                        />
-                      }
-                    />
-                    {stay.imageUrl && (
-                      <div
-                        aria-hidden="true"
-                        className="absolute inset-0 bg-gradient-to-t from-slate-950/70 via-slate-950/35 to-slate-950/50"
-                      />
-                    )}
-                    <div className="relative z-10 text-center px-3">
-                      <div className="text-3xl font-bold tracking-tight text-white tabular-nums">
-                        {stay.priceHero}
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="w-9 h-9 rounded-xl bg-white/10 border border-white/15 flex items-center justify-center shrink-0">
+                        {visual.icon}
                       </div>
-                      <div className="text-[11px] font-medium text-white/75 mt-0.5">
-                        per night · {stay.tierLabel}
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-xs font-bold text-white">{tr.modeLabel}</span>
+                          {tr.topPick && (
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border ${visual.chip}`}
+                            >
+                              Top Pick
+                            </span>
+                          )}
+                        </div>
+                        <h4 className="text-xs text-white/75 truncate mt-0.5">{tr.title}</h4>
                       </div>
                     </div>
-                  </div>
 
-                  {/* Summary text */}
-                  <p className="text-xs text-white/82 leading-relaxed line-clamp-3 min-h-[3.2rem]">
-                    {stay.summary}
-                  </p>
-
-                  {/* Footer row: metadata left + tier badge right */}
-                  <div className="mt-auto pt-2.5 border-t border-white/12 flex items-center justify-between gap-2 text-[11px]">
-                    <span className="text-white/65 truncate">
-                      {[stay.area, stay.rating].filter(Boolean).join(' · ') || 'Tap > for details'}
-                    </span>
                     <button
                       type="button"
-                      onClick={() => setSelectedStay(stay)}
-                      className={`shrink-0 px-2.5 py-1 rounded-full text-[10px] font-semibold border cursor-pointer ${style.pill}`}
+                      onClick={() => toggleTransitFlip(cardKey)}
+                      aria-pressed={isReturn}
+                      title="Flip between outbound and return leg"
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white/12 hover:bg-white/22 border border-white/18 text-[11px] font-semibold text-white cursor-pointer shrink-0 transition-colors"
                     >
-                      {stay.tierLabel}
+                      <ArrowLeftRight className="w-3 h-3" aria-hidden="true" />
+                      <span>{isReturn ? 'To → From' : 'From → To'}</span>
                     </button>
                   </div>
+
+                  <div className="rounded-2xl bg-slate-950/42 border border-white/12 p-3.5 flex flex-col gap-2">
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-amber-300">
+                      {isReturn ? 'Return Leg (To → From)' : 'Outbound Leg (From → To)'}
+                    </div>
+                    <p className="text-xs text-white/92 leading-relaxed">
+                      {isReturn ? tr.returnRoute : tr.outboundRoute}
+                    </p>
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-white/10 text-[11px]">
+                      <span className="inline-flex items-center gap-1 text-white/80 tabular-nums">
+                        <Clock className="w-3 h-3 text-white/60 shrink-0" aria-hidden="true" />
+                        <span>{isReturn ? tr.returnTime : tr.outboundTime}</span>
+                      </span>
+                      <span className="font-bold text-teal-200 tabular-nums">
+                        {isReturn ? tr.returnCost : tr.outboundCost}
+                      </span>
+                    </div>
+                  </div>
+
+                  {tr.detail && (
+                    <p className="text-[11.5px] text-white/78 leading-relaxed">{tr.detail}</p>
+                  )}
+
+                  {tr.topPick && tr.topPickReason && (
+                    <div className="text-[11px] text-emerald-200/90 font-medium">
+                      {tr.topPickReason}
+                    </div>
+                  )}
+
+                  {tr.link && (
+                    <div className="mt-auto pt-2 border-t border-white/12">
+                      <a
+                        href={tr.link.href}
+                        target="_blank"
+                        rel="noopener noreferrer nofollow"
+                        className="inline-flex items-center gap-1.5 text-xs font-semibold text-teal-200 hover:text-white"
+                      >
+                        {tr.link.official ? (
+                          <ShieldCheck className="w-3.5 h-3.5 text-emerald-300 shrink-0" aria-hidden="true" />
+                        ) : (
+                          <ExternalLink className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                        )}
+                        <span className="truncate">Check / Book on {tr.link.label}</span>
+                      </a>
+                    </div>
+                  )}
                 </div>
               );
             })}
@@ -942,14 +1595,55 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
         </section>
       )}
 
-      {/* Part 2: Tour Navigation (2 plans, moving left-to-right timeline cards) */}
+      {/* Part 2: Stay & Resort Options (MOVING translucent 3D cards) */}
+      {parsed.stays.length > 0 && (
+        <section className="flex flex-col gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-base font-bold text-slate-900">2. Stay &amp; Resort Options</h3>
+              <p className="text-xs text-slate-600">
+                Below · Within · Slightly above budget · hover to pause
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setStaysPlaying((prev) => !prev)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/70 hover:bg-white border border-white/85 text-xs font-semibold text-slate-800 cursor-pointer whitespace-nowrap"
+            >
+              {staysPlaying ? (
+                <>
+                  <Pause className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Browse</span>
+                </>
+              ) : (
+                <>
+                  <Play className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Auto-scroll</span>
+                </>
+              )}
+            </button>
+          </div>
+
+          <MovingCardStrip
+            playing={staysPlaying}
+            direction="right"
+            itemCount={parsed.stays.length}
+            ariaLabel="Stay and Resort Options"
+            renderItems={(duplicate) =>
+              parsed.stays.map((stay, idx) => renderStayCard(stay, idx, duplicate))
+            }
+          />
+        </section>
+      )}
+
+      {/* Part 3: Tour Navigation (MOVING weather + time-of-day 3D translucent cards) */}
       {parsed.plans.length > 0 && activePlan && (
         <section className="flex flex-col gap-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h3 className="text-base font-bold text-slate-900">2. Tour Navigation</h3>
+              <h3 className="text-base font-bold text-slate-900">3. Tour Navigation</h3>
               <p className="text-xs text-slate-600">
-                Top picks from departure to return home · hover any stop to pause
+                Card glow reflects time of day &amp; weather · hover any stop to pause
               </p>
             </div>
 
@@ -994,139 +1688,68 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
             </div>
           </div>
 
-          {planMotionPlaying && activePlan.stops.length >= 3 ? (
-            <div className="fb-marquee-viewport py-1">
-              <div className="fb-marquee-track-left">
-                {activePlan.stops.map((stop, idx) =>
-                  renderStopCard(stop, `${activePlan.id}-a-${idx}`),
-                )}
-                {activePlan.stops.map((stop, idx) =>
-                  renderStopCard(stop, `${activePlan.id}-b-${idx}`, true),
-                )}
-              </div>
-            </div>
-          ) : (
-            <div className="relative">
-              <div
-                ref={scrollStripRef}
-                className="flex gap-3.5 overflow-x-auto pb-2 snap-x snap-mandatory"
-              >
-                {activePlan.stops.map((stop, idx) => (
-                  <div key={`${activePlan.id}-static-${idx}`} className="snap-start">
-                    {renderStopCard(stop, `${activePlan.id}-card-${idx}`)}
-                  </div>
-                ))}
-              </div>
-              {activePlan.stops.length > 2 && (
-                <div className="flex items-center justify-end gap-2 mt-1">
-                  <button
-                    type="button"
-                    aria-label="Scroll tour stops left"
-                    onClick={() => scrollStops('left')}
-                    className="w-8 h-8 rounded-full bg-white/80 hover:bg-white border border-slate-200 flex items-center justify-center text-slate-800 cursor-pointer"
-                  >
-                    <ChevronLeft className="w-4 h-4" aria-hidden="true" />
-                  </button>
-                  <button
-                    type="button"
-                    aria-label="Scroll tour stops right"
-                    onClick={() => scrollStops('right')}
-                    className="w-8 h-8 rounded-full bg-white/80 hover:bg-white border border-slate-200 flex items-center justify-center text-slate-800 cursor-pointer"
-                  >
-                    <ChevronRight className="w-4 h-4" aria-hidden="true" />
-                  </button>
-                </div>
-              )}
-            </div>
-          )}
+          <MovingCardStrip
+            playing={planMotionPlaying}
+            direction="left"
+            itemCount={activePlan.stops.length}
+            ariaLabel="Tour Navigation"
+            renderItems={(duplicate) =>
+              activePlan.stops.map((stop, idx) =>
+                renderStopCard(stop, `${activePlan.id}-${duplicate ? 'dup' : 'orig'}-${idx}`, duplicate),
+              )
+            }
+          />
         </section>
       )}
 
-      {/* Part 3: What to Explore / How to Enjoy (3-5 picture-rich cards) */}
+      {/* Part 4: What to Explore (MOVING picture-rich cards) */}
       {parsed.explore.length > 0 && (
         <section className="flex flex-col gap-3">
-          <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <h3 className="text-base font-bold text-slate-900">3. What to Explore</h3>
-            <span className="text-xs text-slate-600">
-              {parsed.explore.length} must-do pick{parsed.explore.length === 1 ? '' : 's'}
-            </span>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-base font-bold text-slate-900">4. What to Explore</h3>
+              <p className="text-xs text-slate-600">
+                {parsed.explore.length} must-do pick{parsed.explore.length === 1 ? '' : 's'} · hover to pause
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setExplorePlaying((prev) => !prev)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/70 hover:bg-white border border-white/85 text-xs font-semibold text-slate-800 cursor-pointer whitespace-nowrap"
+            >
+              {explorePlaying ? (
+                <>
+                  <Pause className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Browse</span>
+                </>
+              ) : (
+                <>
+                  <Play className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Auto-scroll</span>
+                </>
+              )}
+            </button>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            {parsed.explore.map((item, idx) => (
-              <article
-                key={`${item.title}-${idx}`}
-                className="rounded-2xl overflow-hidden bg-slate-900/84 border border-white/15 text-white flex flex-col shadow-[0_18px_36px_-18px_rgba(15,23,42,0.45)]"
-              >
-                <div className="relative aspect-[4/3] w-full overflow-hidden">
-                  <SafeMediaImage
-                    src={item.imageUrl}
-                    alt={item.title}
-                    className="w-full h-full object-cover"
-                    fallback={
-                      <div
-                        className={`w-full h-full bg-gradient-to-br ${exploreGradients[idx % exploreGradients.length]} flex flex-col items-center justify-center gap-2 p-4 text-center`}
-                      >
-                        <Mountain className="w-9 h-9 text-white/75" aria-hidden="true" />
-                        <span className="text-xs font-medium text-white/80">
-                          {item.category || 'Experience'}
-                        </span>
-                      </div>
-                    }
-                  />
-                  <div
-                    aria-hidden="true"
-                    className="absolute inset-0 bg-gradient-to-t from-slate-950/88 via-slate-950/20 to-transparent"
-                  />
-                  <div className="absolute bottom-3 left-3.5 right-3.5">
-                    <div className="text-[11px] font-medium text-white/78">
-                      {[item.location, item.category].filter(Boolean).join(' · ')}
-                    </div>
-                    <h4 className="text-sm font-bold text-white leading-snug mt-0.5">
-                      {item.title}
-                    </h4>
-                  </div>
-                </div>
-
-                <div className="p-4 flex flex-col gap-2.5 flex-1">
-                  {item.why && (
-                    <p className="text-xs text-white/85 leading-relaxed">{item.why}</p>
-                  )}
-                  <div className="mt-auto pt-2 border-t border-white/12 flex items-center justify-between gap-2 text-[11px]">
-                    <span className="text-white/65 inline-flex items-center gap-1 truncate">
-                      <Ticket className="w-3 h-3 text-amber-300 shrink-0" aria-hidden="true" />
-                      <span className="truncate">{item.cost || 'Check local fee'}</span>
-                    </span>
-                    {item.link && (
-                      <a
-                        href={item.link.href}
-                        target="_blank"
-                        rel="noopener noreferrer nofollow"
-                        className="inline-flex items-center gap-1 font-semibold text-teal-200 hover:text-white shrink-0"
-                      >
-                        {item.link.official ? (
-                          <ShieldCheck className="w-3 h-3 text-emerald-300" aria-hidden="true" />
-                        ) : (
-                          <ExternalLink className="w-3 h-3" aria-hidden="true" />
-                        )}
-                        <span>Open</span>
-                      </a>
-                    )}
-                  </div>
-                </div>
-              </article>
-            ))}
-          </div>
+          <MovingCardStrip
+            playing={explorePlaying}
+            direction="right"
+            itemCount={parsed.explore.length}
+            ariaLabel="What to Explore"
+            renderItems={(duplicate) =>
+              parsed.explore.map((item, idx) => renderExploreCard(item, idx, duplicate))
+            }
+          />
         </section>
       )}
 
-      {/* Part 4: Useful Links & Contacts (strictly safe HTTPS links + sanitized phones) */}
+      {/* Part 5: Useful Links & Contacts (strictly safe HTTPS links + sanitized phones) */}
       {(parsed.links.length > 0 || parsed.phones.length > 0 || parsed.blockedLinkCount > 0) && (
         <section className="rounded-2xl bg-white/68 backdrop-blur-xl border border-white/85 p-5 flex flex-col gap-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <Compass className="w-4 h-4 text-teal-800" aria-hidden="true" />
-              <h3 className="text-base font-bold text-slate-900">4. Useful Links &amp; Contacts</h3>
+              <h3 className="text-base font-bold text-slate-900">5. Useful Links &amp; Contacts</h3>
             </div>
             {parsed.blockedLinkCount > 0 && (
               <span className="text-[11px] font-medium text-slate-500">
@@ -1275,8 +1898,8 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
               )}
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/12">
-              {selectedStay.contact && sanitizePhoneHref(selectedStay.contact) ? (
+            <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-white/12">
+              {selectedStay.contact && sanitizePhoneHref(selectedStay.contact) && (
                 <a
                   href={sanitizePhoneHref(selectedStay.contact)!}
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/18 text-xs font-semibold text-white"
@@ -1284,8 +1907,6 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
                   <Phone className="w-3.5 h-3.5 text-emerald-300" aria-hidden="true" />
                   <span>{selectedStay.contact}</span>
                 </a>
-              ) : (
-                <span />
               )}
               {selectedStay.link && (
                 <a
@@ -1295,9 +1916,21 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
                   className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-500 text-xs font-semibold text-white"
                 >
                   <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>Open Verified Link</span>
+                  <span>Official Site</span>
                 </a>
               )}
+              {selectedStay.bookLinks.map((bl, idx) => (
+                <a
+                  key={`${bl.href}-${idx}`}
+                  href={bl.href}
+                  target="_blank"
+                  rel="noopener noreferrer nofollow"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/12 hover:bg-white/22 border border-white/18 text-xs font-semibold text-teal-200 hover:text-white"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Check on {bl.label}</span>
+                </a>
+              ))}
             </div>
           </div>
         </div>

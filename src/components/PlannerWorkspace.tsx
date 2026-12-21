@@ -2934,40 +2934,6 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                           </button>
                         </>
                       )}
-                      <button
-                        type="button"
-                        role="switch"
-                        aria-checked={isThreadLive}
-                        aria-label="Live thread toggle"
-                        onClick={() => void handleToggleThreadLive()}
-                        title={
-                          isThreadLive
-                            ? 'Live is ON — toggle OFF when this thread reaches resolution'
-                            : 'Live is OFF — toggle ON to continue iterating or generating events'
-                        }
-                        className={`inline-flex items-center gap-2 px-3 py-1.5 text-xs font-semibold rounded-lg border transition-colors whitespace-nowrap cursor-pointer ${
-                          isThreadLive
-                            ? 'bg-teal-50/85 border-teal-200/80 text-teal-900 hover:bg-teal-100/85'
-                            : 'bg-white/60 border-slate-300/80 text-slate-700 hover:bg-white/85'
-                        }`}
-                      >
-                        <span>Live</span>
-                        <span
-                          aria-hidden="true"
-                          className={`relative inline-flex h-4 w-7 items-center rounded-full transition-colors ${
-                            isThreadLive ? 'bg-teal-700' : 'bg-slate-400'
-                          }`}
-                        >
-                          <span
-                            className={`inline-block h-3 w-3 transform rounded-full bg-white transition-transform ${
-                              isThreadLive ? 'translate-x-3.5' : 'translate-x-0.5'
-                            }`}
-                          />
-                        </span>
-                        <span className="font-mono text-[11px] uppercase tracking-wide">
-                          {isThreadLive ? 'ON' : 'OFF'}
-                        </span>
-                      </button>
                     </div>
                   </div>
 
@@ -2979,14 +2945,6 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                         </pre>
                       </div>
                     )}
-
-                  {!isThreadLive && (
-                    <div className="mt-4 pt-3 border-t border-white/60 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-700">
-                      <span>
-                        <span className="font-semibold text-slate-900">Live is OFF</span> — this thread has reached resolution. Reiterate &amp; Dig Deeper, profile inference, and Daily Focus Event generation are disabled until you toggle Live back ON.
-                      </span>
-                    </div>
-                  )}
 
                   {anyThinking && (
                     <div className="mt-4 pt-3 border-t border-white/60 flex flex-wrap items-center justify-between gap-3">
@@ -3060,86 +3018,6 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                     </button>
                   </div>
                 )}
-
-                {/* Resolved Context Locker (Collapsed by default so screen stays focused on Active Reasoning Bubble) */}
-                {(() => {
-                  const priorEscalations = activeChallenge.escalationHistory;
-                  const lockerCount = resolvedBubbles.length + priorEscalations.length;
-                  if (lockerCount === 0) return null;
-
-                  return (
-                    <div className="glass-subpanel rounded-2xl overflow-hidden">
-                      <button
-                        type="button"
-                        onClick={() => setResolvedLockerOpen((prev) => !prev)}
-                        aria-expanded={resolvedLockerOpen}
-                        className="w-full px-4 py-2.5 flex items-center justify-between gap-3 text-xs hover:bg-white/50 transition-colors cursor-pointer"
-                      >
-                        <div className="flex items-center gap-2 min-w-0">
-                          <Lock className="w-3.5 h-3.5 text-teal-800 shrink-0" aria-hidden="true" />
-                          <span className="font-semibold text-slate-800">
-                            Resolved Context Locker ({lockerCount})
-                          </span>
-                          <span className="text-[11px] text-slate-500 truncate">
-                            {resolvedBubbles.length} resolved bubble{resolvedBubbles.length === 1 ? '' : 's'}
-                            {priorEscalations.length > 0
-                              ? ` · ${priorEscalations.length} applied escalation${priorEscalations.length === 1 ? '' : 's'}`
-                              : ''}
-                          </span>
-                        </div>
-                        <div className="inline-flex items-center gap-1 text-[11px] font-semibold text-teal-800 shrink-0">
-                          <span>{resolvedLockerOpen ? 'Minimize' : 'Open Locker'}</span>
-                          {resolvedLockerOpen ? (
-                            <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
-                          ) : (
-                            <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
-                          )}
-                        </div>
-                      </button>
-
-                      {resolvedLockerOpen && (
-                        <div className="px-4 pb-4 pt-2 border-t border-white/60 flex flex-col gap-2.5">
-                          {priorEscalations.map((esc, idx) => (
-                            <AppliedSolutionRenderer
-                              key={esc.id}
-                              title={`Applied Escalation #${idx + 1} · ${formatProviderDisplayName(esc.provider)}`}
-                              appliedNarrative={esc.consolidatedSummary || esc.responseText}
-                              appliedLayout={esc.appliedLayout}
-                              groundingLinks={esc.groundingLinks}
-                              durationSeconds={esc.consolidationDurationSeconds}
-                              compact
-                            />
-                          ))}
-
-                          {resolvedBubbles.map((b, idx) => {
-                            const durationSec = b.resolvedDurationSeconds ?? b.thinkingDurationSeconds;
-                            return (
-                              <div
-                                key={b.id}
-                                className="rounded-xl bg-white/55 border border-white/75 px-3.5 py-2.5 text-xs flex flex-col gap-1"
-                              >
-                                <div className="flex items-center justify-between gap-2 text-slate-500">
-                                  <span className="font-mono tabular-nums">
-                                    Bubble {String(idx + 1).padStart(2, '0')} · Resolved
-                                    {durationSec !== undefined ? ` (${formatElapsedDuration(durationSec)})` : ''}
-                                  </span>
-                                  <span>
-                                    {b.source === 'consolidated' ? 'Consolidated locally' : 'Local Private LLM'}
-                                  </span>
-                                </div>
-                                <div className="font-semibold text-slate-800">{b.question}</div>
-                                <div className="text-teal-800 font-medium">
-                                  Your answer: {b.answer}
-                                  {b.chosenWorkaround ? ` · Workaround: ${b.chosenWorkaround}` : ''}
-                                </div>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })()}
 
                 {/* Saved Public LLM Responses (instant 3D quick-read cards) */}
                 {activeChallenge.escalationHistory.length > 0 && (

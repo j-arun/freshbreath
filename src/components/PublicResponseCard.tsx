@@ -730,7 +730,7 @@ export const PublicResponseCard: React.FC<PublicResponseCardProps> = ({
 
   const hasTripsMarkers = useMemo(
     () =>
-      /^===\s*(?:ALERTS|STAY:|PLAN:|EXPLORE|CONTACTS\s*&\s*LINKS)/im.test(
+      /^===\s*(?:ALERTS|TRANSIT|STAY:|PLAN:|EXPLORE|CONTACTS\s*&\s*LINKS)/im.test(
         record.responseText,
       ),
     [record.responseText],
@@ -742,7 +742,7 @@ export const PublicResponseCard: React.FC<PublicResponseCardProps> = ({
   const isClaude = record.provider === 'claude';
   const briefTitle = getScenarioBriefTitle(providerName, templateId, isClaude);
   const briefSubtitle = useTripsDashboard
-    ? 'Alerts · 3 budget stays · 2 timeline plans · Explore · Safe links'
+    ? 'Transit · 3 budget stays · 2 timeline plans · Explore · Floating alerts'
     : isClaude
       ? parsed.cards.length > 0
         ? `Deep analytical breakdown · ${parsed.cards.length} section${parsed.cards.length === 1 ? '' : 's'}`
