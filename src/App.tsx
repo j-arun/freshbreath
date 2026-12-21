@@ -302,10 +302,6 @@ export default function App() {
             masterKey={session.masterKey}
             totpEnabled={session.totpEnabled}
             appMode={appMode}
-            localBackgrounds={localBackgrounds}
-            backgroundPref={backgroundPref}
-            onChangeBackgroundPref={handleChangeBackgroundPref}
-            onRefreshLocalBackgrounds={refreshLocalBackgrounds}
             payload={session.payload}
             vaultBlob={session.vaultBlob}
             savingVault={savingVault}
