@@ -52,15 +52,22 @@
       "id": "trips",
       "label": "Trips",
       "category": "Travel Planning",
-      "defaultVersion": "v1",
-      "latestVersion": "v1",
+      "defaultVersion": "v2",
+      "latestVersion": "v2",
       "versions": [
         {
           "version": "v1",
           "name": "Full Structured Trip Blueprint",
           "createdAt": "2026-12-10",
-          "changelog": "Includes floating Alerts & Prerequisites, flippable Outbound/Return Transit, 3-tier Stay cards linked to Plan A/B, Explore strip, and Contacts & Links.",
+          "changelog": "Includes floating Alerts & Prerequisites, flippable Outbound/Return Transit, 1 stay per tier linked to Plan A/B, Explore strip, and Contacts & Links.",
           "file": "trips/v1.md"
+        },
+        {
+          "version": "v2",
+          "name": "3-Tab Multi-Stay & Vibe Advisor",
+          "createdAt": "2026-12-21",
+          "changelog": "Adds stay vibe/amenity & skip preferences, strict +10–30% max cap for Little More, 3-tab stay comparison (Below / On Par / Little More) with up to 3 stays per tab, and guaranteed booking/search links.",
+          "file": "trips/v2.md"
         }
       ]
     },

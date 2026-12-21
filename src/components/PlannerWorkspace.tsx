@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowLeft,
   ArrowRight,
   BookOpen,
   Brain,
@@ -261,6 +262,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
   const [moreClarityNote, setMoreClarityNote] = useState('');
   const [refreshPlanScope, setRefreshPlanScope] = useState<'auto' | TargetPlanScope>('auto');
   const [showOlderPlans, setShowOlderPlans] = useState(false);
+  const [selectedShoppingRecordId, setSelectedShoppingRecordId] = useState<string | null>(null);
   const moreClarityRef = useRef<HTMLDivElement | null>(null);
   const pendingEscalationMetaRef = useRef<{
     recordKind?: 'main' | 'qa' | 'redraw';
@@ -3084,6 +3086,46 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                     }, 60);
                   };
 
+                  const isShoppingTemplate = activeChallenge.templateId === 'shopping';
+                  const isStage1VariantRecord = (r: EscalationRecord) =>
+                    /^===\s*VARIANTS\s*===/im.test(r.responseText);
+                  const extractShoppingStage2Label = (r: EscalationRecord, fallbackIdx: number) => {
+                    if (r.questionNote && /^dig\s*deep/i.test(r.questionNote.trim())) {
+                      return r.questionNote.replace(/^dig\s*deep\s*:\s*/i, '').trim();
+                    }
+                    const match = r.literalPrompt?.match(/Selected exact model to buy:\s*([^.(]+)/i);
+                    if (match?.[1]?.trim()) return match[1].trim();
+                    return `Check #${fallbackIdx + 1}`;
+                  };
+
+                  const stage1Record = isShoppingTemplate
+                    ? planRecords.find(isStage1VariantRecord)
+                    : undefined;
+                  const stage2Records =
+                    isShoppingTemplate && stage1Record
+                      ? planRecords.filter((r) => r.id !== stage1Record.id)
+                      : [];
+                  const showBuyerChoiceSwitcher = Boolean(
+                    isShoppingTemplate && stage1Record && stage2Records.length > 0,
+                  );
+                  const stage1VariantCount = stage1Record
+                    ? (
+                        stage1Record.responseText.match(
+                          /^(?:[-*•]\s*|\d+[.)]\s*)?(?:\*\*|###?\s*)?(?:NAME|MODEL)\s*(?:\*\*)?:/gim,
+                        ) || []
+                      ).length
+                    : 0;
+                  const existingDigDeepLabels = stage2Records.map((r, idx) => ({
+                    recordId: r.id,
+                    label: extractShoppingStage2Label(r, idx),
+                  }));
+                  const displayedPlanRecord = showBuyerChoiceSwitcher
+                    ? planRecords.find((r) => r.id === selectedShoppingRecordId) || latestPlanRecord
+                    : latestPlanRecord;
+                  const remainingOlderRecords = showBuyerChoiceSwitcher
+                    ? []
+                    : olderPlanRecords;
+
                   const handleDigDeepFromVariant = (payload: {
                     title: string;
                     prompt: string;
@@ -3096,6 +3138,11 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                     }
                     setError(null);
                     setPausedNotice(null);
+                    setSelectedShoppingRecordId(null);
+                    pendingEscalationMetaRef.current = {
+                      recordKind: 'main',
+                      questionNote: payload.title,
+                    };
                     const preparedDraft = buildPreparedDraftForPrompt(
                       payload.prompt,
                       'buyer-choice-dig-deep',
@@ -3111,22 +3158,76 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
 
                   return (
                     <div className="flex flex-col gap-4">
-                      {latestPlanRecord && (
+                      {/* Persistent 2-Stage Buyer's Choice Switcher so Stage 1 variants are never buried */}
+                      {showBuyerChoiceSwitcher && stage1Record && (
+                        <div className="glass-panel rounded-2xl p-2.5 sm:p-3 flex flex-wrap items-center gap-2 border-white/85">
+                          <button
+                            type="button"
+                            onClick={() => setSelectedShoppingRecordId(stage1Record.id)}
+                            className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
+                              displayedPlanRecord?.id === stage1Record.id
+                                ? 'bg-slate-900 text-white shadow-[0_8px_18px_-8px_rgba(15,23,42,0.55)]'
+                                : 'bg-white/80 hover:bg-white text-slate-800 border border-slate-200/80'
+                            }`}
+                          >
+                            {displayedPlanRecord?.id !== stage1Record.id && (
+                              <ArrowLeft className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                            )}
+                            <Layers className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                            <span>
+                              {stage1VariantCount > 0
+                                ? `All ${stage1VariantCount} Variants (Stage 1)`
+                                : 'All Variants (Stage 1)'}
+                            </span>
+                          </button>
+
+                          <span
+                            aria-hidden="true"
+                            className="h-5 w-px bg-slate-300/80 hidden sm:inline-block"
+                          />
+
+                          {stage2Records.map((rec, idx) => {
+                            const label = extractShoppingStage2Label(rec, idx);
+                            const isActive = displayedPlanRecord?.id === rec.id;
+                            return (
+                              <button
+                                key={rec.id}
+                                type="button"
+                                onClick={() => setSelectedShoppingRecordId(rec.id)}
+                                className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer max-w-full ${
+                                  isActive
+                                    ? 'bg-teal-700 text-white shadow-[0_8px_18px_-8px_rgba(15,118,110,0.55)]'
+                                    : 'bg-teal-50/80 hover:bg-teal-100/90 text-teal-950 border border-teal-200/80'
+                                }`}
+                              >
+                                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                                <span className="truncate max-w-[200px]">Dig Deep: {label}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      {displayedPlanRecord && (
                         <PublicResponseCard
-                          key={latestPlanRecord.id}
-                          record={latestPlanRecord}
+                          key={displayedPlanRecord.id}
+                          record={displayedPlanRecord}
                           templateId={activeChallenge.templateId}
                           threadTitle={activeChallenge.title}
                           promptText={activeChallenge.initialContext}
                           onDigDeepPrompt={
-                            activeChallenge.templateId === 'shopping'
-                              ? handleDigDeepFromVariant
+                            isShoppingTemplate ? handleDigDeepFromVariant : undefined
+                          }
+                          existingDigDeepLabels={existingDigDeepLabels}
+                          onSelectDigDeepRecord={
+                            showBuyerChoiceSwitcher
+                              ? (recordId) => setSelectedShoppingRecordId(recordId)
                               : undefined
                           }
                         />
                       )}
 
-                      {olderPlanRecords.length > 0 && (
+                      {remainingOlderRecords.length > 0 && (
                         <div className="flex flex-col gap-3">
                           <button
                             type="button"
@@ -3135,12 +3236,12 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                           >
                             <History className="w-3.5 h-3.5 text-slate-500" aria-hidden="true" />
                             <span>
-                              {showOlderPlans ? 'Hide' : 'Show'} {olderPlanRecords.length} earlier plan version
-                              {olderPlanRecords.length === 1 ? '' : 's'}
+                              {showOlderPlans ? 'Hide' : 'Show'} {remainingOlderRecords.length} earlier plan version
+                              {remainingOlderRecords.length === 1 ? '' : 's'}
                             </span>
                           </button>
                           {showOlderPlans &&
-                            olderPlanRecords.map((escRecord) => (
+                            remainingOlderRecords.map((escRecord) => (
                               <PublicResponseCard
                                 key={escRecord.id}
                                 record={escRecord}
@@ -3148,9 +3249,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                                 threadTitle={`${activeChallenge.title} (Earlier Version)`}
                                 promptText={activeChallenge.initialContext}
                                 onDigDeepPrompt={
-                                  activeChallenge.templateId === 'shopping'
-                                    ? handleDigDeepFromVariant
-                                    : undefined
+                                  isShoppingTemplate ? handleDigDeepFromVariant : undefined
                                 }
                               />
                             ))}

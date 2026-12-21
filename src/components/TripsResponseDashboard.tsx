@@ -21,6 +21,7 @@ import {
   Phone,
   Plane,
   Play,
+  Search,
   ShieldAlert,
   ShieldCheck,
   Snowflake,
@@ -92,6 +93,8 @@ export interface TripStayOption {
   matchedPlans: string[];
   /** Optional short commute note from the stay to the matched plan start/stops */
   commuteNote?: string;
+  /** Matched vibe/amenity perks requested by the user */
+  matchedPerks: string[];
 }
 
 export interface TripTimelineStop {
@@ -168,12 +171,46 @@ function validateSafeUrl(raw: string | undefined): {
 
 function extractFirstPriceHero(priceText: string): string {
   const match = priceText.match(
-    /(?:₹|Rs\.?|INR|\$|€|£)\s*[\d,]+(?:\s*[–-]\s*(?:₹|Rs\.?|INR|\$|€|£)?\s*[\d,]+)?/i,
+    /(?:~)?(?:₹|Rs\.?|INR|\$|€|£)\s*[\d,]+(?:\s*[–-]\s*(?:₹|Rs\.?|INR|\$|€|£)?\s*[\d,]+)?/i,
   );
   if (match) return match[0].replace(/\s+/g, ' ').trim();
   const numMatch = priceText.match(/\d[\d,]*/);
   if (numMatch) return numMatch[0];
-  return priceText.trim().slice(0, 14) || 'Market Rate';
+  return priceText.trim().slice(0, 14) || 'Check Live';
+}
+
+/**
+ * Generates deterministic, guaranteed-safe HTTPS search & booking links for any stay property
+ * so every card stays clickable even when the model omits a direct hotel URL.
+ */
+function buildStayBookingSearchLinks(
+  stayName: string,
+  stayArea: string,
+): Array<{ label: string; href: string; official: boolean }> {
+  const query = [stayName, stayArea].map((s) => s.trim()).filter(Boolean).join(' ');
+  const encoded = encodeURIComponent(query || 'resort stay');
+  return [
+    {
+      label: 'Google',
+      href: `https://www.google.com/search?q=${encoded}`,
+      official: false,
+    },
+    {
+      label: 'Booking.com',
+      href: `https://www.booking.com/searchresults.html?ss=${encoded}`,
+      official: false,
+    },
+    {
+      label: 'MakeMyTrip',
+      href: `https://www.makemytrip.com/hotels/hotel-listing/?searchText=${encoded}`,
+      official: false,
+    },
+    {
+      label: 'Agoda',
+      href: `https://www.agoda.com/search?text=${encoded}`,
+      official: false,
+    },
+  ];
 }
 
 function extractUrlsAndCountBlocked(
@@ -389,106 +426,147 @@ export function parseTripsBlueprint(
         const lowerTier = tierRaw.toLowerCase();
         const tierKey: StayTierKey = lowerTier.includes('below')
           ? 'below'
-          : lowerTier.includes('above')
+          : lowerTier.includes('above') || lowerTier.includes('little') || lowerTier.includes('stretch')
             ? 'above'
             : 'within';
         const tierLabel =
           tierKey === 'below'
             ? 'Below Budget'
             : tierKey === 'above'
-              ? 'Slightly Above'
-              : 'Within Budget';
+              ? 'Little More'
+              : 'On Par';
 
-        const kv: Record<string, string> = {};
+        // Support BOTH v1 single-stay sections AND v2 repeated NAME: blocks (up to 3 per tab)
+        const stayBlocks: Record<string, string>[] = [];
+        let currentKv: Record<string, string> | null = null;
         for (const raw of body) {
-          const line = raw.trim().replace(/^[-*•]\s+/, '');
-          const m = line.match(/^\*{0,2}([A-Za-z_ ]+)\*{0,2}:\s*(.+)$/);
-          if (m)
-            kv[m[1].trim().toUpperCase().replace(/\s+/g, '_')] = m[2]
-              .replace(/\*\*/g, '')
-              .trim();
-        }
-        const safeImg = validateSafeUrl(kv.IMAGE);
-        const rawLinkMatch = kv.LINK?.match(/https?:\/\/[^\s<>"')\]]+/);
-        const safeLink = rawLinkMatch ? validateSafeUrl(rawLinkMatch[0]) : null;
-        if (rawLinkMatch && !safeLink) result.blockedLinkCount += 1;
-        if (safeLink) pushSafeLink(kv.NAME || tierLabel, safeLink.href);
-        if (kv.CONTACT) pushSafePhone(kv.NAME || `${tierLabel} Stay`, kv.CONTACT);
-
-        const bookLinks: Array<{ label: string; href: string; official: boolean }> = [];
-        const rawBook = kv.BOOK_LINKS || '';
-        if (rawBook && !/^(omit|none|n\/a|blank)$/i.test(rawBook)) {
-          const entries = rawBook
-            .split(';')
-            .map((s) => s.trim())
-            .filter(Boolean);
-          for (const entry of entries) {
-            if (bookLinks.length >= 2) break;
-            const [lbl, urlPart] = entry.includes('|')
-              ? entry.split('|').map((s) => s.trim())
-              : ['Check rate', entry];
-            const urlMatch = (urlPart || '').match(/https?:\/\/[^\s<>"')\]]+/);
-            const safe = urlMatch ? validateSafeUrl(urlMatch[0]) : null;
-            if (urlMatch && !safe) result.blockedLinkCount += 1;
-            if (safe) {
-              bookLinks.push({
-                label: lbl || safe.hostname,
-                href: safe.href,
-                official: safe.official,
-              });
-              pushSafeLink(`${kv.NAME || tierLabel} · ${lbl || safe.hostname}`, safe.href);
+          const line = raw.trim().replace(/^(?:[-*•]\s*|\d+[.)]\s*)/, '');
+          if (!line || /^\(/.test(line)) continue;
+          const m = line.match(/^(?:\*{0,2}|###?\s*)([A-Za-z_ ]+)\*{0,2}:\s*(.+)$/);
+          if (!m) continue;
+          const key = m[1].trim().toUpperCase().replace(/\s+/g, '_');
+          const val = m[2].replace(/\*\*/g, '').trim();
+          if (key === 'NAME') {
+            if (currentKv && Object.keys(currentKv).length > 0) {
+              stayBlocks.push(currentKv);
             }
+            currentKv = { NAME: val };
+          } else {
+            if (!currentKv) currentKv = {};
+            currentKv[key] = val;
           }
         }
+        if (currentKv && Object.keys(currentKv).length > 0) {
+          stayBlocks.push(currentKv);
+        }
 
-        const price = kv.PRICE || 'Check live rate';
-        result.stays.push({
-          tierKey,
-          tierLabel,
-          name: kv.NAME || `${tierLabel} Option`,
-          price,
-          priceHero: extractFirstPriceHero(price),
-          area: kv.AREA || '',
-          rating: kv.RATING || '',
-          included: kv.INCLUDED || '',
-          excluded: kv.EXCLUDED || '',
-          extra: kv.EXTRA || '',
-          summary:
-            kv.SUMMARY ||
-            (tierKey === 'above'
-              ? kv.EXTRA
-              : kv.INCLUDED || kv.EXCLUDED || 'Balanced stay option.'),
-          imageUrl: safeImg?.href,
-          contact:
-            kv.CONTACT && !/^(omit|none|n\/a)$/i.test(kv.CONTACT) ? kv.CONTACT : undefined,
-          link: safeLink
-            ? { label: safeLink.hostname, href: safeLink.href, official: safeLink.official }
-            : undefined,
-          bookLinks,
-          matchedPlans: (() => {
-            const rawPlans = (kv.PLANS || kv.PLAN || kv.MATCHES || '').trim();
-            if (!rawPlans || /^(omit|none|n\/a|blank|-)$/i.test(rawPlans)) return [];
-            const found: string[] = [];
-            if (/\bboth\b|\ball\s+plans?\b/i.test(rawPlans)) {
-              found.push('Plan A', 'Plan B');
-            } else {
-              if (/\bplan\s*a\b|\ba\s*(?:&|,|and)\s*b\b|\b^a$\b/i.test(rawPlans)) {
-                found.push('Plan A');
-              }
-              if (/\bplan\s*b\b|\ba\s*(?:&|,|and)\s*b\b|\b^b$\b/i.test(rawPlans)) {
-                found.push('Plan B');
-              }
-              if (found.length === 0 && /\bplan\s*c\b/i.test(rawPlans)) {
-                found.push('Plan C');
+        let tierCount = 0;
+        for (const kv of stayBlocks) {
+          if (tierCount >= 3) break;
+          if (!kv.NAME && !kv.PRICE && !kv.AREA) continue;
+          tierCount += 1;
+
+          const safeImg = validateSafeUrl(kv.IMAGE);
+          const rawLinkMatch = kv.LINK?.match(/https?:\/\/[^\s<>"')\]]+/);
+          const safeLink = rawLinkMatch ? validateSafeUrl(rawLinkMatch[0]) : null;
+          if (rawLinkMatch && !safeLink) result.blockedLinkCount += 1;
+          if (safeLink) pushSafeLink(kv.NAME || tierLabel, safeLink.href);
+          if (kv.CONTACT) pushSafePhone(kv.NAME || `${tierLabel} Stay`, kv.CONTACT);
+
+          const parsedBookLinks: Array<{ label: string; href: string; official: boolean }> = [];
+          const rawBook = kv.BOOK_LINKS || '';
+          if (rawBook && !/^(omit|none|n\/a|blank)$/i.test(rawBook)) {
+            const entries = rawBook
+              .split(';')
+              .map((s) => s.trim())
+              .filter(Boolean);
+            for (const entry of entries) {
+              if (parsedBookLinks.length >= 2) break;
+              const [lbl, urlPart] = entry.includes('|')
+                ? entry.split('|').map((s) => s.trim())
+                : ['Check rate', entry];
+              const urlMatch = (urlPart || '').match(/https?:\/\/[^\s<>"')\]]+/);
+              const safe = urlMatch ? validateSafeUrl(urlMatch[0]) : null;
+              if (urlMatch && !safe) result.blockedLinkCount += 1;
+              if (safe) {
+                parsedBookLinks.push({
+                  label: lbl || safe.hostname,
+                  href: safe.href,
+                  official: safe.official,
+                });
+                pushSafeLink(`${kv.NAME || tierLabel} · ${lbl || safe.hostname}`, safe.href);
               }
             }
-            return Array.from(new Set(found));
-          })(),
-          commuteNote:
-            kv.COMMUTE && !/^(omit|none|n\/a|blank|-)$/i.test(kv.COMMUTE)
-              ? kv.COMMUTE
+          }
+
+          // Always append deterministic booking/search fallbacks so every stay card is clickable
+          const fallbackLinks = buildStayBookingSearchLinks(kv.NAME || '', kv.AREA || '');
+          const seenBookLabels = new Set(parsedBookLinks.map((b) => b.label.toLowerCase()));
+          const bookLinks = [...parsedBookLinks];
+          for (const fb of fallbackLinks) {
+            if (bookLinks.length >= 4) break;
+            if (!seenBookLabels.has(fb.label.toLowerCase())) {
+              seenBookLabels.add(fb.label.toLowerCase());
+              bookLinks.push(fb);
+            }
+          }
+
+          const matchedPerks = (kv.MATCHED_PERKS || kv.PERKS || kv.AMENITIES || '')
+            .split(/[,;]/)
+            .map((p) => p.trim())
+            .filter((p) => p && !/^(none|omit|n\/a|blank|-)$/i.test(p))
+            .slice(0, 6);
+
+          const price = kv.PRICE || 'Check live rate';
+          result.stays.push({
+            tierKey,
+            tierLabel,
+            name: kv.NAME || `${tierLabel} Option ${tierCount}`,
+            price,
+            priceHero: extractFirstPriceHero(price),
+            area: kv.AREA || '',
+            rating: kv.RATING || '',
+            included: kv.INCLUDED || '',
+            excluded: kv.EXCLUDED || '',
+            extra: kv.EXTRA || '',
+            summary:
+              kv.SUMMARY ||
+              (tierKey === 'above'
+                ? kv.EXTRA
+                : kv.INCLUDED || kv.EXCLUDED || 'Balanced stay option.'),
+            imageUrl: safeImg?.href,
+            contact:
+              kv.CONTACT && !/^(omit|none|n\/a)$/i.test(kv.CONTACT) ? kv.CONTACT : undefined,
+            link: safeLink
+              ? { label: safeLink.hostname, href: safeLink.href, official: safeLink.official }
               : undefined,
-        });
+            bookLinks,
+            matchedPerks,
+            matchedPlans: (() => {
+              const rawPlans = (kv.PLANS || kv.PLAN || kv.MATCHES || '').trim();
+              if (!rawPlans || /^(omit|none|n\/a|blank|-)$/i.test(rawPlans)) return [];
+              const found: string[] = [];
+              if (/\bboth\b|\ball\s+plans?\b/i.test(rawPlans)) {
+                found.push('Plan A', 'Plan B');
+              } else {
+                if (/\bplan\s*a\b|\ba\s*(?:&|,|and)\s*b\b|\b^a$\b/i.test(rawPlans)) {
+                  found.push('Plan A');
+                }
+                if (/\bplan\s*b\b|\ba\s*(?:&|,|and)\s*b\b|\b^b$\b/i.test(rawPlans)) {
+                  found.push('Plan B');
+                }
+                if (found.length === 0 && /\bplan\s*c\b/i.test(rawPlans)) {
+                  found.push('Plan C');
+                }
+              }
+              return Array.from(new Set(found));
+            })(),
+            commuteNote:
+              kv.COMMUTE && !/^(omit|none|n\/a|blank|-)$/i.test(kv.COMMUTE)
+                ? kv.COMMUTE
+                : undefined,
+          });
+        }
       } else if (/^===\s*PLAN:\s*(.+?)\s*===?$/i.test(header)) {
         const name =
           header.match(/^===\s*PLAN:\s*(.+?)\s*===?$/i)?.[1]?.trim() || 'Tour Plan';
@@ -1170,7 +1248,7 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
   const [selectedStay, setSelectedStay] = useState<TripStayOption | null>(null);
 
   // Independent moving-card toggles for Stays, Tour Navigation, and Explore
-  const [staysPlaying, setStaysPlaying] = useState(true);
+  const [activeStayTab, setActiveStayTab] = useState<StayTierKey>('within');
   const [planMotionPlaying, setPlanMotionPlaying] = useState(true);
   const [explorePlaying, setExplorePlaying] = useState(true);
 
@@ -1230,90 +1308,87 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
     'from-cyan-600 via-teal-600 to-sky-700',
   ];
 
-  const renderStayCard = (stay: TripStayOption, idx: number, duplicate: boolean) => {
+  const renderStayCard = (stay: TripStayOption, idx: number, _duplicate = false) => {
     const style = getStayTierStyle(stay.tierKey);
     const stayKey = `${stay.tierKey}-${stay.name}-${idx}`;
     const isStarred = Boolean(starredStays[stayKey]);
     const quickLinks = [
       ...(stay.link
-        ? [{ label: 'Official Site', href: stay.link.href, official: stay.link.official }]
+        ? [{ label: 'Official', href: stay.link.href, official: stay.link.official }]
         : []),
       ...stay.bookLinks,
-    ].slice(0, 2);
+    ].slice(0, 4);
 
     return (
       <div
-        key={`${stayKey}-${duplicate ? 'dup' : 'orig'}`}
-        aria-hidden={duplicate || undefined}
+        key={stayKey}
         style={{ background: style.bg }}
-        className={`w-[300px] sm:w-[328px] shrink-0 snap-start rounded-3xl backdrop-blur-2xl border ${style.border} text-slate-900 p-5 flex flex-col gap-3.5 relative overflow-hidden shadow-[0_22px_48px_-22px_rgba(15,23,42,0.28),inset_0_1px_0_rgba(255,255,255,0.92)]`}
+        className={`w-full rounded-3xl backdrop-blur-2xl border ${style.border} text-slate-900 p-5 flex flex-col gap-3 relative overflow-hidden shadow-[0_22px_48px_-22px_rgba(15,23,42,0.28),inset_0_1px_0_rgba(255,255,255,0.92)]`}
       >
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-x-0 top-0 h-16 bg-gradient-to-b from-white/55 to-transparent"
+          className="pointer-events-none absolute inset-x-0 top-0 h-14 bg-gradient-to-b from-white/55 to-transparent"
         />
 
         <div className="flex items-start justify-between gap-2.5 relative z-10">
-          <h4 className="text-[15px] font-bold leading-snug text-slate-900 line-clamp-2">
-            {stay.name}
-          </h4>
-          {!duplicate && (
-            <div className="flex items-center gap-1.5 shrink-0">
-              <button
-                type="button"
-                aria-label={isStarred ? 'Remove saved stay' : 'Save stay option'}
-                aria-pressed={isStarred}
-                onClick={() => toggleStar(stayKey)}
-                className={`w-8 h-8 rounded-full border flex items-center justify-center cursor-pointer transition-colors ${
-                  isStarred
-                    ? style.starActive
-                    : 'bg-white/70 border-white/90 text-slate-600 hover:bg-white'
-                }`}
-              >
-                <Star
-                  className="w-3.5 h-3.5"
-                  fill={isStarred ? 'currentColor' : 'none'}
-                  aria-hidden="true"
-                />
-              </button>
-              <button
-                type="button"
-                aria-label={`View full details for ${stay.name}`}
-                onClick={() => setSelectedStay(stay)}
-                className="w-8 h-8 rounded-full bg-white/75 hover:bg-white border border-white/90 flex items-center justify-center text-slate-900 cursor-pointer transition-colors"
-              >
-                <ChevronRight className="w-4 h-4" aria-hidden="true" />
-              </button>
-            </div>
-          )}
+          <div className="min-w-0">
+            <h4 className="text-[15px] font-bold leading-snug text-slate-950 line-clamp-2">
+              {stay.name}
+            </h4>
+            {(stay.area || stay.rating) && (
+              <div className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-600 mt-0.5 max-w-full">
+                <MapPin className="w-3 h-3 text-teal-700 shrink-0" aria-hidden="true" />
+                <span className="truncate">
+                  {[stay.area, stay.rating].filter(Boolean).join(' · ')}
+                </span>
+              </div>
+            )}
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              aria-label={isStarred ? 'Remove saved stay' : 'Save stay option'}
+              aria-pressed={isStarred}
+              onClick={() => toggleStar(stayKey)}
+              className={`w-8 h-8 rounded-full border flex items-center justify-center cursor-pointer transition-colors ${
+                isStarred
+                  ? style.starActive
+                  : 'bg-white/70 border-white/90 text-slate-600 hover:bg-white'
+              }`}
+            >
+              <Star
+                className="w-3.5 h-3.5"
+                fill={isStarred ? 'currentColor' : 'none'}
+                aria-hidden="true"
+              />
+            </button>
+            <button
+              type="button"
+              aria-label={`View full details for ${stay.name}`}
+              onClick={() => setSelectedStay(stay)}
+              className="w-8 h-8 rounded-full bg-white/75 hover:bg-white border border-white/90 flex items-center justify-center text-slate-900 cursor-pointer transition-colors"
+            >
+              <ChevronRight className="w-4 h-4" aria-hidden="true" />
+            </button>
+          </div>
         </div>
 
-        {/* Plan A / Plan B match stickers linking this resort directly to nearby tour plans */}
+        {/* Plan A / Plan B match stickers linking this stay directly to nearby tour plans */}
         {stay.matchedPlans.length > 0 && (
           <div className="flex flex-col gap-1 relative z-10">
             <div className="flex flex-wrap items-center gap-1.5">
-              {stay.matchedPlans.map((planLbl) =>
-                duplicate ? (
-                  <span
-                    key={planLbl}
-                    className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold tracking-wide border ${getPlanStickerClasses(planLbl)}`}
-                  >
-                    <Compass className="w-2.5 h-2.5 shrink-0" aria-hidden="true" />
-                    <span>Matches {planLbl}</span>
-                  </span>
-                ) : (
-                  <button
-                    key={planLbl}
-                    type="button"
-                    onClick={() => jumpToPlanLabel(planLbl)}
-                    title={`Jump to ${planLbl} in Tour Navigation`}
-                    className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold tracking-wide border cursor-pointer transition-transform hover:-translate-y-0.5 ${getPlanStickerClasses(planLbl)}`}
-                  >
-                    <Compass className="w-2.5 h-2.5 shrink-0" aria-hidden="true" />
-                    <span>Matches {planLbl}</span>
-                  </button>
-                ),
-              )}
+              {stay.matchedPlans.map((planLbl) => (
+                <button
+                  key={planLbl}
+                  type="button"
+                  onClick={() => jumpToPlanLabel(planLbl)}
+                  title={`Jump to ${planLbl} in Tour Navigation`}
+                  className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold tracking-wide border cursor-pointer transition-transform hover:-translate-y-0.5 ${getPlanStickerClasses(planLbl)}`}
+                >
+                  <Compass className="w-2.5 h-2.5 shrink-0" aria-hidden="true" />
+                  <span>Matches {planLbl}</span>
+                </button>
+              ))}
             </div>
             {stay.commuteNote && (
               <span className="text-[10.5px] font-medium text-slate-600 line-clamp-1">
@@ -1323,59 +1398,57 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
           </div>
         )}
 
-        <div className="relative rounded-2xl h-28 flex items-center justify-center overflow-hidden border border-white/60">
-          <SafeMediaImage
-            src={stay.imageUrl}
-            alt={stay.name}
-            className="w-full h-full object-cover opacity-85"
-            fallback={
-              <div
-                aria-hidden="true"
-                style={{ background: style.glow }}
-                className="absolute inset-0 bg-white/45"
-              />
-            }
-          />
-          {stay.imageUrl && (
-            <div
-              aria-hidden="true"
-              className="absolute inset-0 bg-gradient-to-t from-slate-950/65 via-slate-950/25 to-slate-950/15"
-            />
-          )}
-          <div
-            className={`relative z-10 text-center px-3 ${
-              stay.imageUrl ? 'text-white' : 'text-slate-900'
-            }`}
-          >
-            <div className="text-3xl font-extrabold tracking-tight tabular-nums">
+        {/* Crisp glass rate tile (no fragile external image dependency) */}
+        <div
+          style={{ background: style.glow }}
+          className="rounded-2xl bg-white/55 border border-white/80 p-3.5 flex flex-wrap items-baseline justify-between gap-2 relative z-10 shadow-[inset_0_1px_0_rgba(255,255,255,0.9)]"
+        >
+          <div>
+            <div className="text-2xl font-extrabold tracking-tight text-slate-950 tabular-nums">
               {stay.priceHero}
             </div>
-            <div
-              className={`text-[11px] font-semibold mt-0.5 ${
-                stay.imageUrl ? 'text-white/90' : 'text-slate-700'
-              }`}
-            >
-              per night · {stay.tierLabel}
+            <div className="text-[10.5px] font-semibold text-slate-600">
+              approx / night · check live
             </div>
           </div>
+          <span className={`shrink-0 px-2.5 py-1 rounded-full text-[10px] font-bold border ${style.pill}`}>
+            {stay.tierLabel}
+          </span>
         </div>
 
-        <p className="text-xs text-slate-700 leading-relaxed line-clamp-3 min-h-[3.1rem] relative z-10">
+        {/* Matched requested vibe/amenity perks */}
+        {stay.matchedPerks.length > 0 && (
+          <div className="flex flex-wrap gap-1.5 relative z-10">
+            {stay.matchedPerks.map((perk, pIdx) => (
+              <span
+                key={`${perk}-${pIdx}`}
+                className="text-[10.5px] font-semibold text-teal-950 bg-white/75 border border-teal-200/75 px-2 py-0.5 rounded-lg"
+              >
+                {perk}
+              </span>
+            ))}
+          </div>
+        )}
+
+        <p className="text-xs text-slate-700 leading-relaxed line-clamp-3 relative z-10">
           {stay.summary}
         </p>
 
-        {quickLinks.length > 0 && !duplicate && (
-          <div className="flex flex-wrap gap-1.5 relative z-10">
+        {/* Guaranteed clickable search & booking links */}
+        {quickLinks.length > 0 && (
+          <div className="mt-auto pt-2.5 border-t border-slate-900/10 flex flex-wrap gap-1.5 relative z-10">
             {quickLinks.map((ql, qIdx) => (
               <a
                 key={`${ql.href}-${qIdx}`}
                 href={ql.href}
                 target="_blank"
                 rel="noopener noreferrer nofollow"
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/80 hover:bg-white border border-slate-200/80 text-[11px] font-semibold text-teal-900 transition-colors"
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white/85 hover:bg-white border border-slate-200/85 text-[11px] font-semibold text-teal-900 transition-colors"
               >
                 {ql.official ? (
                   <ShieldCheck className="w-3 h-3 text-emerald-700 shrink-0" aria-hidden="true" />
+                ) : ql.label === 'Google' ? (
+                  <Search className="w-3 h-3 text-slate-600 shrink-0" aria-hidden="true" />
                 ) : (
                   <ExternalLink className="w-3 h-3 shrink-0" aria-hidden="true" />
                 )}
@@ -1384,25 +1457,6 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
             ))}
           </div>
         )}
-
-        <div className="mt-auto pt-2.5 border-t border-slate-900/10 flex items-center justify-between gap-2 text-[11px] relative z-10">
-          <span className="text-slate-600 font-medium truncate">
-            {[stay.area, stay.rating].filter(Boolean).join(' · ') || 'Tap > for details'}
-          </span>
-          {duplicate ? (
-            <span className={`shrink-0 px-2.5 py-1 rounded-full text-[10px] font-bold border ${style.pill}`}>
-              {stay.tierLabel}
-            </span>
-          ) : (
-            <button
-              type="button"
-              onClick={() => setSelectedStay(stay)}
-              className={`shrink-0 px-2.5 py-1 rounded-full text-[10px] font-bold border cursor-pointer ${style.pill}`}
-            >
-              {stay.tierLabel}
-            </button>
-          )}
-        </div>
       </div>
     );
   };
@@ -1894,40 +1948,94 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
         );
       })()}
 
-      {/* Moving Stay & Resort cards (heading removed for cleaner glass layout) */}
-      {parsed.stays.length > 0 && (
-        <section className="flex flex-col gap-2.5">
-          <div className="flex items-center justify-end">
-            <button
-              type="button"
-              onClick={() => setStaysPlaying((prev) => !prev)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl glass-subpanel hover:bg-white/90 text-xs font-semibold text-slate-800 cursor-pointer whitespace-nowrap"
-            >
-              {staysPlaying ? (
-                <>
-                  <Pause className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>Browse</span>
-                </>
-              ) : (
-                <>
-                  <Play className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>Auto-scroll</span>
-                </>
-              )}
-            </button>
-          </div>
+      {/* 3-Tab Multi-Stay Comparison: Below Budget | On Par | Little More (+10–30% max) */}
+      {parsed.stays.length > 0 && (() => {
+        const tabs: Array<{ key: StayTierKey; label: string; hint: string; count: number }> = [
+          {
+            key: 'below',
+            label: 'Below Budget',
+            hint: '~20–40% under',
+            count: parsed.stays.filter((s) => s.tierKey === 'below').length,
+          },
+          {
+            key: 'within',
+            label: 'On Par',
+            hint: 'Target budget',
+            count: parsed.stays.filter((s) => s.tierKey === 'within').length,
+          },
+          {
+            key: 'above',
+            label: 'Little More',
+            hint: '+10–30% max',
+            count: parsed.stays.filter((s) => s.tierKey === 'above').length,
+          },
+        ];
+        const effectiveTab: StayTierKey =
+          tabs.find((t) => t.key === activeStayTab && t.count > 0)?.key ||
+          tabs.find((t) => t.key === 'within' && t.count > 0)?.key ||
+          tabs.find((t) => t.count > 0)?.key ||
+          'within';
+        const visibleStays = parsed.stays.filter((s) => s.tierKey === effectiveTab);
 
-          <MovingCardStrip
-            playing={staysPlaying}
-            direction="right"
-            itemCount={parsed.stays.length}
-            ariaLabel="Stay Options"
-            renderItems={(duplicate) =>
-              parsed.stays.map((stay, idx) => renderStayCard(stay, idx, duplicate))
-            }
-          />
-        </section>
-      )}
+        return (
+          <section className="flex flex-col gap-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
+              <div
+                role="tablist"
+                aria-label="Stay budget tiers"
+                className="inline-flex flex-wrap items-center gap-1 p-1 rounded-2xl glass-subpanel"
+              >
+                {tabs.map((tab) => {
+                  const isActive = effectiveTab === tab.key;
+                  const disabled = tab.count === 0;
+                  return (
+                    <button
+                      key={tab.key}
+                      role="tab"
+                      type="button"
+                      disabled={disabled}
+                      aria-selected={isActive}
+                      onClick={() => setActiveStayTab(tab.key)}
+                      className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-all whitespace-nowrap ${
+                        isActive
+                          ? 'bg-slate-900 text-white shadow-[0_8px_18px_-8px_rgba(15,23,42,0.55)] cursor-pointer'
+                          : disabled
+                            ? 'text-slate-400 opacity-55 cursor-not-allowed'
+                            : 'text-slate-700 hover:text-slate-950 hover:bg-white/75 cursor-pointer'
+                      }`}
+                    >
+                      <span>{tab.label}</span>
+                      <span
+                        className={`text-[10px] font-semibold ${
+                          isActive ? 'text-white/75' : 'text-slate-500'
+                        }`}
+                      >
+                        ({tab.count})
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <span className="text-[11px] font-medium text-slate-600">
+                {tabs.find((t) => t.key === effectiveTab)?.hint} · approx rates, check live before booking
+              </span>
+            </div>
+
+            <div
+              className={`grid grid-cols-1 gap-4 ${
+                visibleStays.length >= 3
+                  ? 'md:grid-cols-2 lg:grid-cols-3'
+                  : visibleStays.length === 2
+                    ? 'md:grid-cols-2'
+                    : ''
+              }`}
+            >
+              {visibleStays.map((stay, idx) => renderStayCard(stay, idx, false))}
+            </div>
+          </section>
+        );
+      })()}
 
       {/* Tour Navigation (MOVING weather + time-of-day 3D translucent cards) */}
       {parsed.plans.length > 0 && activePlan && (
@@ -2218,6 +2326,21 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
                 <div className="rounded-xl bg-amber-500/12 border border-amber-300/25 p-3">
                   <div className="font-bold text-amber-200 mb-1">Not Included</div>
                   <div className="text-white/85 leading-relaxed">{selectedStay.excluded}</div>
+                </div>
+              )}
+              {selectedStay.matchedPerks.length > 0 && (
+                <div className="rounded-xl bg-teal-500/15 border border-teal-300/28 p-3">
+                  <div className="font-bold text-teal-200 mb-1.5">Matched Perks</div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {selectedStay.matchedPerks.map((perk, pIdx) => (
+                      <span
+                        key={`${perk}-${pIdx}`}
+                        className="text-[11px] font-semibold text-teal-100 bg-white/10 border border-white/15 px-2 py-0.5 rounded-lg"
+                      >
+                        {perk}
+                      </span>
+                    ))}
+                  </div>
                 </div>
               )}
               {selectedStay.extra && (

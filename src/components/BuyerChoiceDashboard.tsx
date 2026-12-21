@@ -21,6 +21,7 @@ import {
   Pause,
   Phone,
   Play,
+  Search,
   ShieldAlert,
   ShieldCheck,
   ShoppingBag,
@@ -466,10 +467,10 @@ export function parseBuyerChoiceBlueprint(
 
       if (upper.startsWith('VARIANT') || upper.startsWith('SUGGESTED MODEL')) {
         const chunks = body
-          .split(/(?=^(?:[-*•]\s*)?(?:\*\*)?(?:NAME|MODEL)\s*:)/im)
+          .split(/(?=^(?:[-*•]\s*|\d+[.)]\s*)?(?:\*\*|###?\s*)?(?:NAME|MODEL)\s*(?:\*\*)?:)/im)
           .filter((c) => c.trim());
         for (const chunk of chunks) {
-          if (result.variants.length >= 6) break;
+          if (result.variants.length >= 8) break;
           const f = parseKeyValueFields(chunk);
           const name = f.NAME || f.MODEL || '';
           if (!name && !f.BRAND && !f.WHY_IT_FITS) continue;
@@ -805,9 +806,16 @@ const MovingCardStrip: React.FC<MovingCardStripProps> = ({
   );
 };
 
+function buildGoogleSearchHref(queryParts: Array<string | undefined>): string {
+  const q = queryParts
+    .map((p) => (p || '').trim())
+    .filter(Boolean)
+    .join(' ');
+  return `https://www.google.com/search?q=${encodeURIComponent(q || 'product')}`;
+}
+
 /**
- * Product thumbnail slot that falls back to a sleek translucent Quick-Inspect tile
- * whenever the image URL is missing or fails to load.
+ * Compact text-only item header slot (no image fetching — user prefers checking photos on Google).
  */
 const ProductThumbnailSlot: React.FC<{
   imageUrl?: string;
@@ -818,33 +826,11 @@ const ProductThumbnailSlot: React.FC<{
   link?: { label: string; href: string; official: boolean };
   tone?: 'online' | 'offline';
   duplicate?: boolean;
-}> = ({ imageUrl, store, item, code, qty, link, tone = 'online', duplicate = false }) => {
-  const [failed, setFailed] = useState(false);
-
-  useEffect(() => {
-    setFailed(false);
-  }, [imageUrl]);
-
-  const showImg = Boolean(imageUrl && !failed);
-
-  if (showImg) {
-    return (
-      <div className="relative h-32 w-full rounded-2xl bg-white/85 border border-white/80 overflow-hidden flex items-center justify-center p-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.95)]">
-        <img
-          src={imageUrl}
-          alt={item}
-          loading="lazy"
-          referrerPolicy="no-referrer"
-          onError={() => setFailed(true)}
-          className="w-full h-full object-contain rounded-xl"
-        />
-      </div>
-    );
-  }
-
+}> = ({ store, item, code, qty, link, tone = 'online', duplicate = false }) => {
+  const googleHref = buildGoogleSearchHref([item, code]);
   return (
     <div
-      className={`min-h-[108px] w-full rounded-2xl border p-3 flex flex-col justify-between gap-2 backdrop-blur-sm ${
+      className={`w-full rounded-2xl border p-3 flex flex-col justify-between gap-2 backdrop-blur-sm ${
         tone === 'online'
           ? 'bg-gradient-to-br from-sky-100/55 via-white/55 to-teal-100/45 border-white/75'
           : 'bg-gradient-to-br from-amber-100/55 via-white/55 to-orange-100/45 border-white/75'
@@ -879,20 +865,33 @@ const ProductThumbnailSlot: React.FC<{
           {code && qty && <span className="text-slate-400">·</span>}
           {qty && <span className="font-medium text-slate-600">{qty}</span>}
         </div>
-        {link && !duplicate && (
-          <a
-            href={link.href}
-            target="_blank"
-            rel="noopener noreferrer nofollow"
-            className="inline-flex items-center gap-1 text-[10.5px] font-bold text-teal-900 hover:underline shrink-0"
-          >
-            {link.official ? (
-              <ShieldCheck className="w-3 h-3 text-emerald-700 shrink-0" aria-hidden="true" />
-            ) : (
-              <ExternalLink className="w-3 h-3 shrink-0" aria-hidden="true" />
+        {!duplicate && (
+          <div className="flex items-center gap-2.5 shrink-0">
+            <a
+              href={googleHref}
+              target="_blank"
+              rel="noopener noreferrer nofollow"
+              className="inline-flex items-center gap-1 text-[10.5px] font-semibold text-slate-700 hover:text-teal-900 hover:underline"
+            >
+              <Search className="w-3 h-3 shrink-0" aria-hidden="true" />
+              <span>Google</span>
+            </a>
+            {link && (
+              <a
+                href={link.href}
+                target="_blank"
+                rel="noopener noreferrer nofollow"
+                className="inline-flex items-center gap-1 text-[10.5px] font-bold text-teal-900 hover:underline"
+              >
+                {link.official ? (
+                  <ShieldCheck className="w-3 h-3 text-emerald-700 shrink-0" aria-hidden="true" />
+                ) : (
+                  <ExternalLink className="w-3 h-3 shrink-0" aria-hidden="true" />
+                )}
+                <span>Inspect</span>
+              </a>
             )}
-            <span>Inspect</span>
-          </a>
+          </div>
         )}
       </div>
     </div>
@@ -902,16 +901,30 @@ const ProductThumbnailSlot: React.FC<{
 interface BuyerChoiceDashboardProps {
   record: EscalationRecord;
   onDigDeepPrompt?: (payload: BuyerChoiceDigDeepPayload) => void;
+  existingDigDeepLabels?: Array<{ recordId: string; label: string }>;
+  onSelectDigDeepRecord?: (recordId: string) => void;
 }
 
 export const BuyerChoiceDashboard: React.FC<BuyerChoiceDashboardProps> = ({
   record,
   onDigDeepPrompt,
+  existingDigDeepLabels = [],
+  onSelectDigDeepRecord,
 }) => {
   const parsed = useMemo(
     () => parseBuyerChoiceBlueprint(record.responseText, record.groundingLinks),
     [record.responseText, record.groundingLinks],
   );
+
+  const findExistingDigDeep = (variant: BuyerChoiceVariant) => {
+    const vName = variant.name.trim().toLowerCase();
+    const vFull = [variant.brand, variant.name].filter(Boolean).join(' ').trim().toLowerCase();
+    return existingDigDeepLabels.find((entry) => {
+      const lbl = entry.label.replace(/^dig\s*deep\s*:\s*/i, '').trim().toLowerCase();
+      if (!lbl || lbl.length < 3) return false;
+      return lbl.includes(vName) || vFull.includes(lbl) || vName.includes(lbl);
+    });
+  };
 
   const stage1AreaHint = useMemo(
     () => extractAreaHintFromPrompt(record.literalPrompt),
@@ -1830,36 +1843,74 @@ export const BuyerChoiceDashboard: React.FC<BuyerChoiceDashboardProps> = ({
                     )}
                   </div>
 
-                  {/* Card Footer: Official Link + Dig Deep into This CTA */}
+                  {/* Card Footer: Google Search + Official Link + Dig Deep / View Saved Dig Deep CTA */}
                   <div className="mt-auto pt-3 border-t border-slate-900/8 flex flex-wrap items-center justify-between gap-2 relative z-10">
-                    {variant.link ? (
+                    <div className="flex flex-wrap items-center gap-1.5">
                       <a
-                        href={variant.link.href}
+                        href={buildGoogleSearchHref([
+                          variant.brand,
+                          variant.name,
+                          variant.code,
+                        ])}
                         target="_blank"
                         rel="noopener noreferrer nofollow"
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/80 hover:bg-white border border-slate-200/90 text-[11px] font-semibold text-teal-900 transition-colors"
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-white/80 hover:bg-white border border-slate-200/90 text-[11px] font-semibold text-slate-800 transition-colors"
                       >
-                        {variant.link.official ? (
-                          <ShieldCheck className="w-3.5 h-3.5 text-emerald-700 shrink-0" aria-hidden="true" />
-                        ) : (
-                          <ExternalLink className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                        )}
-                        <span className="truncate max-w-[140px]">Inspect Official</span>
+                        <Search className="w-3.5 h-3.5 text-slate-600 shrink-0" aria-hidden="true" />
+                        <span>Search</span>
                       </a>
-                    ) : (
-                      <span className="text-[10.5px] text-slate-500 font-medium">
-                        No direct link verified
-                      </span>
-                    )}
+                      {variant.link && (
+                        <a
+                          href={variant.link.href}
+                          target="_blank"
+                          rel="noopener noreferrer nofollow"
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-white/80 hover:bg-white border border-slate-200/90 text-[11px] font-semibold text-teal-900 transition-colors"
+                        >
+                          {variant.link.official ? (
+                            <ShieldCheck className="w-3.5 h-3.5 text-emerald-700 shrink-0" aria-hidden="true" />
+                          ) : (
+                            <ExternalLink className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                          )}
+                          <span>Official</span>
+                        </a>
+                      )}
+                    </div>
 
-                    <button
-                      type="button"
-                      onClick={() => openDigDeepModal(variant)}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-teal-800 text-white text-xs font-bold transition-colors cursor-pointer shadow-[0_8px_18px_-10px_rgba(15,23,42,0.55)]"
-                    >
-                      <span>Dig Deep into This</span>
-                      <ArrowRight className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                    </button>
+                    {(() => {
+                      const alreadyDug = findExistingDigDeep(variant);
+                      if (alreadyDug && onSelectDigDeepRecord) {
+                        return (
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => onSelectDigDeepRecord(alreadyDug.recordId)}
+                              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold transition-colors cursor-pointer shadow-[0_8px_18px_-10px_rgba(15,118,110,0.55)]"
+                            >
+                              <CheckCircle2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                              <span>View Dig Deep</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => openDigDeepModal(variant)}
+                              title="Re-run Stage 2 check with a new area or budget"
+                              className="px-2.5 py-2 rounded-xl bg-white/80 hover:bg-white border border-slate-300 text-[11px] font-semibold text-slate-700 cursor-pointer"
+                            >
+                              Re-check
+                            </button>
+                          </div>
+                        );
+                      }
+                      return (
+                        <button
+                          type="button"
+                          onClick={() => openDigDeepModal(variant)}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-teal-800 text-white text-xs font-bold transition-colors cursor-pointer shadow-[0_8px_18px_-10px_rgba(15,23,42,0.55)]"
+                        >
+                          <span>Dig Deep into This</span>
+                          <ArrowRight className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                        </button>
+                      );
+                    })()}
                   </div>
                 </article>
               );
@@ -1867,6 +1918,22 @@ export const BuyerChoiceDashboard: React.FC<BuyerChoiceDashboardProps> = ({
           </div>
         </section>
       )}
+
+      {/* Fallback readable summary if markers didn't parse into any variant/verdict/store cards */}
+      {parsed.variants.length === 0 &&
+        !parsed.verdict &&
+        parsed.online.length === 0 &&
+        parsed.offline.length === 0 &&
+        record.responseText.trim().length > 0 && (
+          <section className="glass-panel rounded-3xl p-4 sm:p-5 flex flex-col gap-2">
+            <div className="text-xs font-bold uppercase tracking-wider text-teal-800">
+              Full Response Details
+            </div>
+            <div className="text-xs sm:text-[13px] text-slate-800 leading-relaxed whitespace-pre-wrap">
+              {record.responseText}
+            </div>
+          </section>
+        )}
 
       {/* Top Glass Verdict Panel (Stage 2 / v2 — mirrors Trips & Commute tabbed glass card) */}
       {parsed.verdict && (

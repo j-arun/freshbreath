@@ -727,6 +727,8 @@ interface PublicResponseCardProps {
     variantName: string;
     area: string;
   }) => void;
+  existingDigDeepLabels?: Array<{ recordId: string; label: string }>;
+  onSelectDigDeepRecord?: (recordId: string) => void;
 }
 
 export const PublicResponseCard: React.FC<PublicResponseCardProps> = ({
@@ -735,6 +737,8 @@ export const PublicResponseCard: React.FC<PublicResponseCardProps> = ({
   threadTitle,
   promptText,
   onDigDeepPrompt,
+  existingDigDeepLabels,
+  onSelectDigDeepRecord,
 }) => {
   const [copiedPrompt, setCopiedPrompt] = useState(false);
 
@@ -887,7 +891,12 @@ export const PublicResponseCard: React.FC<PublicResponseCardProps> = ({
       ) : useCommuteDashboard ? (
         <CommuteResponseDashboard record={record} />
       ) : useBuyerChoiceDashboard ? (
-        <BuyerChoiceDashboard record={record} onDigDeepPrompt={onDigDeepPrompt} />
+        <BuyerChoiceDashboard
+          record={record}
+          onDigDeepPrompt={onDigDeepPrompt}
+          existingDigDeepLabels={existingDigDeepLabels}
+          onSelectDigDeepRecord={onSelectDigDeepRecord}
+        />
       ) : (
         <div className="flex flex-col gap-4">
           {/* At-a-Glance Elevated Hero Stage */}
