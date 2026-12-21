@@ -27,9 +27,16 @@ import {
   buildCommutePrompt,
   buildCommuteTitle,
 } from '../../data/commuteBuilder';
+import {
+  applyPromptNarrative,
+  fetchPromptManifest,
+  fetchPromptTemplate,
+  resolveActivePromptVersion,
+} from '../../utils/promptRegistry';
 
 interface CommuteNarrativeBuilderProps {
   disabled?: boolean;
+  activePromptVersion?: string;
   onSync: (payload: {
     title: string;
     prompt: string;
@@ -39,6 +46,7 @@ interface CommuteNarrativeBuilderProps {
 
 export function CommuteNarrativeBuilder({
   disabled = false,
+  activePromptVersion,
   onSync,
 }: CommuteNarrativeBuilderProps) {
   const [state, setState] = useState<CommuteBuilderState>(DEFAULT_COMMUTE_STATE);
@@ -46,14 +54,49 @@ export function CommuteNarrativeBuilder({
   const [editingNarrative, setEditingNarrative] = useState(false);
   const [showPromptPreview, setShowPromptPreview] = useState(false);
   const [copiedPrompt, setCopiedPrompt] = useState(false);
+  const [resolvedVersion, setResolvedVersion] = useState<string>(activePromptVersion || 'v1');
+  const [fileTemplateOverride, setFileTemplateOverride] = useState<{
+    version: string;
+    isLatest: boolean;
+    content: string;
+  } | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    const loadVersion = async () => {
+      const manifest = await fetchPromptManifest();
+      const targetVersion = resolveActivePromptVersion(
+        'commute',
+        activePromptVersion ? { commute: activePromptVersion } : undefined,
+        manifest,
+      );
+      if (!cancelled) setResolvedVersion(targetVersion);
+      const loaded = await fetchPromptTemplate('commute', targetVersion);
+      if (!cancelled && loaded) {
+        setFileTemplateOverride({
+          version: loaded.version,
+          isLatest: loaded.isLatest,
+          content: loaded.content,
+        });
+      } else if (!cancelled) {
+        setFileTemplateOverride(null);
+      }
+    };
+    void loadVersion();
+    return () => {
+      cancelled = true;
+    };
+  }, [activePromptVersion]);
 
   const generatedNarrative = useMemo(() => buildCommuteNarrative(state), [state]);
   const activeNarrative =
     customNarrative !== null ? customNarrative : generatedNarrative;
-  const assembledPrompt = useMemo(
-    () => buildCommutePrompt(activeNarrative, state),
-    [activeNarrative, state],
-  );
+  const assembledPrompt = useMemo(() => {
+    if (fileTemplateOverride && (!fileTemplateOverride.isLatest || state.promptTemplateId === 'all_tiers')) {
+      return applyPromptNarrative(fileTemplateOverride.content, activeNarrative);
+    }
+    return buildCommutePrompt(activeNarrative, state);
+  }, [activeNarrative, fileTemplateOverride, state]);
   const suggestedTitle = useMemo(() => buildCommuteTitle(state), [state]);
   const isReady = Boolean(state.origin.trim() && state.destination.trim());
 
@@ -462,6 +505,9 @@ export function CommuteNarrativeBuilder({
             <h2 className="text-xs font-bold uppercase tracking-wider text-slate-800">
               Prompt Template
             </h2>
+            <span className="font-mono text-[10.5px] font-bold px-2 py-0.5 rounded-md bg-white/75 border border-slate-200/80 text-teal-900">
+              {resolvedVersion}
+            </span>
           </div>
           <button
             type="button"

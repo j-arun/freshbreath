@@ -747,12 +747,22 @@ export const PublicResponseCard: React.FC<PublicResponseCardProps> = ({
   );
   const hasBuyerChoiceMarkers = useMemo(
     () =>
-      /^===\s*(?:VERDICT|ONLINE|OFFLINE)\b/im.test(record.responseText),
+      /^===\s*(?:VERDICT|ONLINE|OFFLINE|ALERTS|RESOURCES|CONTACTS\s*&\s*LINKS)\b/im.test(
+        record.responseText,
+      ),
+    [record.responseText],
+  );
+  const looksLikeBuyerChoice = useMemo(
+    () =>
+      /^===\s*VERDICT\s*===/im.test(record.responseText) &&
+      /\b(?:ONLINE_WEIGHT|OFFLINE_WEIGHT)\s*:/i.test(record.responseText),
     [record.responseText],
   );
   const useTripsDashboard = templateId === 'trips' && hasTripsMarkers;
   const useCommuteDashboard = templateId === 'commute' && hasCommuteMarkers;
-  const useBuyerChoiceDashboard = templateId === 'shopping' && hasBuyerChoiceMarkers;
+  const useBuyerChoiceDashboard =
+    (templateId === 'shopping' && hasBuyerChoiceMarkers) ||
+    (!templateId && looksLikeBuyerChoice);
   const useDashboard = useTripsDashboard || useCommuteDashboard || useBuyerChoiceDashboard;
 
   const parsed = useMemo(() => parseQuickReadResponse(record.responseText), [record.responseText]);

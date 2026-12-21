@@ -63,6 +63,7 @@ import { LifeProjectNarrativeBuilder } from './builders/LifeProjectNarrativeBuil
 import { PrivateCoachView } from './PrivateCoachView';
 import { PublicResponseCard } from './PublicResponseCard';
 import { QuickAnswerCard } from './QuickAnswerCard';
+import { PromptTemplatesSettingsPanel } from './PromptTemplatesSettingsPanel';
 import { TRIPS_BLUEPRINT_REDRAW_SUFFIX } from '../data/lifeProjectBuilders';
 import {
   detectAffectedPlanScope,
@@ -2511,6 +2512,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                             {newTemplateId === 'commute' ? (
                               <CommuteNarrativeBuilder
                                 disabled={thinking}
+                                activePromptVersion={payload.activePromptVersions?.commute}
                                 onSync={handleCommuteBuilderSync}
                               />
                             ) : (
@@ -2518,6 +2520,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                                 key={newTemplateId}
                                 templateId={newTemplateId}
                                 disabled={thinking}
+                                activePromptVersion={payload.activePromptVersions?.[newTemplateId]}
                                 onSync={handleCommuteBuilderSync}
                               />
                             )}
@@ -6382,6 +6385,33 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                   </div>
                   )}
                 </div>
+
+                {/* Settings > Versioned Prompt Templates (Stored in /prompts) */}
+                <PromptTemplatesSettingsPanel
+                  activePromptVersions={payload.activePromptVersions}
+                  saving={savingVault}
+                  onChangeVersion={async (sectionId, version) => {
+                    await onUpdatePayload((prev) => ({
+                      ...prev,
+                      activePromptVersions: {
+                        ...(prev.activePromptVersions ?? {}),
+                        [sectionId]: version,
+                      },
+                      updatedAt: new Date().toISOString(),
+                    }));
+                  }}
+                  onResetVersion={async (sectionId) => {
+                    await onUpdatePayload((prev) => {
+                      const nextMap = { ...(prev.activePromptVersions ?? {}) };
+                      delete nextMap[sectionId];
+                      return {
+                        ...prev,
+                        activePromptVersions: nextMap,
+                        updatedAt: new Date().toISOString(),
+                      };
+                    });
+                  }}
+                />
 
                 {/* Settings > Last Section: Help & Setup Guide Link */}
                 <div className="pt-1 pb-2 flex items-center justify-start">

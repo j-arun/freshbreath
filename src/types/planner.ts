@@ -257,5 +257,7 @@ export interface EncryptedVaultPayload {
     connectedEmail?: string;
     customOAuthClientId?: string;
   };
+  /** User-selected active filesystem prompt versions per section (e.g. { shopping: 'v2' }) */
+  activePromptVersions?: Record<string, string>;
   updatedAt: string;
 }

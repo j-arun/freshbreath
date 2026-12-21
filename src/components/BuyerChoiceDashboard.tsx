@@ -10,10 +10,13 @@ import {
   Compass,
   ExternalLink,
   GripHorizontal,
+  LayoutGrid,
   MapPin,
   MessageCircle,
   PackageCheck,
+  Pause,
   Phone,
+  Play,
   ShieldAlert,
   ShieldCheck,
   ShoppingBag,
@@ -119,6 +122,23 @@ export interface ParsedBuyerChoiceBlueprint {
   phones: BuyerChoicePhone[];
   blockedLinkCount: number;
 }
+
+const DEFAULT_BUY_SAFE_ALERTS: BuyerChoiceAlert[] = [
+  {
+    category: 'Fake / Duplicate Risk',
+    window: 'Before Paying',
+    title: 'Verify authorized seller & seal integrity',
+    detail:
+      'Online: prefer fulfilled-by-platform or official brand stores. Offline: check unbroken hologram seal and match box serial number before billing.',
+  },
+  {
+    category: 'Warranty Warning',
+    window: 'At Delivery / Counter',
+    title: 'Confirm GST invoice & return window',
+    detail:
+      'Insist on a proper GST invoice showing item model/serial number. Avoid open-box acceptance unless you verify contents on camera first.',
+  },
+];
 
 function validateSafeUrl(raw: string | undefined): {
   href: string;
@@ -329,28 +349,37 @@ export function parseBuyerChoiceBlueprint(
         continue;
       }
 
-      if (upper.startsWith('ALERT')) {
+      if (upper.startsWith('ALERT') || upper.startsWith('BUY-SAFE') || upper.startsWith('WARNING')) {
         for (const rawLine of body.split('\n')) {
           const line = rawLine.trim();
           if (!line || /^\(/.test(line)) continue;
           const cleaned = line.replace(/^ALERT:\s*/i, '').replace(/^[-*•]\s*/, '');
           const parts = splitPipeFields(cleaned);
-          if (parts.length < 3) continue;
-          const [category, windowStr, title, detail = '', maybeUrl = ''] = parts;
-          const urlMatch = maybeUrl.match(/https?:\/\/[^\s<>"')\]]+/);
-          const safe = urlMatch ? pushSafeLink(title || category, urlMatch[0]) : undefined;
-          if (!urlMatch && /https?:\/\//i.test(maybeUrl)) {
-            result.blockedLinkCount += 1;
+          if (parts.length >= 3) {
+            const [category, windowStr, title, detail = '', maybeUrl = ''] = parts;
+            const urlMatch = maybeUrl.match(/https?:\/\/[^\s<>"')\]]+/);
+            const safe = urlMatch ? pushSafeLink(title || category, urlMatch[0]) : undefined;
+            if (!urlMatch && /https?:\/\//i.test(maybeUrl)) {
+              result.blockedLinkCount += 1;
+            }
+            result.alerts.push({
+              category: category || 'Buy-Safe Check',
+              window: windowStr || 'Before Buying',
+              title: title || category,
+              detail: detail || windowStr,
+              link: safe
+                ? { label: safe.hostname, href: safe.href, official: safe.official }
+                : undefined,
+            });
+          } else if (cleaned.length > 10) {
+            // Friendly fallback when an LLM writes bullet-style alerts without pipes
+            result.alerts.push({
+              category: 'Buy-Safe Check',
+              window: 'Before Buying',
+              title: cleaned.slice(0, 68),
+              detail: cleaned,
+            });
           }
-          result.alerts.push({
-            category: category || 'Buy-Safe Check',
-            window: windowStr || 'Before Buying',
-            title: title || category,
-            detail: detail || windowStr,
-            link: safe
-              ? { label: safe.hostname, href: safe.href, official: safe.official }
-              : undefined,
-          });
         }
         continue;
       }
@@ -456,7 +485,12 @@ export function parseBuyerChoiceBlueprint(
         continue;
       }
 
-      if (upper.startsWith('CONTACT') || upper.startsWith('LINK') || upper.startsWith('USEFUL')) {
+      if (
+        upper.startsWith('CONTACT') ||
+        upper.startsWith('LINK') ||
+        upper.startsWith('USEFUL') ||
+        upper.startsWith('RESOURCE')
+      ) {
         for (const rawLine of body.split('\n')) {
           const line = rawLine.trim();
           if (!line || /^\(/.test(line)) continue;
@@ -466,8 +500,8 @@ export function parseBuyerChoiceBlueprint(
             if (parts.length >= 2) {
               pushSafePhone(parts[0], parts[1]);
             }
-          } else if (/^LINK\s*:/i.test(cleaned)) {
-            const parts = splitPipeFields(cleaned.replace(/^LINK\s*:\s*/i, ''));
+          } else if (/^(?:LINK|RESOURCE)\s*:/i.test(cleaned)) {
+            const parts = splitPipeFields(cleaned.replace(/^(?:LINK|RESOURCE)\s*:\s*/i, ''));
             if (parts.length >= 2) {
               const urlMatch = parts[1].match(/https?:\/\/[^\s<>"')\]]+/);
               if (urlMatch) {
@@ -492,6 +526,7 @@ export function parseBuyerChoiceBlueprint(
 
   result.isStructured =
     Boolean(result.verdict) ||
+    result.alerts.length > 0 ||
     result.online.length > 0 ||
     result.offline.length > 0;
 
@@ -500,18 +535,100 @@ export function parseBuyerChoiceBlueprint(
 
 function getAlertTone(category: string): { dot: string; badge: string } {
   const lower = category.toLowerCase();
-  if (lower.includes('fake') || lower.includes('duplicate') || lower.includes('forgery') || lower.includes('counterfeit') || lower.includes('gray')) {
+  if (
+    lower.includes('fake') ||
+    lower.includes('duplicate') ||
+    lower.includes('forgery') ||
+    lower.includes('counterfeit') ||
+    lower.includes('gray')
+  ) {
     return { dot: 'bg-rose-400', badge: 'text-rose-200' };
   }
-  if (lower.includes('offer') || lower.includes('expir') || lower.includes('discount') || lower.includes('deal')) {
+  if (
+    lower.includes('offer') ||
+    lower.includes('expir') ||
+    lower.includes('discount') ||
+    lower.includes('deal') ||
+    lower.includes('warranty')
+  ) {
     return { dot: 'bg-amber-400', badge: 'text-amber-200' };
   }
   return { dot: 'bg-sky-400', badge: 'text-sky-200' };
 }
 
+interface MovingCardStripProps {
+  playing: boolean;
+  direction?: 'left' | 'right';
+  itemCount: number;
+  renderItems: (duplicate: boolean) => React.ReactNode;
+  ariaLabel: string;
+}
+
+const MovingCardStrip: React.FC<MovingCardStripProps> = ({
+  playing,
+  direction = 'left',
+  itemCount,
+  renderItems,
+  ariaLabel,
+}) => {
+  const stripRef = useRef<HTMLDivElement>(null);
+
+  const scrollStrip = (dir: 'left' | 'right') => {
+    const el = stripRef.current;
+    if (!el) return;
+    el.scrollBy({ left: dir === 'left' ? -330 : 330, behavior: 'smooth' });
+  };
+
+  if (playing && itemCount >= 2) {
+    return (
+      <div className="fb-marquee-viewport py-2" aria-label={ariaLabel}>
+        <div
+          className={
+            direction === 'right' ? 'fb-marquee-track-right' : 'fb-marquee-track-left'
+          }
+        >
+          {renderItems(false)}
+          {renderItems(true)}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="relative">
+      <div
+        ref={stripRef}
+        aria-label={ariaLabel}
+        className="flex gap-4 overflow-x-auto pb-2 pt-1 snap-x snap-mandatory"
+      >
+        {renderItems(false)}
+      </div>
+      {itemCount > 1 && (
+        <div className="flex items-center justify-end gap-2 mt-1">
+          <button
+            type="button"
+            aria-label={`Scroll ${ariaLabel} left`}
+            onClick={() => scrollStrip('left')}
+            className="w-8 h-8 rounded-full bg-white/80 hover:bg-white border border-slate-200 flex items-center justify-center text-slate-800 cursor-pointer"
+          >
+            <ChevronLeft className="w-4 h-4" aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            aria-label={`Scroll ${ariaLabel} right`}
+            onClick={() => scrollStrip('right')}
+            className="w-8 h-8 rounded-full bg-white/80 hover:bg-white border border-slate-200 flex items-center justify-center text-slate-800 cursor-pointer"
+          >
+            <ChevronRight className="w-4 h-4" aria-hidden="true" />
+          </button>
+        </div>
+      )}
+    </div>
+  );
+};
+
 /**
- * Product thumbnail slot that falls back to a rich Quick-Inspect info tile
- * (store name, item name, item code/SKU, quantity, and direct verified clickable link)
+ * Product thumbnail slot that falls back to a sleek translucent Quick-Inspect tile
  * whenever the image URL is missing or fails to load.
  */
 const ProductThumbnailSlot: React.FC<{
@@ -522,7 +639,8 @@ const ProductThumbnailSlot: React.FC<{
   qty?: string;
   link?: { label: string; href: string; official: boolean };
   tone?: 'online' | 'offline';
-}> = ({ imageUrl, store, item, code, qty, link, tone = 'online' }) => {
+  duplicate?: boolean;
+}> = ({ imageUrl, store, item, code, qty, link, tone = 'online', duplicate = false }) => {
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
@@ -533,7 +651,7 @@ const ProductThumbnailSlot: React.FC<{
 
   if (showImg) {
     return (
-      <div className="relative h-40 w-full rounded-2xl bg-white border border-slate-200/75 overflow-hidden flex items-center justify-center p-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.95)]">
+      <div className="relative h-32 w-full rounded-2xl bg-white/85 border border-white/80 overflow-hidden flex items-center justify-center p-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.95)]">
         <img
           src={imageUrl}
           alt={item}
@@ -548,15 +666,15 @@ const ProductThumbnailSlot: React.FC<{
 
   return (
     <div
-      className={`min-h-[126px] w-full rounded-2xl border p-3.5 flex flex-col justify-between gap-2 ${
+      className={`min-h-[108px] w-full rounded-2xl border p-3 flex flex-col justify-between gap-2 backdrop-blur-sm ${
         tone === 'online'
-          ? 'bg-gradient-to-br from-sky-50/95 via-white to-teal-50/85 border-sky-200/75'
-          : 'bg-gradient-to-br from-amber-50/95 via-white to-orange-50/75 border-amber-200/80'
+          ? 'bg-gradient-to-br from-sky-100/55 via-white/55 to-teal-100/45 border-white/75'
+          : 'bg-gradient-to-br from-amber-100/55 via-white/55 to-orange-100/45 border-white/75'
       }`}
     >
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
-          <div className="inline-flex items-center gap-1 text-[10px] font-extrabold uppercase tracking-wider text-slate-600">
+          <div className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-slate-600">
             {tone === 'online' ? (
               <ShoppingBag className="w-3 h-3 text-teal-700 shrink-0" aria-hidden="true" />
             ) : (
@@ -568,46 +686,37 @@ const ProductThumbnailSlot: React.FC<{
             {item}
           </div>
         </div>
-        <span className="w-8 h-8 rounded-xl bg-white/90 border border-slate-200/70 flex items-center justify-center text-slate-500 shrink-0">
-          <Box className="w-4 h-4" aria-hidden="true" />
+        <span className="w-7 h-7 rounded-xl bg-white/75 border border-white/80 flex items-center justify-center text-slate-500 shrink-0">
+          <Box className="w-3.5 h-3.5" aria-hidden="true" />
         </span>
       </div>
 
-      <div className="flex flex-wrap items-center gap-1.5 text-[10.5px] text-slate-700">
-        {code && (
-          <span className="px-2 py-0.5 rounded-md bg-white/90 border border-slate-200/80 font-mono font-semibold text-slate-800 max-w-full truncate">
-            Code: {code}
-          </span>
-        )}
-        {qty && (
-          <span className="px-2 py-0.5 rounded-md bg-white/90 border border-slate-200/80 font-semibold text-slate-700">
-            Qty: {qty}
-          </span>
-        )}
-      </div>
-
-      {link ? (
-        <a
-          href={link.href}
-          target="_blank"
-          rel="noopener noreferrer nofollow"
-          className="inline-flex items-center justify-between gap-1.5 px-2.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-semibold transition-colors"
-        >
-          <span className="inline-flex items-center gap-1 truncate">
+      <div className="flex flex-wrap items-center justify-between gap-1.5 text-[10.5px] text-slate-700">
+        <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+          {code && (
+            <span className="font-mono font-semibold text-slate-800 truncate max-w-[130px]">
+              {code}
+            </span>
+          )}
+          {code && qty && <span className="text-slate-400">·</span>}
+          {qty && <span className="font-medium text-slate-600">{qty}</span>}
+        </div>
+        {link && !duplicate && (
+          <a
+            href={link.href}
+            target="_blank"
+            rel="noopener noreferrer nofollow"
+            className="inline-flex items-center gap-1 text-[10.5px] font-bold text-teal-900 hover:underline shrink-0"
+          >
             {link.official ? (
-              <ShieldCheck className="w-3 h-3 text-emerald-300 shrink-0" aria-hidden="true" />
+              <ShieldCheck className="w-3 h-3 text-emerald-700 shrink-0" aria-hidden="true" />
             ) : (
               <ExternalLink className="w-3 h-3 shrink-0" aria-hidden="true" />
             )}
-            <span className="truncate">Inspect on {link.label}</span>
-          </span>
-          <ExternalLink className="w-3 h-3 opacity-80 shrink-0" aria-hidden="true" />
-        </a>
-      ) : (
-        <div className="text-[10.5px] text-slate-500 font-medium">
-          Search “{code || item}” on {store}
-        </div>
-      )}
+            <span>Inspect</span>
+          </a>
+        )}
+      </div>
     </div>
   );
 };
@@ -624,7 +733,14 @@ export const BuyerChoiceDashboard: React.FC<BuyerChoiceDashboardProps> = ({
     [record.responseText, record.groundingLinks],
   );
 
-  // Floating draggable right-hand Buy-Safe Alerts pane (default OPEN)
+  // Merge parsed alerts with concise fallback buy-safe checks so the floating pane is always useful
+  const displayAlerts = useMemo(
+    () => (parsed.alerts.length > 0 ? parsed.alerts : DEFAULT_BUY_SAFE_ALERTS),
+    [parsed.alerts],
+  );
+  const usingFallbackAlerts = parsed.alerts.length === 0;
+
+  // Floating draggable right-hand Buy-Safe Alerts pane (default OPEN, aligned with Trips & Commute)
   const [showAlerts, setShowAlerts] = useState(true);
   const [alertIndex, setAlertIndex] = useState(0);
   const alertPaneRef = useRef<HTMLElement>(null);
@@ -668,6 +784,9 @@ export const BuyerChoiceDashboard: React.FC<BuyerChoiceDashboardProps> = ({
     const pane = alertPaneRef.current;
     if (!pane) return;
     const rect = pane.getBoundingClientRect();
+    if (!alertPos) {
+      setAlertPos({ x: rect.left, y: rect.top });
+    }
     dragStateRef.current = {
       pointerId: e.pointerId,
       offsetX: e.clientX - rect.left,
@@ -683,18 +802,339 @@ export const BuyerChoiceDashboard: React.FC<BuyerChoiceDashboardProps> = ({
       ? 'offline'
       : 'online';
   const [activeTab, setActiveTab] = useState<'online' | 'offline'>(initialTab);
+  const [viewMode, setViewMode] = useState<'strip' | 'grid'>('strip');
+  const [stripPlaying, setStripPlaying] = useState(true);
 
-  const safeAlertIdx = parsed.alerts.length > 0 ? alertIndex % parsed.alerts.length : 0;
-  const currentAlert = parsed.alerts[safeAlertIdx];
+  const safeAlertIdx = displayAlerts.length > 0 ? alertIndex % displayAlerts.length : 0;
+  const currentAlert = displayAlerts[safeAlertIdx];
 
   const isStretchVerdict = Boolean(
     parsed.verdict?.budgetVerdict &&
       /stretch|tight|above|underfund|more|upgrade/i.test(parsed.verdict.budgetVerdict),
   );
 
+  const renderOnlineCard = (pick: OnlineProductPick, idx: number, duplicate = false) => {
+    const toneStyle = pick.quickCommerce
+      ? {
+          bg: 'linear-gradient(145deg, rgba(236, 253, 245, 0.84) 0%, rgba(255, 255, 255, 0.72) 52%, rgba(204, 251, 241, 0.62) 100%)',
+          border: 'border-emerald-200/80',
+          accent: 'text-emerald-800',
+        }
+      : pick.topPick
+        ? {
+            bg: 'linear-gradient(145deg, rgba(240, 253, 250, 0.88) 0%, rgba(255, 255, 255, 0.74) 55%, rgba(224, 242, 254, 0.65) 100%)',
+            border: 'border-teal-200/85',
+            accent: 'text-teal-800',
+          }
+        : {
+            bg: 'linear-gradient(145deg, rgba(248, 250, 252, 0.84) 0%, rgba(255, 255, 255, 0.72) 55%, rgba(241, 245, 249, 0.68) 100%)',
+            border: 'border-white/85',
+            accent: 'text-slate-700',
+          };
+
+    return (
+      <article
+        key={`${pick.store}-${pick.item}-${idx}-${duplicate ? 'dup' : 'orig'}`}
+        aria-hidden={duplicate || undefined}
+        style={{ background: toneStyle.bg }}
+        className={`${
+          viewMode === 'strip' ? 'w-[300px] sm:w-[328px] shrink-0 snap-start' : 'w-full'
+        } rounded-3xl backdrop-blur-2xl border ${toneStyle.border} p-4 sm:p-5 flex flex-col gap-3 relative overflow-hidden shadow-[0_22px_44px_-22px_rgba(15,23,42,0.28),inset_0_1px_0_rgba(255,255,255,0.88)]`}
+      >
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 top-0 h-12 bg-gradient-to-b from-white/45 to-transparent"
+        />
+
+        {/* Header row: Platform + crisp inline status + rating */}
+        <div className="flex items-center justify-between gap-2 relative z-10">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="w-7 h-7 rounded-xl bg-white/80 border border-white/90 flex items-center justify-center text-teal-800 shrink-0 shadow-[0_4px_10px_-6px_rgba(15,23,42,0.28)]">
+              {pick.quickCommerce ? (
+                <Zap className="w-3.5 h-3.5 text-emerald-700" aria-hidden="true" />
+              ) : (
+                <ShoppingBag className="w-3.5 h-3.5" aria-hidden="true" />
+              )}
+            </span>
+            <div className="min-w-0">
+              <div className="text-xs font-extrabold text-slate-900 truncate">{pick.store}</div>
+              {(pick.quickCommerce || pick.topPick) && (
+                <div className={`text-[10px] font-bold uppercase tracking-wider ${toneStyle.accent}`}>
+                  {[pick.topPick ? 'Top Pick' : '', pick.quickCommerce ? 'Express' : '']
+                    .filter(Boolean)
+                    .join(' · ')}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {pick.rating && (
+            <span className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-900 shrink-0 tabular-nums">
+              <Star className="w-3 h-3 text-amber-500 fill-amber-400 shrink-0" aria-hidden="true" />
+              <span className="truncate max-w-[92px]">{pick.rating}</span>
+            </span>
+          )}
+        </div>
+
+        <div className="relative z-10">
+          <ProductThumbnailSlot
+            imageUrl={pick.imageUrl}
+            store={pick.store}
+            item={pick.item}
+            code={pick.code}
+            qty={pick.qty}
+            link={pick.link}
+            tone="online"
+            duplicate={duplicate}
+          />
+        </div>
+
+        {/* Item Title */}
+        <div className="min-w-0 relative z-10">
+          <h4 className="text-[13.5px] font-extrabold text-slate-900 leading-snug line-clamp-2">
+            {pick.item}
+          </h4>
+          {pick.topPick && pick.topPickReason && (
+            <p className="text-[11px] font-semibold text-teal-800 mt-0.5 line-clamp-1">
+              {pick.topPickReason}
+            </p>
+          )}
+        </div>
+
+        {/* Translucent Price & Delivery Row */}
+        <div className="rounded-2xl bg-white/62 border border-white/85 p-3 flex flex-col gap-1.5 relative z-10 shadow-[0_0_0_1px_rgba(15,23,42,0.04)]">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <div className="flex flex-wrap items-baseline gap-1.5">
+              <span className="text-lg font-extrabold text-slate-950 tabular-nums">
+                {pick.price || 'Check price'}
+              </span>
+              {pick.mrp && (
+                <span className="text-xs text-slate-400 line-through tabular-nums">
+                  {pick.mrp}
+                </span>
+              )}
+            </div>
+            {pick.delivery && (
+              <span
+                className={`inline-flex items-center gap-1 text-[10.5px] font-bold ${
+                  pick.quickCommerce ? 'text-emerald-800' : 'text-sky-800'
+                }`}
+              >
+                <Truck className="w-3 h-3 shrink-0" aria-hidden="true" />
+                <span>{pick.delivery}</span>
+              </span>
+            )}
+          </div>
+          {pick.discount && (
+            <div className="inline-flex items-start gap-1.5 text-[11px] font-semibold text-emerald-900">
+              <BadgePercent className="w-3.5 h-3.5 text-emerald-700 shrink-0 mt-0.5" aria-hidden="true" />
+              <span className="line-clamp-2">{pick.discount}</span>
+            </div>
+          )}
+        </div>
+
+        {/* Authenticity check */}
+        {pick.authCheck && (
+          <div className="flex items-start gap-1.5 text-[11px] text-slate-700 leading-relaxed relative z-10">
+            <PackageCheck className="w-3.5 h-3.5 text-teal-700 shrink-0 mt-0.5" aria-hidden="true" />
+            <span className="line-clamp-2">{pick.authCheck}</span>
+          </div>
+        )}
+
+        {/* Footer link */}
+        <div className="mt-auto pt-2.5 border-t border-slate-900/8 flex items-center justify-between gap-2 relative z-10">
+          <span className="text-[10.5px] text-slate-500 font-medium truncate">
+            {pick.code ? `SKU ${pick.code}` : pick.qty || 'Online listing'}
+          </span>
+          {pick.link && !duplicate && (
+            <a
+              href={pick.link.href}
+              target="_blank"
+              rel="noopener noreferrer nofollow"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-teal-800 text-white text-[11px] font-semibold transition-colors shrink-0"
+            >
+              {pick.link.official ? (
+                <ShieldCheck className="w-3 h-3 text-emerald-300 shrink-0" aria-hidden="true" />
+              ) : (
+                <ExternalLink className="w-3 h-3 shrink-0" aria-hidden="true" />
+              )}
+              <span>Open</span>
+            </a>
+          )}
+        </div>
+      </article>
+    );
+  };
+
+  const renderOfflineCard = (shop: OfflineStorePick, idx: number, duplicate = false) => {
+    const toneStyle = shop.topPick
+      ? {
+          bg: 'linear-gradient(145deg, rgba(254, 243, 199, 0.78) 0%, rgba(255, 255, 255, 0.74) 55%, rgba(204, 251, 241, 0.56) 100%)',
+          border: 'border-amber-200/85',
+        }
+      : {
+          bg: 'linear-gradient(145deg, rgba(255, 247, 237, 0.80) 0%, rgba(255, 255, 255, 0.74) 55%, rgba(254, 243, 199, 0.52) 100%)',
+          border: 'border-white/85',
+        };
+
+    return (
+      <article
+        key={`${shop.store}-${shop.area}-${idx}-${duplicate ? 'dup' : 'orig'}`}
+        aria-hidden={duplicate || undefined}
+        style={{ background: toneStyle.bg }}
+        className={`${
+          viewMode === 'strip' ? 'w-[300px] sm:w-[328px] shrink-0 snap-start' : 'w-full'
+        } rounded-3xl backdrop-blur-2xl border ${toneStyle.border} p-4 sm:p-5 flex flex-col gap-3 relative overflow-hidden shadow-[0_22px_44px_-22px_rgba(15,23,42,0.28),inset_0_1px_0_rgba(255,255,255,0.88)]`}
+      >
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 top-0 h-12 bg-gradient-to-b from-white/45 to-transparent"
+        />
+
+        {/* Header row */}
+        <div className="flex items-center justify-between gap-2 relative z-10">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="w-7 h-7 rounded-xl bg-white/80 border border-white/90 flex items-center justify-center text-amber-800 shrink-0 shadow-[0_4px_10px_-6px_rgba(15,23,42,0.28)]">
+              <Store className="w-3.5 h-3.5" aria-hidden="true" />
+            </span>
+            <div className="min-w-0">
+              <div className="text-xs font-extrabold text-slate-900 truncate">{shop.store}</div>
+              {shop.topPick && (
+                <div className="text-[10px] font-bold uppercase tracking-wider text-teal-800">
+                  Top Pick
+                </div>
+              )}
+            </div>
+          </div>
+
+          {shop.rating && (
+            <span className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-900 shrink-0 tabular-nums">
+              <Star className="w-3 h-3 text-amber-500 fill-amber-400 shrink-0" aria-hidden="true" />
+              <span>{shop.rating}</span>
+            </span>
+          )}
+        </div>
+
+        <div className="relative z-10">
+          <ProductThumbnailSlot
+            imageUrl={shop.imageUrl}
+            store={shop.store}
+            item={shop.item}
+            code={shop.code}
+            qty={shop.qty}
+            link={shop.link}
+            tone="offline"
+            duplicate={duplicate}
+          />
+        </div>
+
+        {/* Item + Area + Hours */}
+        <div className="min-w-0 flex flex-col gap-1 relative z-10">
+          <h4 className="text-[13.5px] font-extrabold text-slate-900 leading-snug line-clamp-2">
+            {shop.item}
+          </h4>
+          {shop.area && (
+            <div className="inline-flex items-start gap-1 text-[11px] font-medium text-slate-700">
+              <MapPin className="w-3.5 h-3.5 text-amber-700 shrink-0 mt-0.5" aria-hidden="true" />
+              <span className="line-clamp-1">{shop.area}</span>
+            </div>
+          )}
+          {shop.hours && (
+            <div className="inline-flex items-center gap-1 text-[11px] text-slate-600">
+              <Clock className="w-3 h-3 text-slate-400 shrink-0" aria-hidden="true" />
+              <span className="truncate">{shop.hours}</span>
+            </div>
+          )}
+        </div>
+
+        {/* In-store price + Offer + Validity */}
+        <div className="rounded-2xl bg-white/62 border border-white/85 p-3 flex flex-col gap-1.5 relative z-10 shadow-[0_0_0_1px_rgba(15,23,42,0.04)]">
+          <div className="flex flex-wrap items-baseline gap-1.5">
+            <span className="text-lg font-extrabold text-slate-950 tabular-nums">
+              {shop.price || 'Call for price'}
+            </span>
+            {shop.mrp && (
+              <span className="text-xs text-slate-400 line-through tabular-nums">
+                {shop.mrp}
+              </span>
+            )}
+          </div>
+          {shop.offer && (
+            <div className="inline-flex items-start gap-1.5 text-[11px] font-semibold text-amber-950">
+              <BadgePercent className="w-3.5 h-3.5 text-amber-700 shrink-0 mt-0.5" aria-hidden="true" />
+              <span className="line-clamp-2">{shop.offer}</span>
+            </div>
+          )}
+          {shop.offerValid && (
+            <div className="inline-flex items-center gap-1 text-[10.5px] font-bold text-rose-800">
+              <CalendarClock className="w-3 h-3 shrink-0" aria-hidden="true" />
+              <span>{shop.offerValid}</span>
+            </div>
+          )}
+        </div>
+
+        {shop.checkInStore && (
+          <div className="flex items-start gap-1.5 text-[11px] text-slate-700 leading-relaxed relative z-10">
+            <AlertTriangle className="w-3.5 h-3.5 text-amber-700 shrink-0 mt-0.5" aria-hidden="true" />
+            <span className="line-clamp-2">{shop.checkInStore}</span>
+          </div>
+        )}
+
+        {/* Footer actions */}
+        <div className="mt-auto pt-2.5 border-t border-slate-900/8 flex items-center justify-between gap-2 relative z-10">
+          <div className="flex items-center gap-1.5 min-w-0">
+            {shop.contact && !duplicate && (
+              <a
+                href={shop.contact.telHref}
+                title={`Call ${shop.store}`}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white/80 hover:bg-white border border-slate-200/90 text-[11px] font-semibold text-slate-800"
+              >
+                <Phone className="w-3 h-3 text-teal-700 shrink-0" aria-hidden="true" />
+                <span className="font-mono tabular-nums truncate max-w-[96px]">
+                  {shop.contact.raw}
+                </span>
+              </a>
+            )}
+            {shop.contact?.waHref && !duplicate && (
+              <a
+                href={shop.contact.waHref}
+                target="_blank"
+                rel="noopener noreferrer nofollow"
+                aria-label={`WhatsApp ${shop.store}`}
+                className="w-7 h-7 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 flex items-center justify-center text-emerald-800 shrink-0"
+              >
+                <MessageCircle className="w-3.5 h-3.5" aria-hidden="true" />
+              </a>
+            )}
+            {!shop.contact && (
+              <span className="text-[10.5px] text-slate-500 font-medium truncate">
+                {shop.code ? `SKU ${shop.code}` : 'Walk-in store'}
+              </span>
+            )}
+          </div>
+          {shop.link && !duplicate && (
+            <a
+              href={shop.link.href}
+              target="_blank"
+              rel="noopener noreferrer nofollow"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-teal-800 text-white text-[11px] font-semibold transition-colors shrink-0"
+            >
+              {shop.link.official ? (
+                <ShieldCheck className="w-3 h-3 text-emerald-300 shrink-0" aria-hidden="true" />
+              ) : (
+                <ExternalLink className="w-3 h-3 shrink-0" aria-hidden="true" />
+              )}
+              <span>Open</span>
+            </a>
+          )}
+        </div>
+      </article>
+    );
+  };
+
   return (
-    <div className="flex flex-col gap-6">
-      {/* Floating Right-Hand Draggable Buy-Safe Alerts Pane */}
+    <div className="flex flex-col gap-7">
+      {/* Floating Right-Hand Draggable Buy-Safe Alerts Pane (matches Trips & Commute) */}
       {!showAlerts ? (
         <button
           type="button"
@@ -704,13 +1144,13 @@ export const BuyerChoiceDashboard: React.FC<BuyerChoiceDashboardProps> = ({
         >
           <ShieldAlert className="w-4 h-4 text-amber-400 shrink-0" aria-hidden="true" />
           <span className="text-xs font-semibold whitespace-nowrap">
-            Buy-Safe Alerts{parsed.alerts.length > 0 ? ` (${parsed.alerts.length})` : ''}
+            View Alerts ({displayAlerts.length})
           </span>
         </button>
       ) : (
         <aside
           ref={alertPaneRef}
-          aria-label="Buy-Safe Alerts and Checks"
+          aria-label="Buy-Safe Alerts, Counterfeit Risks and Checks"
           style={
             alertPos
               ? { left: `${alertPos.x}px`, top: `${alertPos.y}px` }
@@ -730,12 +1170,12 @@ export const BuyerChoiceDashboard: React.FC<BuyerChoiceDashboardProps> = ({
               </div>
               <div>
                 <h3 className="text-sm font-bold text-white leading-snug">
-                  Buy-Safe Alerts
+                  Alerts &amp; Buy-Safe Checks
                 </h3>
                 <p className="text-[11px] text-white/65 mt-0.5">
-                  {parsed.alerts.length > 0
-                    ? `${parsed.alerts.length} flagged · fake risk & offer checks`
-                    : 'Verify seal, serial & seller before paying'}
+                  {usingFallbackAlerts
+                    ? 'Standard checks · drag to move'
+                    : `${displayAlerts.length} flagged · drag to move`}
                 </p>
               </div>
             </div>
@@ -750,7 +1190,7 @@ export const BuyerChoiceDashboard: React.FC<BuyerChoiceDashboardProps> = ({
             </button>
           </div>
 
-          {currentAlert ? (
+          {currentAlert && (
             <div className="flex flex-col gap-3">
               <div className="rounded-2xl bg-slate-950/55 border border-white/14 p-3.5 flex flex-col gap-2">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -790,10 +1230,10 @@ export const BuyerChoiceDashboard: React.FC<BuyerChoiceDashboardProps> = ({
                 )}
               </div>
 
-              {parsed.alerts.length > 1 && (
+              {displayAlerts.length > 1 && (
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5">
-                    {parsed.alerts.map((al, idx) => (
+                    {displayAlerts.map((al, idx) => (
                       <button
                         key={`${al.title}-${idx}`}
                         type="button"
@@ -813,7 +1253,7 @@ export const BuyerChoiceDashboard: React.FC<BuyerChoiceDashboardProps> = ({
                       aria-label="Previous alert"
                       onClick={() =>
                         setAlertIndex(
-                          (prev) => (prev - 1 + parsed.alerts.length) % parsed.alerts.length,
+                          (prev) => (prev - 1 + displayAlerts.length) % displayAlerts.length,
                         )
                       }
                       className="w-7 h-7 rounded-full bg-white/10 hover:bg-white/20 border border-white/15 flex items-center justify-center text-white cursor-pointer"
@@ -824,7 +1264,7 @@ export const BuyerChoiceDashboard: React.FC<BuyerChoiceDashboardProps> = ({
                       type="button"
                       aria-label="Next alert"
                       onClick={() =>
-                        setAlertIndex((prev) => (prev + 1) % parsed.alerts.length)
+                        setAlertIndex((prev) => (prev + 1) % displayAlerts.length)
                       }
                       className="w-7 h-7 rounded-full bg-white/10 hover:bg-white/20 border border-white/15 flex items-center justify-center text-white cursor-pointer"
                     >
@@ -834,57 +1274,58 @@ export const BuyerChoiceDashboard: React.FC<BuyerChoiceDashboardProps> = ({
                 </div>
               )}
             </div>
-          ) : (
-            <div className="rounded-2xl bg-slate-950/45 border border-white/12 p-3.5 text-[11.5px] text-white/75 leading-relaxed">
-              Check brand seal, seller rating, GST invoice, and return window before ordering online or paying at a walk-in shop.
-            </div>
           )}
         </aside>
       )}
 
-      {/* Top Verdict Banner: Online vs. Offline Weightage + Channel Ratings + Budget Reality Check */}
+      {/* Top Glass Verdict Panel (mirrors Trips & Commute tabbed glass card) */}
       {parsed.verdict && (
-        <section className="glass-panel rounded-3xl p-5 sm:p-6 flex flex-col gap-4 border-white/90 shadow-[0_22px_50px_-26px_rgba(15,23,42,0.28),inset_0_1px_0_rgba(255,255,255,0.95)]">
+        <section className="glass-panel rounded-3xl p-4 sm:p-5 flex flex-col gap-4">
           <div className="flex flex-wrap items-center justify-between gap-2.5">
-            <div className="inline-flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-teal-900">
-              <span className="w-6 h-6 rounded-lg bg-gradient-to-br from-teal-600 to-emerald-600 text-white flex items-center justify-center">
-                <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+            <div className="inline-flex items-center gap-2">
+              <span className="w-8 h-8 rounded-xl bg-slate-900/6 border border-slate-200/80 flex items-center justify-center text-teal-800 shrink-0">
+                <Sparkles className="w-4 h-4" aria-hidden="true" />
               </span>
-              <span>Channel Verdict &amp; Weightage</span>
+              <div>
+                <div className="text-sm font-bold text-slate-900">
+                  Channel Verdict &amp; Weightage
+                </div>
+                <div className="text-[11px] font-semibold text-teal-800">
+                  Recommended: {parsed.verdict.bestChannel}
+                </div>
+              </div>
             </div>
 
-            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-slate-900 text-white text-xs font-bold">
-              <span>Recommended: {parsed.verdict.bestChannel}</span>
+            <div className="flex items-center gap-3 text-xs font-bold tabular-nums">
+              {parsed.verdict.onlineRating && (
+                <span className="inline-flex items-center gap-1 text-teal-950">
+                  <Star className="w-3.5 h-3.5 text-amber-500 fill-amber-400 shrink-0" aria-hidden="true" />
+                  <span>Online {parsed.verdict.onlineRating}</span>
+                </span>
+              )}
+              {parsed.verdict.offlineRating && (
+                <span className="inline-flex items-center gap-1 text-amber-950">
+                  <Star className="w-3.5 h-3.5 text-amber-500 fill-amber-400 shrink-0" aria-hidden="true" />
+                  <span>Store {parsed.verdict.offlineRating}</span>
+                </span>
+              )}
             </div>
           </div>
 
-          {/* Visual Online vs Offline Split Bar */}
+          {/* Translucent Online vs Offline Split Bar */}
           <div className="flex flex-col gap-2">
-            <div className="flex items-center justify-between gap-3 text-xs sm:text-[13px] font-bold">
-              <div className="inline-flex items-center gap-2 text-teal-950">
-                <ShoppingBag className="w-4 h-4 text-teal-700 shrink-0" aria-hidden="true" />
+            <div className="flex items-center justify-between gap-3 text-xs font-bold tabular-nums">
+              <span className="inline-flex items-center gap-1.5 text-teal-900">
+                <ShoppingBag className="w-3.5 h-3.5 text-teal-700 shrink-0" aria-hidden="true" />
                 <span>Online · {parsed.verdict.onlineWeight}%</span>
-                {parsed.verdict.onlineRating && (
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/85 border border-slate-200/85 text-[11px] font-bold text-slate-900">
-                    <Star className="w-3 h-3 text-amber-500 fill-amber-400 shrink-0" aria-hidden="true" />
-                    <span>{parsed.verdict.onlineRating}</span>
-                  </span>
-                )}
-              </div>
-
-              <div className="inline-flex items-center gap-2 text-amber-950">
-                {parsed.verdict.offlineRating && (
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/85 border border-slate-200/85 text-[11px] font-bold text-slate-900">
-                    <Star className="w-3 h-3 text-amber-500 fill-amber-400 shrink-0" aria-hidden="true" />
-                    <span>{parsed.verdict.offlineRating}</span>
-                  </span>
-                )}
+              </span>
+              <span className="inline-flex items-center gap-1.5 text-amber-900">
                 <span>Offline Store · {parsed.verdict.offlineWeight}%</span>
-                <Store className="w-4 h-4 text-amber-700 shrink-0" aria-hidden="true" />
-              </div>
+                <Store className="w-3.5 h-3.5 text-amber-700 shrink-0" aria-hidden="true" />
+              </span>
             </div>
 
-            <div className="h-3.5 w-full rounded-full bg-slate-200/80 overflow-hidden flex shadow-inner">
+            <div className="h-3 w-full rounded-full bg-white/65 border border-white/85 overflow-hidden flex shadow-inner">
               <div
                 style={{ width: `${parsed.verdict.onlineWeight}%` }}
                 className="h-full bg-gradient-to-r from-teal-600 to-sky-500 transition-all duration-500"
@@ -899,36 +1340,36 @@ export const BuyerChoiceDashboard: React.FC<BuyerChoiceDashboardProps> = ({
           </div>
 
           {parsed.verdict.why && (
-            <p className="text-xs sm:text-[13.5px] font-medium text-slate-800 leading-relaxed">
+            <p className="text-xs sm:text-[13px] font-medium text-slate-800 leading-relaxed px-0.5">
               {parsed.verdict.why}
             </p>
           )}
 
-          {/* Budget Reality Check + Stretch / Save Guidance */}
+          {/* Budget Reality Check + Stretch / Save tiles (matches Trips Outbound/Return pair) */}
           {(parsed.verdict.budgetVerdict || parsed.verdict.stretchTip || parsed.verdict.saveTip) && (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
               {parsed.verdict.budgetVerdict && (
                 <div
-                  className={`rounded-2xl border p-3.5 flex flex-col gap-1 ${
+                  className={`rounded-2xl border p-4 flex flex-col gap-1.5 ${
                     isStretchVerdict
-                      ? 'bg-amber-50/90 border-amber-200/90 text-amber-950'
-                      : 'bg-emerald-50/85 border-emerald-200/85 text-emerald-950'
+                      ? 'bg-gradient-to-br from-amber-50/92 via-orange-50/72 to-white/88 border-amber-200/85 text-amber-950'
+                      : 'bg-gradient-to-br from-emerald-50/88 via-teal-50/65 to-white/88 border-emerald-200/80 text-emerald-950'
                   }`}
                 >
                   <div className="inline-flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-wider">
                     <Tag className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                     <span>Budget Reality Check</span>
                   </div>
-                  <p className="text-xs font-semibold leading-snug">
+                  <p className="text-xs font-semibold leading-relaxed">
                     {parsed.verdict.budgetVerdict}
                   </p>
                 </div>
               )}
 
               {(parsed.verdict.stretchTip || parsed.verdict.saveTip) && (
-                <div className="rounded-2xl bg-white/75 border border-white/95 shadow-[0_0_0_1px_rgba(15,23,42,0.05)] p-3.5 flex flex-col gap-1.5">
+                <div className="rounded-2xl bg-white/65 border border-white/90 shadow-[0_0_0_1px_rgba(15,23,42,0.05),inset_0_1px_0_rgba(255,255,255,0.95)] p-4 flex flex-col gap-2">
                   {parsed.verdict.stretchTip && (
-                    <div className="flex items-start gap-1.5 text-xs text-slate-800">
+                    <div className="flex items-start gap-1.5 text-xs text-slate-800 leading-relaxed">
                       <TrendingUp className="w-3.5 h-3.5 text-indigo-700 shrink-0 mt-0.5" aria-hidden="true" />
                       <span>
                         <strong className="text-slate-950">Worth stretching?</strong>{' '}
@@ -937,7 +1378,7 @@ export const BuyerChoiceDashboard: React.FC<BuyerChoiceDashboardProps> = ({
                     </div>
                   )}
                   {parsed.verdict.saveTip && (
-                    <div className="flex items-start gap-1.5 text-xs text-slate-700">
+                    <div className="flex items-start gap-1.5 text-xs text-slate-700 leading-relaxed">
                       <BadgePercent className="w-3.5 h-3.5 text-teal-700 shrink-0 mt-0.5" aria-hidden="true" />
                       <span>
                         <strong className="text-slate-900">Save option:</strong>{' '}
@@ -952,9 +1393,9 @@ export const BuyerChoiceDashboard: React.FC<BuyerChoiceDashboardProps> = ({
         </section>
       )}
 
-      {/* Two-Tab Channel Browser: Online (up to 5) & Offline Stores (up to 5) */}
+      {/* Channel Picks — Tabbed Online / Offline with Moving Strip (synced with Trips & Commute) */}
       {(parsed.online.length > 0 || parsed.offline.length > 0) && (
-        <section className="glass-panel rounded-3xl p-4 sm:p-5 flex flex-col gap-4">
+        <section className="flex flex-col gap-3">
           <div className="flex flex-wrap items-center justify-between gap-2.5">
             <div
               role="tablist"
@@ -991,310 +1432,92 @@ export const BuyerChoiceDashboard: React.FC<BuyerChoiceDashboardProps> = ({
               </button>
             </div>
 
-            <span className="text-[11px] font-medium text-slate-600">
-              Where to check &amp; buy — click any link to verify live price &amp; stock
-            </span>
+            <div className="flex items-center gap-2">
+              {viewMode === 'strip' && (
+                <button
+                  type="button"
+                  onClick={() => setStripPlaying((prev) => !prev)}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl glass-subpanel hover:bg-white/90 text-xs font-semibold text-slate-800 cursor-pointer whitespace-nowrap"
+                >
+                  {stripPlaying ? (
+                    <>
+                      <Pause className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Browse</span>
+                    </>
+                  ) : (
+                    <>
+                      <Play className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Auto-scroll</span>
+                    </>
+                  )}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setViewMode((prev) => (prev === 'strip' ? 'grid' : 'strip'))}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl glass-subpanel hover:bg-white/90 text-xs font-semibold text-slate-800 cursor-pointer whitespace-nowrap"
+              >
+                <LayoutGrid className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>{viewMode === 'strip' ? 'Grid view' : 'Strip view'}</span>
+              </button>
+            </div>
           </div>
 
-          {/* ONLINE PICKS GRID (up to 5) */}
-          {activeTab === 'online' && (
+          {activeTab === 'online' ? (
             parsed.online.length > 0 ? (
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                {parsed.online.map((pick, idx) => (
-                  <article
-                    key={`${pick.store}-${pick.item}-${idx}`}
-                    className="rounded-3xl bg-white/82 backdrop-blur-xl border border-white/95 shadow-[0_18px_38px_-22px_rgba(15,23,42,0.28),inset_0_1px_0_rgba(255,255,255,0.98)] p-4 flex flex-col gap-3"
-                  >
-                    {/* Header badges: Platform + 10-min Express + Top Pick */}
-                    <div className="flex flex-wrap items-center justify-between gap-1.5">
-                      <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-                        <span className="px-2.5 py-0.5 rounded-full bg-slate-900 text-white text-[10.5px] font-bold truncate max-w-[140px]">
-                          {pick.store}
-                        </span>
-                        {pick.quickCommerce && (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-100 border border-emerald-300 text-[10px] font-extrabold text-emerald-900">
-                            <Zap className="w-2.5 h-2.5 fill-emerald-600 text-emerald-700" aria-hidden="true" />
-                            <span>Express</span>
-                          </span>
-                        )}
-                        {pick.topPick && (
-                          <span className="px-2 py-0.5 rounded-full bg-teal-100 border border-teal-300 text-[10px] font-extrabold text-teal-900">
-                            Top Pick
-                          </span>
-                        )}
-                      </div>
-                      {pick.rating && (
-                        <span className="inline-flex items-center gap-0.5 text-[11px] font-bold text-amber-900 shrink-0">
-                          <Star className="w-3 h-3 text-amber-500 fill-amber-400 shrink-0" aria-hidden="true" />
-                          <span className="truncate max-w-[100px]">{pick.rating}</span>
-                        </span>
-                      )}
-                    </div>
-
-                    {/* Product Thumbnail OR Rich Info Fallback */}
-                    <ProductThumbnailSlot
-                      imageUrl={pick.imageUrl}
-                      store={pick.store}
-                      item={pick.item}
-                      code={pick.code}
-                      qty={pick.qty}
-                      link={pick.link}
-                      tone="online"
-                    />
-
-                    {/* Item Title + Item Code / Qty */}
-                    <div className="min-w-0">
-                      <h4 className="text-sm font-extrabold text-slate-900 leading-snug line-clamp-2">
-                        {pick.item}
-                      </h4>
-                      {pick.topPick && pick.topPickReason && (
-                        <div className="text-[11px] font-semibold text-teal-800 mt-0.5">
-                          {pick.topPickReason}
-                        </div>
-                      )}
-                      {(pick.code || pick.qty) && (
-                        <div className="flex flex-wrap items-center gap-1.5 mt-1 text-[10.5px] text-slate-600">
-                          {pick.code && (
-                            <span className="font-mono font-semibold text-slate-700">
-                              Code: {pick.code}
-                            </span>
-                          )}
-                          {pick.code && pick.qty && <span>·</span>}
-                          {pick.qty && <span className="font-semibold">Qty: {pick.qty}</span>}
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Price vs MRP + Delivery ETA */}
-                    <div className="rounded-2xl bg-slate-50/90 border border-slate-200/80 p-3 flex flex-col gap-2">
-                      <div className="flex flex-wrap items-baseline justify-between gap-2">
-                        <div className="flex flex-wrap items-baseline gap-1.5">
-                          <span className="text-base font-extrabold text-slate-950 tabular-nums">
-                            {pick.price || 'Check price'}
-                          </span>
-                          {pick.mrp && (
-                            <span className="text-xs text-slate-400 line-through tabular-nums">
-                              {pick.mrp}
-                            </span>
-                          )}
-                        </div>
-                        {pick.delivery && (
-                          <span
-                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-bold ${
-                              pick.quickCommerce
-                                ? 'bg-emerald-50 text-emerald-900 border border-emerald-200'
-                                : 'bg-sky-50 text-sky-900 border border-sky-200'
-                            }`}
-                          >
-                            <Truck className="w-3 h-3 shrink-0" aria-hidden="true" />
-                            <span>{pick.delivery}</span>
-                          </span>
-                        )}
-                      </div>
-
-                      {pick.discount && (
-                        <div className="inline-flex items-start gap-1.5 text-[11px] font-semibold text-emerald-900 bg-emerald-50/85 border border-emerald-200/75 rounded-xl px-2.5 py-1.5">
-                          <BadgePercent className="w-3.5 h-3.5 text-emerald-700 shrink-0 mt-0.5" aria-hidden="true" />
-                          <span>{pick.discount}</span>
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Authenticity / Fake-Proof Tip */}
-                    {pick.authCheck && (
-                      <div className="flex items-start gap-1.5 text-[11px] text-slate-700 leading-relaxed">
-                        <PackageCheck className="w-3.5 h-3.5 text-teal-700 shrink-0 mt-0.5" aria-hidden="true" />
-                        <span>{pick.authCheck}</span>
-                      </div>
-                    )}
-
-                    {/* Direct Verified Link */}
-                    {pick.link && (
-                      <a
-                        href={pick.link.href}
-                        target="_blank"
-                        rel="noopener noreferrer nofollow"
-                        className="mt-auto inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold transition-colors"
-                      >
-                        {pick.link.official ? (
-                          <ShieldCheck className="w-3.5 h-3.5 text-emerald-200 shrink-0" aria-hidden="true" />
-                        ) : (
-                          <ExternalLink className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                        )}
-                        <span className="truncate">Open on {pick.link.label}</span>
-                      </a>
-                    )}
-                  </article>
-                ))}
-              </div>
+              viewMode === 'strip' ? (
+                <MovingCardStrip
+                  playing={stripPlaying}
+                  direction="left"
+                  itemCount={parsed.online.length}
+                  ariaLabel="Online picks"
+                  renderItems={(duplicate) =>
+                    parsed.online.map((pick, idx) => renderOnlineCard(pick, idx, duplicate))
+                  }
+                />
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                  {parsed.online.map((pick, idx) => renderOnlineCard(pick, idx, false))}
+                </div>
+              )
             ) : (
-              <div className="rounded-2xl bg-white/70 border border-slate-200/80 p-6 text-center text-xs text-slate-600">
+              <div className="glass-panel rounded-2xl p-6 text-center text-xs text-slate-600">
                 No online picks were returned in this response. Switch to Offline Stores to view local shops.
               </div>
             )
-          )}
-
-          {/* OFFLINE STORES GRID (up to 5) */}
-          {activeTab === 'offline' && (
-            parsed.offline.length > 0 ? (
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                {parsed.offline.map((shop, idx) => (
-                  <article
-                    key={`${shop.store}-${shop.area}-${idx}`}
-                    className="rounded-3xl bg-white/82 backdrop-blur-xl border border-white/95 shadow-[0_18px_38px_-22px_rgba(15,23,42,0.28),inset_0_1px_0_rgba(255,255,255,0.98)] p-4 flex flex-col gap-3"
-                  >
-                    {/* Header: Store + Top Pick + Rating */}
-                    <div className="flex flex-wrap items-center justify-between gap-1.5">
-                      <div className="flex items-center gap-1.5 min-w-0">
-                        <span className="px-2.5 py-0.5 rounded-full bg-amber-900 text-amber-50 text-[10.5px] font-bold truncate max-w-[160px]">
-                          {shop.store}
-                        </span>
-                        {shop.topPick && (
-                          <span className="px-2 py-0.5 rounded-full bg-teal-100 border border-teal-300 text-[10px] font-extrabold text-teal-900">
-                            Top Pick
-                          </span>
-                        )}
-                      </div>
-                      {shop.rating && (
-                        <span className="inline-flex items-center gap-0.5 text-[11px] font-bold text-amber-900 shrink-0">
-                          <Star className="w-3 h-3 text-amber-500 fill-amber-400 shrink-0" aria-hidden="true" />
-                          <span>{shop.rating}</span>
-                        </span>
-                      )}
-                    </div>
-
-                    {/* Product/Store Thumbnail OR Rich Info Fallback */}
-                    <ProductThumbnailSlot
-                      imageUrl={shop.imageUrl}
-                      store={shop.store}
-                      item={shop.item}
-                      code={shop.code}
-                      qty={shop.qty}
-                      link={shop.link}
-                      tone="offline"
-                    />
-
-                    {/* Item + Area + Hours */}
-                    <div className="min-w-0 flex flex-col gap-1">
-                      <h4 className="text-sm font-extrabold text-slate-900 leading-snug line-clamp-2">
-                        {shop.item}
-                      </h4>
-                      {shop.area && (
-                        <div className="inline-flex items-start gap-1 text-[11px] font-semibold text-slate-700">
-                          <MapPin className="w-3.5 h-3.5 text-amber-700 shrink-0 mt-0.5" aria-hidden="true" />
-                          <span>{shop.area}</span>
-                        </div>
-                      )}
-                      {shop.hours && (
-                        <div className="inline-flex items-center gap-1 text-[11px] text-slate-600">
-                          <Clock className="w-3 h-3 text-slate-400 shrink-0" aria-hidden="true" />
-                          <span>{shop.hours}</span>
-                        </div>
-                      )}
-                      {(shop.code || shop.qty) && (
-                        <div className="flex flex-wrap items-center gap-1.5 text-[10.5px] text-slate-600">
-                          {shop.code && (
-                            <span className="font-mono font-semibold text-slate-700">
-                              Code: {shop.code}
-                            </span>
-                          )}
-                          {shop.code && shop.qty && <span>·</span>}
-                          {shop.qty && <span className="font-semibold">Qty: {shop.qty}</span>}
-                        </div>
-                      )}
-                    </div>
-
-                    {/* In-store price + Offer + Offer Validity */}
-                    <div className="rounded-2xl bg-amber-50/75 border border-amber-200/80 p-3 flex flex-col gap-1.5">
-                      <div className="flex flex-wrap items-baseline gap-1.5">
-                        <span className="text-base font-extrabold text-slate-950 tabular-nums">
-                          {shop.price || 'Call for price'}
-                        </span>
-                        {shop.mrp && (
-                          <span className="text-xs text-slate-400 line-through tabular-nums">
-                            {shop.mrp}
-                          </span>
-                        )}
-                      </div>
-                      {shop.offer && (
-                        <div className="inline-flex items-start gap-1.5 text-[11px] font-semibold text-amber-950">
-                          <BadgePercent className="w-3.5 h-3.5 text-amber-700 shrink-0 mt-0.5" aria-hidden="true" />
-                          <span>{shop.offer}</span>
-                        </div>
-                      )}
-                      {shop.offerValid && (
-                        <div className="inline-flex items-center gap-1 text-[10.5px] font-bold text-rose-800">
-                          <CalendarClock className="w-3 h-3 shrink-0" aria-hidden="true" />
-                          <span>{shop.offerValid}</span>
-                        </div>
-                      )}
-                    </div>
-
-                    {/* What to inspect in person */}
-                    {shop.checkInStore && (
-                      <div className="flex items-start gap-1.5 text-[11px] text-slate-700 leading-relaxed">
-                        <AlertTriangle className="w-3.5 h-3.5 text-amber-700 shrink-0 mt-0.5" aria-hidden="true" />
-                        <span>{shop.checkInStore}</span>
-                      </div>
-                    )}
-
-                    {/* Contact + Verified Link actions */}
-                    <div className="mt-auto flex flex-wrap items-center gap-2 pt-1">
-                      {shop.contact && (
-                        <a
-                          href={shop.contact.telHref}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white hover:bg-slate-50 border border-slate-200 text-[11px] font-semibold text-slate-900"
-                        >
-                          <Phone className="w-3 h-3 text-teal-700 shrink-0" aria-hidden="true" />
-                          <span className="font-mono tabular-nums">{shop.contact.raw}</span>
-                        </a>
-                      )}
-                      {shop.contact?.waHref && (
-                        <a
-                          href={shop.contact.waHref}
-                          target="_blank"
-                          rel="noopener noreferrer nofollow"
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-[11px] font-semibold text-emerald-900"
-                        >
-                          <MessageCircle className="w-3 h-3 shrink-0" aria-hidden="true" />
-                          <span>WhatsApp</span>
-                        </a>
-                      )}
-                      {shop.link && (
-                        <a
-                          href={shop.link.href}
-                          target="_blank"
-                          rel="noopener noreferrer nofollow"
-                          className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-bold transition-colors min-w-[120px]"
-                        >
-                          {shop.link.official ? (
-                            <ShieldCheck className="w-3 h-3 text-emerald-300 shrink-0" aria-hidden="true" />
-                          ) : (
-                            <ExternalLink className="w-3 h-3 shrink-0" aria-hidden="true" />
-                          )}
-                          <span className="truncate">Open {shop.link.label}</span>
-                        </a>
-                      )}
-                    </div>
-                  </article>
-                ))}
-              </div>
+          ) : parsed.offline.length > 0 ? (
+            viewMode === 'strip' ? (
+              <MovingCardStrip
+                playing={stripPlaying}
+                direction="right"
+                itemCount={parsed.offline.length}
+                ariaLabel="Offline store picks"
+                renderItems={(duplicate) =>
+                  parsed.offline.map((shop, idx) => renderOfflineCard(shop, idx, duplicate))
+                }
+              />
             ) : (
-              <div className="rounded-2xl bg-white/70 border border-slate-200/80 p-6 text-center text-xs text-slate-600">
-                No offline stores were returned in this response. Switch to Online to view delivery options.
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                {parsed.offline.map((shop, idx) => renderOfflineCard(shop, idx, false))}
               </div>
             )
+          ) : (
+            <div className="glass-panel rounded-2xl p-6 text-center text-xs text-slate-600">
+              No offline stores were returned in this response. Switch to Online to view delivery options.
+            </div>
           )}
         </section>
       )}
 
-      {/* Useful Links & Contacts Footer */}
+      {/* Useful Links, Resources & Contacts (aligned cleanly with Trips & Commute) */}
       {(parsed.links.length > 0 || parsed.phones.length > 0 || parsed.blockedLinkCount > 0) && (
         <section className="glass-panel rounded-2xl p-5 flex flex-col gap-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <Compass className="w-4 h-4 text-teal-800" aria-hidden="true" />
-              <h3 className="text-base font-bold text-slate-900">Useful Links &amp; Contacts</h3>
+              <h3 className="text-base font-bold text-slate-900">
+                Resources, Links &amp; Contacts
+              </h3>
             </div>
             {parsed.blockedLinkCount > 0 && (
               <span className="text-[11px] font-medium text-slate-500">

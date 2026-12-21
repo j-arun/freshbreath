@@ -1,0 +1,189 @@
+{
+  "schemaVersion": 1,
+  "updatedAt": "2026-12-20T00:00:00.000Z",
+  "sections": [
+    {
+      "id": "shopping",
+      "label": "Buyer's Choice",
+      "category": "Shopping & Value",
+      "defaultVersion": "v2",
+      "latestVersion": "v2",
+      "versions": [
+        {
+          "version": "v1",
+          "name": "Legacy Comparison",
+          "createdAt": "2026-12-01",
+          "changelog": "Original Online vs. Offline quick comparison before dedicated Buy-Safe Alerts and Resources contract alignment.",
+          "file": "shopping/v1.md"
+        },
+        {
+          "version": "v2",
+          "name": "Buy-Safe Alerts & Resources (Aligned)",
+          "createdAt": "2026-12-20",
+          "changelog": "Synced with Trips & Personal Commute. Enforces full === VERDICT ===, === ALERTS ===, === ONLINE ===, === OFFLINE ===, and === CONTACTS & LINKS === across all modes.",
+          "file": "shopping/v2.md"
+        }
+      ]
+    },
+    {
+      "id": "trips",
+      "label": "Trips",
+      "category": "Travel Planning",
+      "defaultVersion": "v1",
+      "latestVersion": "v1",
+      "versions": [
+        {
+          "version": "v1",
+          "name": "Full Structured Trip Blueprint",
+          "createdAt": "2026-12-10",
+          "changelog": "Includes floating Alerts & Prerequisites, flippable Outbound/Return Transit, 3-tier Stay cards linked to Plan A/B, Explore strip, and Contacts & Links.",
+          "file": "trips/v1.md"
+        }
+      ]
+    },
+    {
+      "id": "commute",
+      "label": "Personal Commute",
+      "category": "Daily Travel",
+      "defaultVersion": "v1",
+      "latestVersion": "v1",
+      "versions": [
+        {
+          "version": "v1",
+          "name": "Live Commute & Surge Blueprint",
+          "createdAt": "2026-12-10",
+          "changelog": "Includes traffic/procession Alerts, local mode tabs (no flights), surge avoidance, timed Plan A/B/C legs, and Contacts & Links.",
+          "file": "commute/v1.md"
+        }
+      ]
+    },
+    {
+      "id": "party",
+      "label": "Party & Gatherings",
+      "category": "Events",
+      "defaultVersion": "v1",
+      "latestVersion": "v1",
+      "versions": [
+        {
+          "version": "v1",
+          "name": "4-Pillars Event Plan",
+          "createdAt": "2026-12-05",
+          "changelog": "Covers commute timing, attire, menu pairings, and social flow.",
+          "file": "party/v1.md"
+        }
+      ]
+    },
+    {
+      "id": "outing",
+      "label": "Outing & Mall",
+      "category": "Local Plans",
+      "defaultVersion": "v1",
+      "latestVersion": "v1",
+      "versions": [
+        {
+          "version": "v1",
+          "name": "Time-Block Outing Planner",
+          "createdAt": "2026-12-05",
+          "changelog": "Chronological stops minimizing backtracking with verified hours, links, and approach tips.",
+          "file": "outing/v1.md"
+        }
+      ]
+    },
+    {
+      "id": "gifts",
+      "label": "Gifts",
+      "category": "Shopping & Value",
+      "defaultVersion": "v1",
+      "latestVersion": "v1",
+      "versions": [
+        {
+          "version": "v1",
+          "name": "Ideas & Local Shops",
+          "createdAt": "2026-12-05",
+          "changelog": "3–4 budget-matched gift directions paired with verified local boutiques and delivery links.",
+          "file": "gifts/v1.md"
+        }
+      ]
+    },
+    {
+      "id": "medicines",
+      "label": "Medicines & Pharmacy",
+      "category": "Essentials",
+      "defaultVersion": "v1",
+      "latestVersion": "v1",
+      "versions": [
+        {
+          "version": "v1",
+          "name": "Trusted & 24×7 Check",
+          "createdAt": "2026-12-05",
+          "changelog": "Non-health-identifying lookup of trusted 24×7 branches and authorized delivery platforms.",
+          "file": "medicines/v1.md"
+        }
+      ]
+    },
+    {
+      "id": "grocery",
+      "label": "Grocery & Restock",
+      "category": "Essentials",
+      "defaultVersion": "v1",
+      "latestVersion": "v1",
+      "versions": [
+        {
+          "version": "v1",
+          "name": "Structured List & Markets",
+          "createdAt": "2026-12-05",
+          "changelog": "Aisle-by-aisle restock plan comparing supermarkets, fresh markets, offers, and delivery slots.",
+          "file": "grocery/v1.md"
+        }
+      ]
+    },
+    {
+      "id": "diet",
+      "label": "Diet & Meals",
+      "category": "Essentials",
+      "defaultVersion": "v1",
+      "latestVersion": "v1",
+      "versions": [
+        {
+          "version": "v1",
+          "name": "Rotation & Local Spots",
+          "createdAt": "2026-12-05",
+          "changelog": "Balanced meal rotation paired with hygienic nearby dining outlets, timings, and combo value.",
+          "file": "diet/v1.md"
+        }
+      ]
+    },
+    {
+      "id": "custom",
+      "label": "Custom Project",
+      "category": "General Planning",
+      "defaultVersion": "v1",
+      "latestVersion": "v1",
+      "versions": [
+        {
+          "version": "v1",
+          "name": "Options & Trade-Offs",
+          "createdAt": "2026-12-05",
+          "changelog": "Balanced comparison of viable paths with costs, trade-offs, and a primary plus backup recommendation.",
+          "file": "custom/v1.md"
+        }
+      ]
+    },
+    {
+      "id": "quick_read_format",
+      "label": "Quick-Read Output Format",
+      "category": "Shared Contract",
+      "defaultVersion": "v1",
+      "latestVersion": "v1",
+      "versions": [
+        {
+          "version": "v1",
+          "name": "Copy-Safe Summary Cards",
+          "createdAt": "2026-12-05",
+          "changelog": "Shared copy-safe === SUMMARY === / === CARD === / === BACKUP === wrapper for non-dashboard scenarios.",
+          "file": "quick_read_format/v1.md"
+        }
+      ]
+    }
+  ]
+}

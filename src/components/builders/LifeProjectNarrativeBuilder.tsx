@@ -20,10 +20,17 @@ import {
 } from '../../data/lifeProjectBuilders';
 import { appendQuickReadFormat } from '../../data/quickReadFormat';
 import { LifeProjectTemplateId } from '../../types/planner';
+import {
+  applyPromptNarrative,
+  fetchPromptManifest,
+  fetchPromptTemplate,
+  resolveActivePromptVersion,
+} from '../../utils/promptRegistry';
 
 interface LifeProjectNarrativeBuilderProps {
   templateId: Exclude<LifeProjectTemplateId, 'commute'>;
   disabled?: boolean;
+  activePromptVersion?: string;
   onSync: (payload: {
     title: string;
     prompt: string;
@@ -34,6 +41,7 @@ interface LifeProjectNarrativeBuilderProps {
 export function LifeProjectNarrativeBuilder({
   templateId,
   disabled = false,
+  activePromptVersion,
   onSync,
 }: LifeProjectNarrativeBuilderProps) {
   const spec = LIFE_PROJECT_BUILDERS[templateId];
@@ -43,6 +51,41 @@ export function LifeProjectNarrativeBuilder({
   const [editingNarrative, setEditingNarrative] = useState(false);
   const [showPromptPreview, setShowPromptPreview] = useState(false);
   const [copiedPrompt, setCopiedPrompt] = useState(false);
+  const [resolvedVersion, setResolvedVersion] = useState<string>(
+    activePromptVersion || (templateId === 'shopping' ? 'v2' : 'v1'),
+  );
+  const [fileTemplateOverride, setFileTemplateOverride] = useState<{
+    version: string;
+    isLatest: boolean;
+    content: string;
+  } | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    const loadVersion = async () => {
+      const manifest = await fetchPromptManifest();
+      const targetVersion = resolveActivePromptVersion(
+        templateId,
+        activePromptVersion ? { [templateId]: activePromptVersion } : undefined,
+        manifest,
+      );
+      if (!cancelled) setResolvedVersion(targetVersion);
+      const loaded = await fetchPromptTemplate(templateId, targetVersion);
+      if (!cancelled && loaded) {
+        setFileTemplateOverride({
+          version: loaded.version,
+          isLatest: loaded.isLatest,
+          content: loaded.content,
+        });
+      } else if (!cancelled) {
+        setFileTemplateOverride(null);
+      }
+    };
+    void loadVersion();
+    return () => {
+      cancelled = true;
+    };
+  }, [activePromptVersion, templateId]);
 
   const generatedNarrative = useMemo(() => spec.buildNarrative(values), [spec, values]);
   const activeNarrative =
@@ -51,10 +94,14 @@ export function LifeProjectNarrativeBuilder({
     () => spec.templates.find((t) => t.id === templateChoiceId) || spec.templates[0],
     [spec.templates, templateChoiceId],
   );
-  const assembledPrompt = useMemo(
-    () => appendQuickReadFormat(activeTemplate.buildPrompt(activeNarrative.trim())),
-    [activeNarrative, activeTemplate],
-  );
+  const assembledPrompt = useMemo(() => {
+    const clean = activeNarrative.trim();
+    // Apply exact filesystem template when user rolled back to an older version (or for primary default mode)
+    if (fileTemplateOverride && (!fileTemplateOverride.isLatest || templateChoiceId === spec.templates[0].id)) {
+      return appendQuickReadFormat(applyPromptNarrative(fileTemplateOverride.content, clean));
+    }
+    return appendQuickReadFormat(activeTemplate.buildPrompt(clean));
+  }, [activeNarrative, activeTemplate, fileTemplateOverride, spec.templates, templateChoiceId]);
   const suggestedTitle = useMemo(() => spec.buildTitle(values), [spec, values]);
   const isReady = useMemo(() => spec.isReady(values), [spec, values]);
 
@@ -419,6 +466,9 @@ export function LifeProjectNarrativeBuilder({
             <h2 className="text-xs font-bold uppercase tracking-wider text-slate-800">
               Prompt Template
             </h2>
+            <span className="font-mono text-[10.5px] font-bold px-2 py-0.5 rounded-md bg-white/75 border border-slate-200/80 text-teal-900">
+              {resolvedVersion}
+            </span>
           </div>
           <button
             type="button"

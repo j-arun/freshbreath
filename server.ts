@@ -832,6 +832,107 @@ async function startServer() {
     }
   });
 
+  // Versioned filesystem prompt templates registry (read-only, strictly path-confined to /prompts)
+  const PROMPTS_DIR = path.resolve(__dirname, 'prompts');
+  const PROMPT_ID_PATTERN = /^[a-z0-9_-]{2,40}$/;
+  const PROMPT_VERSION_PATTERN = /^v\d{1,4}$/;
+
+  interface PromptVersionEntry {
+    version: string;
+    name: string;
+    createdAt: string;
+    changelog: string;
+    file: string;
+  }
+
+  interface PromptSectionEntry {
+    id: string;
+    label: string;
+    category: string;
+    defaultVersion: string;
+    latestVersion: string;
+    versions: PromptVersionEntry[];
+  }
+
+  interface PromptManifest {
+    schemaVersion: number;
+    updatedAt: string;
+    sections: PromptSectionEntry[];
+  }
+
+  function loadPromptManifest(): PromptManifest | null {
+    try {
+      const manifestPath = path.resolve(PROMPTS_DIR, 'manifest.json');
+      if (!manifestPath.startsWith(PROMPTS_DIR + path.sep)) return null;
+      if (!fs.existsSync(manifestPath)) return null;
+      const parsed = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as PromptManifest;
+      if (!Array.isArray(parsed.sections)) return null;
+      return parsed;
+    } catch {
+      return null;
+    }
+  }
+
+  app.get('/api/prompts', (_req: Request, res: Response) => {
+    const manifest = loadPromptManifest();
+    if (!manifest) {
+      res.status(404).json({ error: 'Prompt template manifest not found.' });
+      return;
+    }
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(manifest);
+  });
+
+  app.get('/api/prompts/:sectionId/:version', (req: Request, res: Response) => {
+    const sectionId = String(req.params.sectionId || '').trim().toLowerCase();
+    const version = String(req.params.version || '').trim().toLowerCase();
+
+    if (!PROMPT_ID_PATTERN.test(sectionId) || !PROMPT_VERSION_PATTERN.test(version)) {
+      res.status(400).json({ error: 'Invalid prompt section or version identifier.' });
+      return;
+    }
+
+    const manifest = loadPromptManifest();
+    if (!manifest) {
+      res.status(404).json({ error: 'Prompt template manifest not found.' });
+      return;
+    }
+
+    const section = manifest.sections.find((s) => s.id === sectionId);
+    const meta = section?.versions.find((v) => v.version.toLowerCase() === version);
+    if (!section || !meta) {
+      res.status(404).json({ error: 'Prompt template version not found.' });
+      return;
+    }
+
+    const targetPath = path.resolve(PROMPTS_DIR, meta.file);
+    try {
+      const realPromptsRoot = fs.realpathSync(PROMPTS_DIR);
+      const realTarget = fs.realpathSync(targetPath);
+      if (
+        !realTarget.startsWith(realPromptsRoot + path.sep) ||
+        !fs.statSync(realTarget).isFile()
+      ) {
+        res.status(403).json({ error: 'Access denied.' });
+        return;
+      }
+      const content = fs.readFileSync(realTarget, 'utf8');
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({
+        sectionId: section.id,
+        sectionLabel: section.label,
+        version: meta.version,
+        isLatest: section.latestVersion === meta.version,
+        defaultVersion: section.defaultVersion,
+        latestVersion: section.latestVersion,
+        meta,
+        content,
+      });
+    } catch {
+      res.status(404).json({ error: 'Prompt template file missing on disk.' });
+    }
+  });
+
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
