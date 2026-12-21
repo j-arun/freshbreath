@@ -351,12 +351,14 @@ export async function escalateToSuperiorThought(
   token: string,
   params: {
     provider: OutboundProviderId;
-    totpCode: string;
+    totpCode?: string;
     exactPrompt: string;
-    mitmApproved: boolean;
+    mitmApproved?: boolean;
+    directSend?: boolean;
     providerConfig: OutboundProviderEndpointConfig;
     apiKey?: string;
   },
+  signal?: AbortSignal,
 ): Promise<{
   provider: OutboundProviderId;
   adapter: string;
@@ -371,6 +373,7 @@ export async function escalateToSuperiorThought(
 }> {
   const res = await fetch('/api/gateway/escalate', {
     method: 'POST',
+    signal,
     headers: {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${token}`,
@@ -381,6 +384,7 @@ export async function escalateToSuperiorThought(
       clientNowMs: Date.now(),
       exactPrompt: params.exactPrompt,
       mitmApproved: params.mitmApproved,
+      directSend: params.directSend,
       providerConfig: {
         endpointUrl: params.providerConfig.endpointUrl,
         model: params.providerConfig.model,

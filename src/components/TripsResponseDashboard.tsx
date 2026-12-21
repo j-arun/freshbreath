@@ -22,6 +22,7 @@ import {
   MessageCircle,
   Moon,
   Mountain,
+  Navigation,
   PanelRight,
   Pause,
   Phone,
@@ -1032,6 +1033,7 @@ interface TimelineLegCommute {
   durationLabel?: string;
   distanceLabel?: string;
   durationMinutes?: number;
+  distanceKm?: number;
   href: string | null;
 }
 
@@ -1039,6 +1041,7 @@ interface ParsedCommuteMetrics {
   durationLabel?: string;
   distanceLabel?: string;
   durationMinutes?: number;
+  distanceKm?: number;
   combined?: string;
 }
 
@@ -1073,7 +1076,17 @@ function parseCommuteMetrics(text: string): ParsedCommuteMetrics {
   }
 
   const kmMatch = text.match(/(\d+(?:\.\d+)?)\s*(km|m)\b/i);
-  const distanceLabel = kmMatch ? `${kmMatch[1]} ${kmMatch[2].toLowerCase()}` : undefined;
+  let distanceLabel: string | undefined;
+  let distanceKm: number | undefined;
+  if (kmMatch) {
+    const rawVal = Number(kmMatch[1]);
+    const unit = kmMatch[2].toLowerCase();
+    distanceLabel = `${kmMatch[1]} ${unit}`;
+    if (!Number.isNaN(rawVal) && rawVal > 0) {
+      distanceKm = unit === 'km' ? rawVal : rawVal / 1000;
+    }
+  }
+
   const parts: string[] = [];
   if (durationLabel) parts.push(durationLabel);
   if (distanceLabel) parts.push(distanceLabel);
@@ -1082,6 +1095,7 @@ function parseCommuteMetrics(text: string): ParsedCommuteMetrics {
     durationLabel,
     distanceLabel,
     durationMinutes: totalMinutes > 0 ? totalMinutes : undefined,
+    distanceKm,
     combined: parts.length > 0 ? parts.join(' · ') : undefined,
   };
 }
@@ -1092,6 +1106,11 @@ function formatTotalTravelMinutes(mins: number): string {
   const h = Math.floor(mins / 60);
   const m = mins % 60;
   return m > 0 ? `${h} hr ${m} min` : `${h} hr`;
+}
+
+function formatTotalDistanceKm(km: number): string {
+  if (km <= 0) return '';
+  return km >= 10 ? `${Math.round(km)} km` : `${Number(km.toFixed(1))} km`;
 }
 
 function buildDirectionsUrl(
@@ -1132,10 +1151,11 @@ function buildLegCommute(
     return {
       kind: 'next-day',
       label: nextDate.dateLabel,
-      detail: m.durationLabel ? `Return ${m.durationLabel}` : 'Break',
+      detail: m.combined ? `Return ${m.combined}` : 'Break',
       durationLabel: m.durationLabel,
       distanceLabel: m.distanceLabel,
       durationMinutes: m.durationMinutes,
+      distanceKm: m.distanceKm,
       href: null,
     };
   }
@@ -1151,6 +1171,7 @@ function buildLegCommute(
         durationLabel: metrics.durationLabel,
         distanceLabel: metrics.distanceLabel,
         durationMinutes: metrics.durationMinutes,
+        distanceKm: metrics.distanceKm,
         href: buildDirectionsUrl(stop.location, nextStop.location, 'walking', destHint),
       };
     }
@@ -1162,6 +1183,7 @@ function buildLegCommute(
         durationLabel: metrics.durationLabel,
         distanceLabel: metrics.distanceLabel,
         durationMinutes: metrics.durationMinutes,
+        distanceKm: metrics.distanceKm,
         href: buildDirectionsUrl(stop.location, nextStop.location, 'transit', destHint),
       };
     }
@@ -1173,6 +1195,7 @@ function buildLegCommute(
         durationLabel: metrics.durationLabel,
         distanceLabel: metrics.distanceLabel,
         durationMinutes: metrics.durationMinutes,
+        distanceKm: metrics.distanceKm,
         href: buildDirectionsUrl(stop.location, nextStop.location, 'transit', destHint),
       };
     }
@@ -1184,6 +1207,7 @@ function buildLegCommute(
         durationLabel: metrics.durationLabel,
         distanceLabel: metrics.distanceLabel,
         durationMinutes: metrics.durationMinutes,
+        distanceKm: metrics.distanceKm,
         href: buildDirectionsUrl(stop.location, nextStop.location, 'transit', destHint),
       };
     }
@@ -1199,6 +1223,7 @@ function buildLegCommute(
       durationLabel: metrics.durationLabel,
       distanceLabel: metrics.distanceLabel,
       durationMinutes: metrics.durationMinutes,
+      distanceKm: metrics.distanceKm,
       href: buildDirectionsUrl(stop.location, nextStop.location, 'driving', destHint),
     };
   }
@@ -1230,6 +1255,7 @@ function buildLegCommute(
       durationLabel: metrics.durationLabel,
       distanceLabel: metrics.distanceLabel,
       durationMinutes: metrics.durationMinutes,
+      distanceKm: metrics.distanceKm,
       href: buildDirectionsUrl(stop.location, nextStop.location, 'transit', destHint),
     };
   }
@@ -1243,6 +1269,7 @@ function buildLegCommute(
       durationLabel: metrics.durationLabel,
       distanceLabel: metrics.distanceLabel,
       durationMinutes: metrics.durationMinutes,
+      distanceKm: metrics.distanceKm,
       href: buildDirectionsUrl(stop.location, nextStop.location, 'walking', destHint),
     };
   }
@@ -1255,6 +1282,7 @@ function buildLegCommute(
     durationLabel: metrics.durationLabel,
     distanceLabel: metrics.distanceLabel,
     durationMinutes: metrics.durationMinutes,
+    distanceKm: metrics.distanceKm,
     href: buildDirectionsUrl(stop.location, nextStop.location, 'driving', destHint),
   };
 }
@@ -2170,6 +2198,17 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
                   aria-hidden="true"
                 />
                 <span className="line-clamp-2">{stop.watchOut}</span>
+              </div>
+            )}
+            {stop.commuteToNext && (
+              <div className="flex items-start gap-1.5 pt-1 border-t border-dashed border-current/15 font-semibold tabular-nums">
+                <Navigation
+                  className={`w-3.5 h-3.5 shrink-0 mt-0.5 ${
+                    theme.isDark ? 'text-teal-300' : 'text-teal-800'
+                  }`}
+                  aria-hidden="true"
+                />
+                <span className="line-clamp-1">Next leg: {stop.commuteToNext}</span>
               </div>
             )}
           </div>
@@ -3162,24 +3201,25 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
         const timelineStops = filteredStops.length > 0 ? filteredStops : activePlan.stops;
         const hiddenBreakCount = activePlan.stops.length - timelineStops.length;
 
-        // Compute total known transit minutes per calendar day for quick pacing clarity
-        const dayTransitTotals: Array<{ dayLabel: string; minutes: number }> = [];
-        const dayTotalsMap = new Map<string, { dayLabel: string; minutes: number }>();
+        // Compute total known transit minutes & km per calendar day for quick pacing clarity
+        const dayTransitTotals: Array<{ dayLabel: string; minutes: number; km: number }> = [];
+        const dayTotalsMap = new Map<string, { dayLabel: string; minutes: number; km: number }>();
         timelineStops.forEach((stop, idx) => {
           if (idx >= timelineStops.length - 1) return;
           const nextStop = timelineStops[idx + 1];
           const d1 = resolveStopDateInfo(stop.day, tripStartDate, idx);
           const d2 = resolveStopDateInfo(nextStop.day, tripStartDate, idx + 1);
           const leg = buildLegCommute(stop, nextStop, d1, d2, tripDestHint);
-          if (leg && leg.kind !== 'next-day' && leg.durationMinutes) {
+          if (leg && leg.kind !== 'next-day' && (leg.durationMinutes || leg.distanceKm)) {
             const label = d1.dayShort || d1.dateLabel;
-            const prev = dayTotalsMap.get(d1.dayKey) || { dayLabel: label, minutes: 0 };
-            prev.minutes += leg.durationMinutes;
+            const prev = dayTotalsMap.get(d1.dayKey) || { dayLabel: label, minutes: 0, km: 0 };
+            prev.minutes += leg.durationMinutes || 0;
+            prev.km += leg.distanceKm || 0;
             dayTotalsMap.set(d1.dayKey, prev);
           }
         });
         dayTotalsMap.forEach((val) => {
-          if (val.minutes > 0) dayTransitTotals.push(val);
+          if (val.minutes > 0 || val.km > 0) dayTransitTotals.push(val);
         });
 
         const activeHotelName = activeAnchoredCache?.stayName;
@@ -3218,13 +3258,19 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-semibold text-teal-900 tabular-nums pt-0.5">
                       <span className="inline-flex items-center gap-1 text-slate-500 font-medium">
                         <Clock className="w-3 h-3" aria-hidden="true" />
-                        <span>Total travel time:</span>
+                        <span>Daily transit:</span>
                       </span>
-                      {dayTransitTotals.map((dt) => (
-                        <span key={dt.dayLabel}>
-                          {dt.dayLabel}: <span className="text-slate-900">{formatTotalTravelMinutes(dt.minutes)}</span>
-                        </span>
-                      ))}
+                      {dayTransitTotals.map((dt) => {
+                        const parts = [
+                          dt.minutes > 0 ? formatTotalTravelMinutes(dt.minutes) : '',
+                          dt.km > 0 ? formatTotalDistanceKm(dt.km) : '',
+                        ].filter(Boolean);
+                        return (
+                          <span key={dt.dayLabel}>
+                            {dt.dayLabel}: <span className="text-slate-900">{parts.join(' · ')}</span>
+                          </span>
+                        );
+                      })}
                     </div>
                   )}
                 </div>
@@ -3419,9 +3465,9 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
                           </div>
                         </div>
 
-                        {/* Commute Connector Stretch (Mode + exact travel time right on the bar!) */}
+                        {/* Commute Connector Stretch (Mode + exact travel time + km right on the bar!) */}
                         {leg && (
-                          <div className="w-[126px] sm:w-[144px] shrink-0 flex flex-col items-center">
+                          <div className="w-[158px] sm:w-[184px] shrink-0 flex flex-col items-center">
                             <div className="h-[178px] sm:h-[192px] w-full flex flex-col items-center justify-end pb-1.5">
                               {leg.durationMinutes !== undefined && leg.durationMinutes >= 45 && leg.kind !== 'next-day' && (
                                 <span className="text-[10px] font-bold text-amber-800 whitespace-nowrap">
@@ -3440,7 +3486,7 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
                             >
                               {leg.kind === 'next-day' ? (
                                 <span
-                                  className="inline-flex flex-col items-center justify-center px-2.5 py-1 rounded-full bg-white border border-slate-300 shadow-sm text-[9.5px] font-bold text-slate-600 leading-tight whitespace-nowrap"
+                                  className="inline-flex flex-col items-center justify-center px-2.5 py-1 rounded-full bg-white border border-slate-300 shadow-sm text-[9.5px] font-bold text-slate-600 leading-tight whitespace-nowrap tabular-nums"
                                   title={`Next day: ${leg.label}`}
                                 >
                                   <span>{leg.detail || 'Next day'}</span>
@@ -3471,20 +3517,20 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
                                   />
                                   <span>
                                     {leg.label}
-                                    {leg.durationLabel ? ` · ${leg.durationLabel}` : ''}
+                                    {leg.detail ? ` · ${leg.detail}` : ''}
                                   </span>
                                 </a>
                               )}
                             </div>
                             <div className="h-[178px] sm:h-[192px] w-full flex flex-col items-center justify-start pt-1.5">
-                              {leg.kind !== 'next-day' && (leg.distanceLabel || (!leg.durationLabel && leg.detail)) && (
-                                <span className="text-[10.5px] font-semibold text-slate-600 text-center leading-tight px-1 whitespace-nowrap tabular-nums">
-                                  {leg.distanceLabel || leg.detail}
+                              {leg.kind !== 'next-day' && leg.detail && (
+                                <span className="text-[10px] font-medium text-slate-500 text-center leading-tight px-1 whitespace-nowrap">
+                                  Tap pill for Maps
                                 </span>
                               )}
                               {leg.kind !== 'next-day' && !leg.durationLabel && !leg.distanceLabel && (
                                 <span className="text-[10px] text-slate-400 text-center leading-tight px-1 whitespace-nowrap">
-                                  Check Maps time
+                                  Check Maps time &amp; km
                                 </span>
                               )}
                             </div>

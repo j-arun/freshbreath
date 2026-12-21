@@ -627,7 +627,7 @@ async function startServer() {
   });
 
   // Tier 2 Outbound Escalation Gateway (Google's Gemini or Anthropic's Claude)
-  // Requires Man-in-the-Middle prompt approval AND 6-digit Authenticator OTP verification.
+  // Dev Mode uses authenticated directSend (no MITM/OTP popup); Test Mode or explicit MITM sends verify approval & OTP.
   // Strict literal pass-through: sends ONLY exactPrompt with zero hidden profile additions.
   app.post('/api/gateway/escalate', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
     try {
@@ -638,6 +638,7 @@ async function startServer() {
         clientNowMs,
         exactPrompt,
         mitmApproved,
+        directSend,
         providerConfig,
         publicLlamaConfig,
         fableConfig,
@@ -648,12 +649,6 @@ async function startServer() {
         res.status(401).json({ error: 'Authentication required.' });
         return;
       }
-      if (mitmApproved !== true) {
-        res.status(400).json({
-          error: 'Man-in-the-Middle prompt review approval is required before escalating.',
-        });
-        return;
-      }
 
       const filePath = resolveVaultFile(username);
       if (!fs.existsSync(filePath)) {
@@ -661,25 +656,35 @@ async function startServer() {
         return;
       }
 
-      const rawVault = fs.readFileSync(filePath, 'utf8');
-      const record = JSON.parse(rawVault) as StoredVaultRecord;
+      const isDirectSend = directSend === true;
+      if (!isDirectSend) {
+        if (mitmApproved !== true) {
+          res.status(400).json({
+            error: 'Man-in-the-Middle prompt review approval is required before escalating.',
+          });
+          return;
+        }
 
-      if (!record.totp?.enabled || !record.totp?.secret) {
-        res.status(403).json({
-          error: 'Bind an Authenticator app before authorizing any outbound escalation. No data was sent.',
-          needsTotpSetup: true,
-        });
-        return;
-      }
-      if (typeof code !== 'string' || !code.trim()) {
-        res.status(401).json({
-          error: 'Your 6-digit Authenticator code is required to authorize any outbound escalation. No data was sent.',
-        });
-        return;
-      }
-      if (!verifyTotpCode(record.totp.secret, code)) {
-        res.status(401).json({ error: buildTotpMismatchMessage(clientNowMs) });
-        return;
+        const rawVault = fs.readFileSync(filePath, 'utf8');
+        const record = JSON.parse(rawVault) as StoredVaultRecord;
+
+        if (!record.totp?.enabled || !record.totp?.secret) {
+          res.status(403).json({
+            error: 'Bind an Authenticator app before authorizing any outbound escalation. No data was sent.',
+            needsTotpSetup: true,
+          });
+          return;
+        }
+        if (typeof code !== 'string' || !code.trim()) {
+          res.status(401).json({
+            error: 'Your 6-digit Authenticator code is required to authorize any outbound escalation. No data was sent.',
+          });
+          return;
+        }
+        if (!verifyTotpCode(record.totp.secret, code)) {
+          res.status(401).json({ error: buildTotpMismatchMessage(clientNowMs) });
+          return;
+        }
       }
 
       const adapter = resolveOutboundAdapter(provider);

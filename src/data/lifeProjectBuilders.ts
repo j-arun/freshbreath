@@ -198,6 +198,18 @@ const TRIPS_FIELDS: BuilderFieldDef[] = [
     defaultValue: '',
   },
   {
+    key: 'startTime',
+    label: 'Trip Start Time',
+    kind: 'time',
+    defaultValue: '08:00',
+  },
+  {
+    key: 'endTime',
+    label: 'Trip End / Return Time',
+    kind: 'time',
+    defaultValue: '20:00',
+  },
+  {
     key: 'days',
     label: 'Duration (Days)',
     kind: 'number',
@@ -909,6 +921,8 @@ export const LIFE_PROJECT_BUILDERS: Record<
       const origin = getStr(v, 'origin') || 'my origin city';
       const dest = getStr(v, 'destination') || 'my destination';
       const start = formatTripDateWithYear(getStr(v, 'startDate'));
+      const startTime = formatReadableTime(getStr(v, 'startTime'));
+      const endTime = formatReadableTime(getStr(v, 'endTime'));
       const days = getNum(v, 'days', 3);
       const count = getNum(v, 'groupCount', 2);
       const pace = labelFor(TRIPS_FIELDS, 'pace', getStr(v, 'pace')).toLowerCase();
@@ -936,7 +950,10 @@ export const LIFE_PROJECT_BUILDERS: Record<
         year: 'numeric',
       });
       return [
-        `I am planning a ${days}-day trip from ${origin} to ${dest}${start ? ` starting ${start}` : ''} for ${count} ${count === 1 ? 'traveler' : 'travelers'} (real-time check as of ${checkedOn}).`,
+        `I am planning a ${days}-day trip from ${origin} to ${dest}${start ? ` starting ${start}` : ''}${startTime ? ` at ${startTime}` : ''}${endTime ? ` and ending/returning by ${endTime}` : ''} for ${count} ${count === 1 ? 'traveler' : 'travelers'} (real-time check as of ${checkedOn}).`,
+        startTime || endTime
+          ? `Schedule every STOP using exact clock time ranges (never vague Morning/Afternoon/Evening labels) starting from ${startTime || 'my departure time'} on Day 1 and finishing by ${endTime || 'my return time'} on the final day, and include exact travel duration AND distance in km between every consecutive stop.`
+          : 'Schedule every STOP using exact clock time ranges (never vague Morning/Afternoon/Evening labels) and include exact travel duration AND distance in km between every consecutive stop.',
         `Preferred pace is ${pace} with a ${budget} spend tier${nightlyBudget ? ` and target stay budget around ${nightlyBudget}` : ''}.`,
         transitModes.length > 0 ? `Explore these travel modes (pick up to 3 best viable ones for this route & budget): ${transitModes.join(', ')}.` : '',
         stayTypes.length > 0 ? `Compare approximate nightly rates for: ${stayTypes.join(', ')}.` : '',
@@ -1042,12 +1059,12 @@ LINK: <Verified official stay HTTPS URL if known; otherwise omit>
 BOOK_LINKS: <Up to 2 safe HTTPS links as Label|URL separated by ;>
 
 === PLAN: Plan A — <Short Catchy Name> ===
-(Top pick #1: Complete end-to-end timeline from Start Date departure to Return Home. Target 6 to 10 STOP entries. Use real D/M/YYYY calendar dates like 22/6/2026, explicit start–end time slots like 8:00 AM – 10:00 AM, and include the 11th field stating commute mode to the next stop.)
-STOP: <Date e.g. 22/6/2026> | <Time slot e.g. 8:00 AM – 10:00 AM> | <Location / Stop name> | <Duration> | <Weather e.g. Sunny · 28°C / Misty & Cold · 14°C / Light Rain · 19°C> | <What to do in under 16 words> | <Local food to try here> | <Watch out for / tip> | <Optional verified HTTPS image URL or blank> | <Optional verified HTTPS link URL or blank> | <Commute to next stop e.g. Walk · 8 min / Cab · 20 min / End of day>
+(Top pick #1: Complete end-to-end timeline from Start Date & Start Time through Final Return Time. Target 6 to 10 STOP entries. Use real D/M/YYYY calendar dates like 22/6/2026, ALWAYS give exact clock start–end time slots like 8:00 AM – 10:00 AM — NEVER vague labels like "Morning", "Afternoon", or "Evening". The 11th field is MANDATORY on every STOP and MUST include travel mode + duration + distance in km e.g. "Cab · 25 min · 9 km", "Walk · 8 min · 0.6 km", "Cab · 1 hr 15 min · 42 km", or "End of day — Cab · 22 min · 8 km back to hotel".)
+STOP: <Date e.g. 22/6/2026> | <Exact clock range e.g. 8:00 AM – 10:00 AM> | <Location / Stop name> | <Duration> | <Weather e.g. Sunny · 28°C / Misty & Cold · 14°C / Light Rain · 19°C> | <What to do in under 16 words> | <Local food to try here> | <Watch out for / tip> | <Optional verified HTTPS image URL or blank> | <Optional verified HTTPS link URL or blank> | <Commute to next stop: Mode · Duration · km e.g. Cab · 25 min · 9 km / Walk · 8 min · 0.6 km / End of day — Cab · 20 min · 7 km back to stay>
 
 === PLAN: Plan B — <Short Catchy Name> ===
-(Top pick #2: Alternative pace or route from Start Date departure through Return Home. Target 6 to 10 STOP entries. Use real D/M/YYYY dates, start–end time slots, and commute mode to the next stop.)
-STOP: <Date e.g. 22/6/2026> | <Time slot e.g. 8:00 AM – 10:00 AM> | <Location / Stop name> | <Duration> | <Weather> | <What to do> | <Local food to try> | <Watch out for / tip> | <Optional verified HTTPS image URL or blank> | <Optional verified HTTPS link URL or blank> | <Commute to next stop e.g. Walk · 8 min / Cab · 20 min / End of day>
+(Top pick #2: Alternative pace or route from Start Date & Start Time through Final Return Time. Target 6 to 10 STOP entries. NEVER use vague Morning/Afternoon/Evening labels — use exact clock ranges and mandatory Mode · Duration · km in the 11th field.)
+STOP: <Date e.g. 22/6/2026> | <Exact clock range e.g. 8:00 AM – 10:00 AM> | <Location / Stop name> | <Duration> | <Weather> | <What to do> | <Local food to try> | <Watch out for / tip> | <Optional verified HTTPS image URL or blank> | <Optional verified HTTPS link URL or blank> | <Commute to next stop: Mode · Duration · km e.g. Cab · 25 min · 9 km / Walk · 8 min · 0.6 km / End of day — Cab · 20 min · 7 km back to stay>
 
 === EXPLORE ===
 (List 6 to 10 concrete, FUN, destination-signature experiences — NO flat generic blurbs! Directly match every requested explore vibe and comma-separated idea. Include what the destination is genuinely famous for — e.g. offshore floating casino ships / night party cruises / yacht parties where applicable, specific party clubs, beaches/seashores, heritage forts/churches, and adventure/water sports with real venue or activity names. Do NOT include food, restaurants, cafes, or dining spots unless explicitly requested in the user's explore choices.)
@@ -1680,10 +1697,11 @@ LINK: <Official HTTPS URL or omit>
 BOOK_LINKS: <Up to 2 safe HTTPS links as Label|https://... separated by ;>
 
 === PLAN: Plan A — <Short Catchy Name> ===
-STOP: <Date e.g. 22/6/2026> | <Time slot e.g. 8:00 AM – 10:00 AM> | <Location> | <Duration> | <Weather> | <What to do> | <Food to try> | <Watch out> | <Optional HTTPS image> | <Optional HTTPS link> | <Commute to next stop e.g. Walk · 8 min / Cab · 20 min / End of day>
+(Use exact clock ranges like 8:00 AM – 10:00 AM — NEVER vague Morning/Afternoon/Evening labels. Keep the user's trip start and end times. The 11th field is MANDATORY with Mode · Duration · km.)
+STOP: <Date e.g. 22/6/2026> | <Exact clock range e.g. 8:00 AM – 10:00 AM> | <Location> | <Duration> | <Weather> | <What to do> | <Food to try> | <Watch out> | <Optional HTTPS image> | <Optional HTTPS link> | <Commute to next stop: Mode · Duration · km e.g. Cab · 25 min · 9 km / Walk · 8 min · 0.6 km / End of day — Cab · 20 min · 7 km back to stay>
 
 === PLAN: Plan B — <Short Catchy Name> ===
-STOP: <Date e.g. 22/6/2026> | <Time slot e.g. 8:00 AM – 10:00 AM> | <Location> | <Duration> | <Weather> | <What to do> | <Food to try> | <Watch out> | <Optional HTTPS image> | <Optional HTTPS link> | <Commute to next stop e.g. Walk · 8 min / Cab · 20 min / End of day>
+STOP: <Date e.g. 22/6/2026> | <Exact clock range e.g. 8:00 AM – 10:00 AM> | <Location> | <Duration> | <Weather> | <What to do> | <Food to try> | <Watch out> | <Optional HTTPS image> | <Optional HTTPS link> | <Commute to next stop: Mode · Duration · km e.g. Cab · 25 min · 9 km / Walk · 8 min · 0.6 km / End of day — Cab · 20 min · 7 km back to stay>
 
 === EXPLORE ===
 ITEM: <Title> | <Location> | <Category> | <Why not to miss> | <Cost & time> | <Optional HTTPS image> | <Optional HTTPS link>

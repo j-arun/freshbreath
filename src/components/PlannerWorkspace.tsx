@@ -102,6 +102,7 @@ import {
 } from '../types/profile';
 import {
   clearPendingInferenceBlob,
+  escalateToSuperiorThought,
   fetchPendingInferenceBlob,
   reanchorTripStayBackground,
   savePendingInferenceBlob,
@@ -281,6 +282,14 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
   const [reanchorError, setReanchorError] = useState<string | null>(null);
   const reanchoringSeconds = useElapsedSeconds(reanchoringStay !== null);
   const reanchorAbortRef = useRef<AbortController | null>(null);
+  const [directEscalating, setDirectEscalating] = useState<{
+    targetThreadId: string;
+    label: string;
+    providerLabel: string;
+  } | null>(null);
+  const directEscalationSeconds = useElapsedSeconds(directEscalating !== null);
+  const formattedDirectEscalationTime = formatElapsedDuration(directEscalationSeconds);
+  const directEscalationAbortRef = useRef<AbortController | null>(null);
   const moreClarityRef = useRef<HTMLDivElement | null>(null);
   const pendingEscalationMetaRef = useRef<{
     recordKind?: 'main' | 'qa' | 'redraw' | 'stay_anchor';
@@ -427,17 +436,22 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
   const isConsolidatingAny = consolidatingThread !== null;
   const consolidationSeconds = useElapsedSeconds(isConsolidatingAny);
   const formattedConsolidationTime = formatElapsedDuration(consolidationSeconds);
-  const anyThinking = thinking || summarizingThread || generatingEvents || isConsolidatingAny;
+  const anyThinking =
+    thinking || summarizingThread || generatingEvents || isConsolidatingAny || directEscalating !== null;
   const thinkingSeconds = useElapsedSeconds(thinking || summarizingThread || generatingEvents);
   const formattedThinkingTime = formatElapsedDuration(
-    isConsolidatingAny && !(thinking || summarizingThread || generatingEvents)
-      ? consolidationSeconds
-      : thinkingSeconds,
+    directEscalating && !(thinking || summarizingThread || generatingEvents)
+      ? directEscalationSeconds
+      : isConsolidatingAny && !(thinking || summarizingThread || generatingEvents)
+        ? consolidationSeconds
+        : thinkingSeconds,
   );
   const thinkingLabel =
-    isConsolidatingAny && !(thinking || summarizingThread || generatingEvents)
-      ? `Embedding ${consolidatingThread.providerLabel} guidance... (${formattedConsolidationTime})`
-      : `Private LLM thinking... (${formattedThinkingTime})`;
+    directEscalating && !(thinking || summarizingThread || generatingEvents)
+      ? `Running ${directEscalating.providerLabel}... (${formattedDirectEscalationTime})`
+      : isConsolidatingAny && !(thinking || summarizingThread || generatingEvents)
+        ? `Embedding ${consolidatingThread.providerLabel} guidance... (${formattedConsolidationTime})`
+        : `Private LLM thinking... (${formattedThinkingTime})`;
   const [error, setError] = useState<string | null>(null);
 
   // Google Sync (Firebase GoogleAuthProvider in-memory token + GIS fallback + Google Tasks API)
@@ -1097,12 +1111,17 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
       localLlmAbortRef.current.abort();
       localLlmAbortRef.current = null;
     }
+    if (directEscalationAbortRef.current) {
+      directEscalationAbortRef.current.abort();
+      directEscalationAbortRef.current = null;
+    }
     setThinking(false);
     setSummarizingThread(false);
     setGeneratingEvents(false);
     setConsolidatingThread(null);
+    setDirectEscalating(null);
     setPausedNotice(
-      'Private LLM thinking paused. Your draft input is preserved—add or edit details and restart whenever ready.',
+      'Request paused. Your draft input is preserved—add or edit details and retry whenever ready.',
     );
   };
 
@@ -1247,15 +1266,25 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
         ? assignedProviderOverride
         : routeDecision.provider;
     setAssignedProviderOverride(null);
-    setEscalationModalState({
-      goalNote: draftChallenge.title,
-      preparedDraft,
-      suggestedProvider: chosenProvider,
-      suggestedReason:
-        chosenProvider !== routeDecision.provider
-          ? `Manually assigned to ${formatProviderDisplayName(chosenProvider)}. ${preparedDraft.whyEscalate}`
-          : `${routeDecision.reason}. ${preparedDraft.whyEscalate}`,
-    });
+    if (isTestMode) {
+      setEscalationModalState({
+        goalNote: draftChallenge.title,
+        preparedDraft,
+        suggestedProvider: chosenProvider,
+        suggestedReason:
+          chosenProvider !== routeDecision.provider
+            ? `Manually assigned to ${formatProviderDisplayName(chosenProvider)}. ${preparedDraft.whyEscalate}`
+            : `${routeDecision.reason}. ${preparedDraft.whyEscalate}`,
+      });
+    } else {
+      void runDirectBackgroundEscalation({
+        targetThreadId: draftChallenge.id,
+        exactPrompt: promptSnapshot,
+        provider: chosenProvider,
+        label: draftChallenge.title,
+        recordKind: 'main',
+      });
+    }
   };
 
   const handleSelectLifeTemplate = (templateId: LifeProjectTemplateId, _forceFill = false) => {
@@ -1408,6 +1437,122 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
         localLlmAbortRef.current = null;
       }
       setThinking(false);
+    }
+  };
+
+  // Dev Mode direct background escalation (no MITM/OTP popup; always logged in Escalations Audit Log)
+  const runDirectBackgroundEscalation = async (params: {
+    targetThreadId: string;
+    exactPrompt: string;
+    provider: OutboundProviderId;
+    label: string;
+    recordKind?: 'main' | 'qa' | 'redraw';
+    questionNote?: string;
+    targetPlanScope?: TargetPlanScope;
+    basePlanResponseText?: string;
+  }) => {
+    const chosenProvider: OutboundProviderId =
+      params.provider === 'claude' && normalizedOutbound.claude.enabled ? 'claude' : 'gemini';
+    const providerLabel = formatProviderDisplayName(chosenProvider);
+    const providerCfg = normalizedOutbound[chosenProvider];
+
+    if (directEscalationAbortRef.current) {
+      directEscalationAbortRef.current.abort();
+    }
+    const controller = new AbortController();
+    directEscalationAbortRef.current = controller;
+
+    setError(null);
+    setPausedNotice(null);
+    setDirectEscalating({
+      targetThreadId: params.targetThreadId,
+      label: params.label,
+      providerLabel,
+    });
+
+    try {
+      const result = await escalateToSuperiorThought(
+        token,
+        {
+          provider: chosenProvider,
+          directSend: true,
+          exactPrompt: params.exactPrompt,
+          providerConfig: providerCfg,
+          apiKey:
+            chosenProvider === 'gemini'
+              ? undefined
+              : sessionProviderKeys[chosenProvider]?.trim() || undefined,
+        },
+        controller.signal,
+      );
+
+      const finalResponseText =
+        params.recordKind === 'redraw' &&
+        params.targetPlanScope &&
+        params.targetPlanScope !== 'both' &&
+        params.basePlanResponseText
+          ? spliceTargetedPlanUpdate(
+              params.basePlanResponseText,
+              result.text,
+              params.targetPlanScope,
+            )
+          : result.text;
+
+      const auditRecord: EscalationRecord = {
+        id: `esc-${Date.now()}`,
+        provider: result.provider,
+        model: result.model,
+        adapter: result.adapter,
+        literalPrompt: params.exactPrompt,
+        responseText: finalResponseText,
+        groundingLinks: result.groundingLinks,
+        latencyMs: result.latencyMs,
+        inputTokens: result.inputTokens,
+        outputTokens: result.outputTokens,
+        totalTokens: result.totalTokens,
+        tokensEstimated: result.tokensEstimated,
+        ...(params.recordKind ? { recordKind: params.recordKind } : {}),
+        ...(params.questionNote ? { questionNote: params.questionNote } : {}),
+        createdAt: new Date().toISOString(),
+      };
+
+      await onUpdatePayload((prev) => ({
+        ...prev,
+        challenges: prev.challenges.map((c) => {
+          if (c.id !== params.targetThreadId) return c;
+          return {
+            ...c,
+            stage: 'discovering',
+            escalationHistory: [auditRecord, ...c.escalationHistory],
+            updatedAt: new Date().toISOString(),
+          };
+        }),
+        updatedAt: new Date().toISOString(),
+      }));
+
+      setBackgroundReadyTitle(
+        params.recordKind === 'qa'
+          ? `${providerLabel} quick answer added below your plan`
+          : params.recordKind === 'redraw'
+            ? params.targetPlanScope && params.targetPlanScope !== 'both'
+              ? `${providerLabel} refreshed ${formatPlanScopeLabel(params.targetPlanScope)}`
+              : `${providerLabel} refreshed your plan`
+            : `${providerLabel} response ready (logged in Escalations)`,
+      );
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return;
+      setError(
+        err instanceof Error
+          ? err.message
+          : `Could not reach ${providerLabel}. Please try again.`,
+      );
+    } finally {
+      if (directEscalationAbortRef.current === controller) {
+        directEscalationAbortRef.current = null;
+      }
+      setDirectEscalating((prev) =>
+        prev?.targetThreadId === params.targetThreadId ? null : prev,
+      );
     }
   };
 
@@ -2875,10 +3020,16 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                               type="button"
                               disabled={thinking || !commuteBuilderReady}
                               onClick={() => void handleEscalateFromBuilder()}
-                              className="inline-flex items-center gap-2 px-5 py-2.5 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-50 rounded-lg transition-colors cursor-pointer"
+                              className="inline-flex items-center gap-2 px-5 py-2.5 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-50 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
                             >
-                              <ShieldCheck className="w-4 h-4" aria-hidden="true" />
-                              <span>Review in MITM &amp; Escalate</span>
+                              {isTestMode ? (
+                                <ShieldCheck className="w-4 h-4" aria-hidden="true" />
+                              ) : (
+                                <Zap className="w-4 h-4" aria-hidden="true" />
+                              )}
+                              <span>
+                                {isTestMode ? 'Test Escalate (Copy & Paste)' : 'Build & Send Plan'}
+                              </span>
                               <ArrowRight className="w-4 h-4" aria-hidden="true" />
                             </button>
                           ) : (
@@ -3300,6 +3451,43 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                 </div>
                 )}
 
+                {/* Dev Mode Direct Background Request Card (Spinning Hourglass + Live Elapsed Time) */}
+                {directEscalating?.targetThreadId === activeChallenge.id && (
+                  <div
+                    role="status"
+                    aria-live="polite"
+                    className="rounded-2xl bg-gradient-to-br from-teal-50/90 via-white/85 to-amber-50/75 border border-teal-300/80 p-5 shadow-[0_14px_34px_-14px_rgba(15,23,42,0.16),inset_0_1px_0_rgba(255,255,255,0.95)] flex flex-wrap items-center justify-between gap-4 relative overflow-hidden"
+                  >
+                    <div aria-hidden="true" className="fan-card-sweep" />
+                    <div className="relative z-10 flex items-start gap-3.5 min-w-0 flex-1">
+                      <div className="w-10 h-10 rounded-xl bg-teal-100/90 border border-teal-300/85 flex items-center justify-center shrink-0 shadow-sm">
+                        <Hourglass className="w-5 h-5 text-teal-800 animate-spin" aria-hidden="true" />
+                      </div>
+                      <div className="min-w-0 flex flex-col gap-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-sm font-bold text-slate-900">
+                            Sending directly to {directEscalating.providerLabel}...
+                          </span>
+                          <span className="font-mono text-xs font-bold tabular-nums text-teal-900">
+                            {formattedDirectEscalationTime}
+                          </span>
+                        </div>
+                        <p className="text-xs text-slate-600 leading-relaxed">
+                          Running in the background with no approval popup. Your exact prompt and response will be saved inside Escalations automatically.
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handlePauseLocalLlm}
+                      className="relative z-10 inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-amber-950 bg-white/85 hover:bg-amber-100 border border-amber-300/85 rounded-lg cursor-pointer whitespace-nowrap shrink-0"
+                    >
+                      <Pause className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Pause</span>
+                    </button>
+                  </div>
+                )}
+
                 {/* Background Escalation Consolidation Status Card (Spinning Hourglass + Live Elapsed Time) */}
                 {consolidatingThread?.threadId === activeChallenge.id && (
                   <div
@@ -3432,12 +3620,24 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                       'buyer-choice-dig-deep',
                     );
                     const routeDecision = getRecommendedProviderForScenario('shopping');
-                    setEscalationModalState({
-                      goalNote: payload.title,
-                      preparedDraft,
-                      suggestedProvider: routeDecision.provider,
-                      suggestedReason: `Stage 2 Dig Deep availability check for ${payload.variantName} (${payload.area}). ${routeDecision.reason}. ${preparedDraft.whyEscalate}`,
-                    });
+                    if (isTestMode) {
+                      setEscalationModalState({
+                        goalNote: payload.title,
+                        preparedDraft,
+                        suggestedProvider: routeDecision.provider,
+                        suggestedReason: `Stage 2 Dig Deep availability check for ${payload.variantName} (${payload.area}). ${routeDecision.reason}. ${preparedDraft.whyEscalate}`,
+                      });
+                    } else {
+                      pendingEscalationMetaRef.current = null;
+                      void runDirectBackgroundEscalation({
+                        targetThreadId: activeChallenge.id,
+                        exactPrompt: payload.prompt,
+                        provider: routeDecision.provider,
+                        label: payload.title,
+                        recordKind: 'main',
+                        questionNote: payload.title,
+                      });
+                    }
                   };
 
                   return (
@@ -3695,7 +3895,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                         `- ONLY update the specific affected stop(s) inside ${targetLabel}.`,
                         `- Do NOT change ${otherLabel}, Alerts, Transit, Stays, Explore, or Contacts & Links.`,
                         `- Return the updated === PLAN: ${targetLabel} — <Name> === section with all its STOP: lines in the exact pipe-separated format:`,
-                        '  STOP: <Date e.g. 22/6/2026> | <Time slot e.g. 8:00 AM – 10:00 AM> | <Location> | <Duration> | <Weather> | <What to do> | <Food to try> | <Watch out> | <Optional HTTPS image> | <Optional HTTPS link> | <Commute to next stop e.g. Walk · 8 min / Cab · 20 min / End of day>',
+                        '  STOP: <Date e.g. 22/6/2026> | <Exact clock range e.g. 8:00 AM – 10:00 AM (never vague Morning/Afternoon/Evening)> | <Location> | <Duration> | <Weather> | <What to do> | <Food to try> | <Watch out> | <Optional HTTPS image> | <Optional HTTPS link> | <Commute to next stop: Mode · Duration · km e.g. Cab · 25 min · 9 km / Walk · 8 min · 0.6 km / End of day — Cab · 20 min · 7 km back to stay>',
                         '- Include ONLY verified official/trusted HTTPS URLs (no shorteners, http://, or guessed links).',
                       ].join('\n');
                     } else {
@@ -3730,30 +3930,46 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                       targetPlanScope: chosenKind === 'redraw' ? targetScopeForSubmit : undefined,
                       basePlanResponseText: chosenKind === 'redraw' ? priorResponse : undefined,
                     };
+                    const suggestedProvider: OutboundProviderId =
+                      latestPlanRecord.provider === 'gemini' || latestPlanRecord.provider === 'claude'
+                        ? latestPlanRecord.provider
+                        : routed.provider;
+                    const goalLabel =
+                      chosenKind === 'qa'
+                        ? `${activeChallenge.title} · Quick Question`
+                        : `${activeChallenge.title} · Refresh ${
+                            isTripsTemplate ? formatPlanScopeLabel(targetScopeForSubmit) : 'Plan'
+                          }`;
                     setMoreClarityOpen(false);
                     setMoreClarityNote('');
                     setRefreshPlanScope('auto');
-                    setEscalationModalState({
-                      goalNote:
-                        chosenKind === 'qa'
-                          ? `${activeChallenge.title} · Quick Question`
-                          : `${activeChallenge.title} · Refresh ${
-                              isTripsTemplate ? formatPlanScopeLabel(targetScopeForSubmit) : 'Plan'
-                            }`,
-                      preparedDraft,
-                      suggestedProvider:
-                        latestPlanRecord.provider === 'gemini' || latestPlanRecord.provider === 'claude'
-                          ? latestPlanRecord.provider
-                          : routed.provider,
-                      suggestedReason:
-                        chosenKind === 'qa'
-                          ? `Adds a minimizable answer at the bottom without touching your plan.`
-                          : isTripsTemplate && targetScopeForSubmit !== 'both'
-                            ? `Updates ONLY ${formatPlanScopeLabel(targetScopeForSubmit)} — everything else stays untouched.`
-                            : `Refreshes the same ${isTripsTemplate ? 'Trips' : 'structured'} layout with your requested changes.`,
-                      recordKind: chosenKind,
-                      questionNote: chosenKind === 'qa' ? shortQuestion : undefined,
-                    });
+                    if (isTestMode) {
+                      setEscalationModalState({
+                        goalNote: goalLabel,
+                        preparedDraft,
+                        suggestedProvider,
+                        suggestedReason:
+                          chosenKind === 'qa'
+                            ? `Adds a minimizable answer at the bottom without touching your plan.`
+                            : isTripsTemplate && targetScopeForSubmit !== 'both'
+                              ? `Updates ONLY ${formatPlanScopeLabel(targetScopeForSubmit)} — everything else stays untouched.`
+                              : `Refreshes the same ${isTripsTemplate ? 'Trips' : 'structured'} layout with your requested changes.`,
+                        recordKind: chosenKind,
+                        questionNote: chosenKind === 'qa' ? shortQuestion : undefined,
+                      });
+                    } else {
+                      pendingEscalationMetaRef.current = null;
+                      void runDirectBackgroundEscalation({
+                        targetThreadId: activeChallenge.id,
+                        exactPrompt: bundledPrompt,
+                        provider: suggestedProvider,
+                        label: goalLabel,
+                        recordKind: chosenKind,
+                        questionNote: chosenKind === 'qa' ? shortQuestion : undefined,
+                        targetPlanScope: chosenKind === 'redraw' ? targetScopeForSubmit : undefined,
+                        basePlanResponseText: chosenKind === 'redraw' ? priorResponse : undefined,
+                      });
+                    }
                   };
 
                   return (
@@ -3902,10 +4118,16 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                               <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
                               <span>
                                 {moreClarityMode === 'qa'
-                                  ? 'Ask in MITM (Keep Layout)'
+                                  ? isTestMode
+                                    ? 'Ask in Test Mode (Copy & Paste)'
+                                    : 'Ask Question (Keep Layout)'
                                   : isTripsTemplate
-                                    ? `Refresh ${formatPlanScopeLabel(effectiveScope)} in MITM`
-                                    : 'Refresh Plan in MITM'}
+                                    ? isTestMode
+                                      ? `Refresh ${formatPlanScopeLabel(effectiveScope)} (Copy & Paste)`
+                                      : `Refresh ${formatPlanScopeLabel(effectiveScope)}`
+                                    : isTestMode
+                                      ? 'Refresh Plan (Copy & Paste)'
+                                      : 'Refresh Plan'}
                               </span>
                               <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
                             </button>
@@ -3929,10 +4151,14 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                             <ShieldCheck className="w-5 h-5 text-teal-800 shrink-0 mt-0.5" aria-hidden="true" />
                             <div className="flex flex-col gap-1">
                               <h2 className="text-sm font-bold text-slate-900">
-                                Ready for Man-in-the-Middle Review ({routed.label})
+                                {isTestMode
+                                  ? `Ready for Test Copy-Paste (${routed.label})`
+                                  : `Ready to Send to ${routed.label}`}
                               </h2>
                               <p className="text-xs text-slate-600 leading-relaxed">
-                                Your prompt is saved locally and nothing has been sent externally. Review and approve it in MITM to send directly to {routed.label} — results appear instantly as cards, and your Private LLM stays quiet until you ask.
+                                {isTestMode
+                                  ? `Your prompt is saved locally. Copy it out, run it externally, and paste the reply back in Test Mode.`
+                                  : `Your prompt is saved locally and sends directly to ${routed.label} in the background — exact prompt and reply are logged in Escalations.`}
                               </p>
                             </div>
                           </div>
@@ -3942,23 +4168,41 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                           <div className="flex flex-wrap items-center justify-end gap-2.5">
                             <button
                               type="button"
-                              disabled={thinking || !isThreadLive}
+                              disabled={thinking || !isThreadLive || directEscalating !== null}
                               onClick={() => {
-                                const preparedDraft = buildPreparedDraftForPrompt(
-                                  activeChallenge.initialContext,
-                                  'direct-retry',
-                                );
-                                setEscalationModalState({
-                                  goalNote: activeChallenge.title,
-                                  preparedDraft,
-                                  suggestedProvider: routed.provider,
-                                  suggestedReason: `${routed.reason}. ${preparedDraft.whyEscalate}`,
-                                });
+                                if (isTestMode) {
+                                  const preparedDraft = buildPreparedDraftForPrompt(
+                                    activeChallenge.initialContext,
+                                    'direct-retry',
+                                  );
+                                  setEscalationModalState({
+                                    goalNote: activeChallenge.title,
+                                    preparedDraft,
+                                    suggestedProvider: routed.provider,
+                                    suggestedReason: `${routed.reason}. ${preparedDraft.whyEscalate}`,
+                                  });
+                                } else {
+                                  void runDirectBackgroundEscalation({
+                                    targetThreadId: activeChallenge.id,
+                                    exactPrompt: activeChallenge.initialContext,
+                                    provider: routed.provider,
+                                    label: activeChallenge.title,
+                                    recordKind: 'main',
+                                  });
+                                }
                               }}
-                              className="inline-flex items-center gap-2 px-5 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-50 rounded-lg cursor-pointer"
+                              className="inline-flex items-center gap-2 px-5 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-50 rounded-lg cursor-pointer whitespace-nowrap"
                             >
-                              <ShieldCheck className="w-4 h-4" aria-hidden="true" />
-                              <span>Open MITM &amp; Send to {routed.label}</span>
+                              {isTestMode ? (
+                                <ShieldCheck className="w-4 h-4" aria-hidden="true" />
+                              ) : (
+                                <Zap className="w-4 h-4" aria-hidden="true" />
+                              )}
+                              <span>
+                                {isTestMode
+                                  ? `Open Copy-Paste for ${routed.label}`
+                                  : `Send to ${routed.label}`}
+                              </span>
                               <ArrowRight className="w-4 h-4" aria-hidden="true" />
                             </button>
                           </div>
@@ -4125,15 +4369,28 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                           </button>
                           <button
                             type="button"
-                            onClick={() =>
-                              setEscalationModalState({
-                                goalNote: `${activeBubble.question}${
-                                  activeBubble.escalationReason ? `\nReason: ${activeBubble.escalationReason}` : ''
-                                }${bubbleAnswer.trim() ? `\nExtra input: ${bubbleAnswer.trim()}` : ''}`,
-                                suggestedProvider: activeBubble.capabilityAssessment?.suggestedProvider,
-                                suggestedReason: activeBubble.escalationReason,
-                              })
-                            }
+                            onClick={() => {
+                              const goalNote = `${activeBubble.question}${
+                                activeBubble.escalationReason ? `\nReason: ${activeBubble.escalationReason}` : ''
+                              }${bubbleAnswer.trim() ? `\nExtra input: ${bubbleAnswer.trim()}` : ''}`;
+                              const suggestedProvider =
+                                activeBubble.capabilityAssessment?.suggestedProvider || 'gemini';
+                              if (isTestMode) {
+                                setEscalationModalState({
+                                  goalNote,
+                                  suggestedProvider,
+                                  suggestedReason: activeBubble.escalationReason,
+                                });
+                              } else {
+                                void runDirectBackgroundEscalation({
+                                  targetThreadId: activeChallenge.id,
+                                  exactPrompt: goalNote,
+                                  provider: suggestedProvider,
+                                  label: activeBubble.question,
+                                  recordKind: 'main',
+                                });
+                              }
+                            }}
                             className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-amber-700 hover:bg-amber-800 rounded-lg cursor-pointer whitespace-nowrap"
                           >
                             <Zap className="w-3.5 h-3.5" aria-hidden="true" />
@@ -4151,7 +4408,9 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                       <div className="rounded-xl border border-teal-200/80 bg-teal-50/60 px-3.5 py-2.5 flex items-center gap-2 text-xs text-teal-900">
                         <ShieldCheck className="w-4 h-4 text-teal-800 shrink-0" aria-hidden="true" />
                         <span>
-                          Handled locally with your Private LLM. External escalation is triggered only if recommended here and approved by you via OTP.
+                          {isTestMode
+                            ? 'Handled locally with your Private LLM. External escalation uses Test Mode copy-paste review.'
+                            : 'Handled locally with your Private LLM. Escalations run directly in the background and log in Escalations.'}
                         </span>
                       </div>
 
@@ -6297,7 +6556,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
             setEscalationModalState(null);
             setPausedNotice(
               activeChallenge.bubbles.length === 0
-                ? 'Escalation cancelled — nothing was sent externally. Your thread is saved locally and ready whenever you want to reopen MITM review.'
+                ? 'Escalation cancelled — nothing was sent externally. Your thread is saved locally.'
                 : 'Escalation cancelled — nothing was sent externally. You are back on your previous local Focused Path.',
             );
           }}
