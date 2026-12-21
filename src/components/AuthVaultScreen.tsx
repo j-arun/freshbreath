@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Lock, KeyRound, Copy, Check, RefreshCw, ShieldCheck, ArrowRight, BookOpen, FlaskConical } from 'lucide-react';
 import { SetupGuideModal } from './SetupGuide';
-import { DEFAULT_AVATAR_PRESET, ProfileAvatarPicker } from './ProfileAvatarPicker';
+import { DEFAULT_AVATAR_PRESET } from './ProfileAvatarPicker';
 import { EMPTY_INFERRED_PROFILE } from '../utils/inferredProfile';
 import { EMPTY_PROFILE_DRAFT } from '../utils/profileDefaults';
 import { createDefaultOutboundProviders } from '../utils/outboundProviders';
@@ -48,8 +48,6 @@ export const AuthVaultScreen: React.FC<AuthVaultScreenProps> = ({
   const [createStep, setCreateStep] = useState<'credentials' | 'passphrases'>('credentials');
   const [newUsername, setNewUsername] = useState('');
   const [newPassword, setNewPassword] = useState('');
-  const [newAvatarPreset, setNewAvatarPreset] = useState<string>(DEFAULT_AVATAR_PRESET);
-  const [newAvatarDataUrl, setNewAvatarDataUrl] = useState<string | undefined>(undefined);
   const [passphrase1, setPassphrase1] = useState('');
   const [passphrase2, setPassphrase2] = useState('');
   const [savedConfirmed, setSavedConfirmed] = useState(false);
@@ -134,8 +132,7 @@ export const AuthVaultScreen: React.FC<AuthVaultScreenProps> = ({
         version: 1,
         username: cleanUser,
         profileCompleted: true,
-        avatarPreset: newAvatarPreset,
-        avatarDataUrl: newAvatarDataUrl,
+        avatarPreset: DEFAULT_AVATAR_PRESET,
         profile: EMPTY_PROFILE_DRAFT(),
         inferredProfile: EMPTY_INFERRED_PROFILE(),
         inferredWeeklyVersions: [],
@@ -442,30 +439,14 @@ export const AuthVaultScreen: React.FC<AuthVaultScreenProps> = ({
                     <span>Simple Account Setup</span>
                   </div>
                   <h1 className="text-xl font-bold text-slate-900 text-balance">
-                    Pick a username, passphrase &amp; icon
+                    Pick a username &amp; passphrase
                   </h1>
                   <p className="text-sm text-slate-600 mt-1.5 leading-relaxed">
-                    No personal questionnaire required — just create your username, choose a small round icon for the workspace corner, and save your generated passphrase.
+                    No personal questionnaire required — just create your username and save your generated passphrase. You can pick a round corner icon anytime in Settings.
                   </p>
                 </div>
 
                 <div className="flex flex-col gap-3.5">
-                  <div>
-                    <span className="block text-xs font-semibold text-slate-700 mb-1.5">
-                      Small Round Icon (changeable in Settings)
-                    </span>
-                    <ProfileAvatarPicker
-                      compact
-                      avatarPreset={newAvatarPreset}
-                      avatarDataUrl={newAvatarDataUrl}
-                      username={newUsername.trim() || undefined}
-                      onChange={({ avatarPreset, avatarDataUrl }) => {
-                        setNewAvatarPreset(avatarPreset || DEFAULT_AVATAR_PRESET);
-                        setNewAvatarDataUrl(avatarDataUrl);
-                      }}
-                    />
-                  </div>
-
                   <div>
                     <label htmlFor="setup-username" className="block text-xs font-semibold text-slate-700 mb-1.5">
                       Username

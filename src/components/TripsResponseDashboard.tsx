@@ -19,6 +19,7 @@ import {
   MessageCircle,
   Moon,
   Mountain,
+  PanelRight,
   Pause,
   Phone,
   Plane,
@@ -971,10 +972,20 @@ function getTransitVisual(mode: TransitModeKey): {
   }
 }
 
-function getAlertTone(category: string): { dot: string; badge: string } {
+function getAlertTone(category: string): {
+  dot: string;
+  badge: string;
+  card: string;
+  date: string;
+} {
   const lower = category.toLowerCase();
   if (lower.includes('pass') || lower.includes('permit') || lower.includes('prereq')) {
-    return { dot: 'bg-amber-400', badge: 'text-amber-200' };
+    return {
+      dot: 'bg-amber-500',
+      badge: 'text-amber-800',
+      card: 'bg-amber-50/55 border-amber-200/80',
+      date: 'text-amber-800',
+    };
   }
   if (
     lower.includes('safety') ||
@@ -983,9 +994,19 @@ function getAlertTone(category: string): { dot: string; badge: string } {
     lower.includes('closure') ||
     lower.includes('danger')
   ) {
-    return { dot: 'bg-rose-400', badge: 'text-rose-200' };
+    return {
+      dot: 'bg-rose-500',
+      badge: 'text-rose-700',
+      card: 'bg-rose-50/55 border-rose-200/80',
+      date: 'text-rose-700',
+    };
   }
-  return { dot: 'bg-sky-400', badge: 'text-sky-200' };
+  return {
+    dot: 'bg-sky-500',
+    badge: 'text-sky-700',
+    card: 'bg-sky-50/55 border-sky-200/80',
+    date: 'text-sky-700',
+  };
 }
 
 function getStayTierStyle(tier: StayTierKey): {
@@ -1644,108 +1665,28 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
 
   return (
     <div className="flex flex-col gap-6 w-full">
-      {/* Floating Right-Hand Full-Height Alerts & Prerequisites Panel (NOT embedded in main flow; lists ALL items at once) */}
-      {parsed.alerts.length > 0 &&
-        (!openSections.alerts ? (
-          <button
-            type="button"
-            onClick={() => toggleSection('alerts')}
-            aria-expanded={false}
-            className="fixed top-20 right-0 z-40 inline-flex items-center gap-2 pl-3.5 pr-4 py-2.5 rounded-l-2xl bg-slate-900/95 hover:bg-slate-900 backdrop-blur-xl text-white border border-r-0 border-amber-300/40 shadow-[0_14px_34px_-10px_rgba(15,23,42,0.55)] cursor-pointer transition-colors"
-          >
-            <ShieldAlert className="w-4 h-4 text-amber-400 shrink-0" aria-hidden="true" />
-            <span className="text-xs font-semibold whitespace-nowrap">
-              Alerts &amp; Prerequisites ({parsed.alerts.length})
-            </span>
-          </button>
-        ) : (
-          <aside
-            ref={alertsSectionRef}
-            aria-label="Alerts, Precautions and Prerequisites"
-            className="fixed top-4 right-4 bottom-4 z-40 w-[min(420px,calc(100vw-2rem))] rounded-3xl bg-slate-900/95 backdrop-blur-2xl border border-white/15 text-white p-4 sm:p-5 shadow-[0_28px_64px_-20px_rgba(15,23,42,0.72),inset_0_1px_0_rgba(255,255,255,0.12)] flex flex-col gap-3.5"
-          >
-            <div className="flex items-start justify-between gap-3 shrink-0">
-              <div className="flex items-start gap-2.5 min-w-0">
-                <ShieldAlert className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" aria-hidden="true" />
-                <div className="min-w-0">
-                  <h3 className="text-base font-bold text-white leading-snug">
-                    Alerts &amp; Prerequisites
-                  </h3>
-                  <p className="text-xs text-white/65 truncate">
-                    {parsed.alerts.length} item{parsed.alerts.length === 1 ? '' : 's'} flagged
-                  </p>
-                </div>
-              </div>
+      {/* Main Trip Layout + Attached White Right-Side Alerts & Prerequisites Panel */}
+      <div className="flex flex-col lg:flex-row items-start gap-5 w-full">
+        {/* Main Trip Column */}
+        <div className="flex-1 min-w-0 flex flex-col gap-6 w-full">
+          {parsed.alerts.length > 0 && !openSections.alerts && (
+            <div className="flex justify-end">
               <button
                 type="button"
-                aria-label="Close alerts panel"
                 onClick={() => toggleSection('alerts')}
-                className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 border border-white/15 flex items-center justify-center text-white cursor-pointer shrink-0 transition-colors"
+                aria-expanded={false}
+                title="Show Alerts & Prerequisites sidebar"
+                className="inline-flex items-center gap-2 px-3 py-2 rounded-xl bg-white/95 hover:bg-white border border-slate-200/90 text-slate-800 shadow-sm cursor-pointer transition-colors"
               >
-                <X className="w-4 h-4" aria-hidden="true" />
+                <PanelRight className="w-4 h-4 text-slate-700 shrink-0" aria-hidden="true" />
+                <span className="text-xs font-semibold whitespace-nowrap">
+                  Alerts &amp; Prerequisites ({parsed.alerts.length})
+                </span>
               </button>
             </div>
+          )}
 
-            <div className="flex-1 overflow-y-auto pr-1 flex flex-col gap-2.5">
-              {parsed.alerts.map((alert, idx) => {
-                const tone = getAlertTone(alert.category);
-                return (
-                  <article
-                    key={`${alert.title}-${idx}`}
-                    className="w-full rounded-2xl bg-slate-950/80 border border-white/12 px-4 py-3 flex flex-col gap-1.5 shrink-0"
-                  >
-                    <div className="flex items-center justify-between gap-3">
-                      <div className="flex items-center gap-2 min-w-0">
-                        <span
-                          className={`w-2.5 h-2.5 rounded-full shrink-0 ${tone.dot}`}
-                          aria-hidden="true"
-                        />
-                        <span className={`text-xs font-bold truncate ${tone.badge}`}>
-                          {alert.category}
-                        </span>
-                      </div>
-                      {alert.window && (
-                        <span className="text-[11px] font-mono font-semibold tabular-nums text-amber-300 shrink-0">
-                          {alert.window}
-                        </span>
-                      )}
-                    </div>
-
-                    {alert.title && (
-                      <h4 className="text-[12.5px] font-semibold text-white leading-snug">
-                        {alert.title}
-                      </h4>
-                    )}
-                    <p className="text-xs text-white/85 leading-relaxed">
-                      {alert.detail}
-                    </p>
-
-                    {alert.link && (
-                      <a
-                        href={alert.link.href}
-                        target="_blank"
-                        rel="noopener noreferrer nofollow"
-                        className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-teal-300 hover:text-teal-100 underline underline-offset-2 pt-0.5 w-fit"
-                      >
-                        {alert.link.official ? (
-                          <ShieldCheck
-                            className="w-3 h-3 text-emerald-300 shrink-0"
-                            aria-hidden="true"
-                          />
-                        ) : (
-                          <ExternalLink className="w-3 h-3 shrink-0" aria-hidden="true" />
-                        )}
-                        <span className="truncate">{alert.link.label}</span>
-                      </a>
-                    )}
-                  </article>
-                );
-              })}
-            </div>
-          </aside>
-        ))}
-
-      {/* Commute section (Cab / Bus / Train / Flight) — collapsible */}
+          {/* Commute section (Cab / Bus / Train / Flight) — collapsible */}
       {parsed.transit.length > 0 && (() => {
         const safeIdx = Math.min(activeTransitIndex, parsed.transit.length - 1);
         const activeTr = parsed.transit[safeIdx] || parsed.transit[0];
@@ -2318,6 +2259,99 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
           )}
         </section>
       )}
+        </div>
+
+        {/* Attached White Right-Side Alerts & Prerequisites Panel (NO inner scrollbar — full natural page scroll) */}
+        {parsed.alerts.length > 0 && openSections.alerts && (
+          <aside
+            ref={alertsSectionRef}
+            aria-label="Alerts, Precautions and Prerequisites"
+            className="w-full lg:w-[340px] xl:w-[360px] shrink-0 lg:sticky lg:top-14 rounded-3xl bg-white/95 border border-slate-200/90 text-slate-900 p-4 sm:p-5 shadow-[0_18px_40px_-24px_rgba(15,23,42,0.2)] flex flex-col gap-3"
+          >
+            <div className="flex items-start justify-between gap-2.5">
+              <div className="flex items-start gap-2 min-w-0">
+                <ShieldAlert className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" aria-hidden="true" />
+                <div className="min-w-0">
+                  <h3 className="text-sm font-bold text-slate-900 leading-snug">
+                    Alerts &amp; Prerequisites
+                  </h3>
+                  <p className="text-[11px] text-slate-500">
+                    {parsed.alerts.length} item{parsed.alerts.length === 1 ? '' : 's'} flagged
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                aria-label="Hide Alerts & Prerequisites sidebar"
+                title="Hide sidebar"
+                onClick={() => toggleSection('alerts')}
+                className="w-8 h-8 rounded-lg bg-slate-100 hover:bg-slate-200/85 border border-slate-200/80 flex items-center justify-center text-slate-700 cursor-pointer shrink-0 transition-colors"
+              >
+                <PanelRight className="w-4 h-4" aria-hidden="true" />
+              </button>
+            </div>
+
+            <div className="flex flex-col gap-2.5">
+              {parsed.alerts.map((alert, idx) => {
+                const tone = getAlertTone(alert.category);
+                return (
+                  <article
+                    key={`${alert.title}-${idx}`}
+                    className={`w-full rounded-2xl border px-3.5 py-3 flex flex-col gap-1.5 ${tone.card}`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span
+                          className={`w-2.5 h-2.5 rounded-full shrink-0 ${tone.dot}`}
+                          aria-hidden="true"
+                        />
+                        <span className={`text-[11.5px] font-bold truncate ${tone.badge}`}>
+                          {alert.category}
+                        </span>
+                      </div>
+                      {alert.window && (
+                        <span
+                          className={`text-[10.5px] font-mono font-semibold tabular-nums shrink-0 ${tone.date}`}
+                        >
+                          {alert.window}
+                        </span>
+                      )}
+                    </div>
+
+                    {alert.title && (
+                      <h4 className="text-xs font-bold text-slate-900 leading-snug">
+                        {alert.title}
+                      </h4>
+                    )}
+                    <p className="text-[11.5px] text-slate-700 leading-relaxed">
+                      {alert.detail}
+                    </p>
+
+                    {alert.link && (
+                      <a
+                        href={alert.link.href}
+                        target="_blank"
+                        rel="noopener noreferrer nofollow"
+                        className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-teal-800 hover:text-teal-950 underline underline-offset-2 pt-0.5 w-fit"
+                      >
+                        {alert.link.official ? (
+                          <ShieldCheck
+                            className="w-3 h-3 text-emerald-700 shrink-0"
+                            aria-hidden="true"
+                          />
+                        ) : (
+                          <ExternalLink className="w-3 h-3 shrink-0" aria-hidden="true" />
+                        )}
+                        <span className="truncate">{alert.link.label}</span>
+                      </a>
+                    )}
+                  </article>
+                );
+              })}
+            </div>
+          </aside>
+        )}
+      </div>
 
       {/* Stay Detail Modal when user clicks ">" on any Resort/Stay card */}
       {selectedStay && (
