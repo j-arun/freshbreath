@@ -2167,7 +2167,17 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
         </button>
       </div>
 
-      <main className="flex-1 max-w-5xl w-full mx-auto px-4 sm:px-6 pt-12 sm:pt-14 pb-24">
+      <main
+        className={`flex-1 w-full mx-auto pt-12 sm:pt-14 pb-24 ${
+          view === 'challenges' &&
+          !creatingNew &&
+          activeChallenge &&
+          activeChallenge.kind === 'project' &&
+          activeChallenge.escalationHistory.length > 0
+            ? 'max-w-[1480px] px-3 sm:px-5'
+            : 'max-w-5xl px-4 sm:px-6'
+        }`}
+      >
         <div className="flex flex-col gap-6 items-center w-full">
           {/* Main Workspace Area */}
           <section className="w-full flex flex-col gap-5 items-center">
@@ -2822,7 +2832,13 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
             )}
 
             {view === 'challenges' && !creatingNew && activeChallenge && !isActiveThreadLocked && (
-              <div className="flex flex-col gap-5 max-w-4xl w-full">
+              <div
+                className={`flex flex-col gap-5 w-full ${
+                  activeChallenge.kind === 'project' && activeChallenge.escalationHistory.length > 0
+                    ? 'max-w-none'
+                    : 'max-w-4xl mx-auto'
+                }`}
+              >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <button
                     type="button"
@@ -2849,7 +2865,8 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                     Switch Active / Resolved Thread ({payload.challenges.length})
                   </button>
                 </div>
-                {/* Active Thread Header (minimal by default; prompt collapsible) */}
+                {/* Active Thread Header (hidden when merged directly into the PublicResponseCard header) */}
+                {!(activeChallenge.kind === 'project' && activeChallenge.escalationHistory.length > 0) && (
                 <div className="glass-panel rounded-2xl p-5">
                   <div className="flex flex-wrap items-center justify-between gap-4">
                     <div className="min-w-0 flex-1">
@@ -2981,6 +2998,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                     </div>
                   )}
                 </div>
+                )}
 
                 {/* Background Escalation Consolidation Status Card (Spinning Hourglass + Live Elapsed Time) */}
                 {consolidatingThread?.threadId === activeChallenge.id && (
@@ -3027,6 +3045,8 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                         key={escRecord.id}
                         record={escRecord}
                         templateId={activeChallenge.templateId}
+                        threadTitle={activeChallenge.title}
+                        promptText={activeChallenge.initialContext}
                       />
                     ))}
                   </div>

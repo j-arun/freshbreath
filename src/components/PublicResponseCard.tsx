@@ -719,14 +719,20 @@ const TiltCard3D: React.FC<TiltCard3DProps> = ({
 interface PublicResponseCardProps {
   record: EscalationRecord;
   templateId?: LifeProjectTemplateId;
+  threadTitle?: string;
+  promptText?: string;
 }
 
 export const PublicResponseCard: React.FC<PublicResponseCardProps> = ({
   record,
   templateId,
+  threadTitle,
+  promptText,
 }) => {
   const [viewMode, setViewMode] = useState<'cards' | 'raw'>('cards');
-  const [copied, setCopied] = useState(false);
+  const [copiedPrompt, setCopiedPrompt] = useState(false);
+  const [copiedResponse, setCopiedResponse] = useState(false);
+  const [showPrompt, setShowPrompt] = useState(false);
 
   const hasTripsMarkers = useMemo(
     () =>
@@ -741,8 +747,9 @@ export const PublicResponseCard: React.FC<PublicResponseCardProps> = ({
   const providerName = formatProviderDisplayName(record.provider);
   const isClaude = record.provider === 'claude';
   const briefTitle = getScenarioBriefTitle(providerName, templateId, isClaude);
+  const displayTitle = threadTitle ? `${briefTitle} · ${threadTitle}` : briefTitle;
   const briefSubtitle = useTripsDashboard
-    ? 'Transit · 3 budget stays · 2 timeline plans · Explore · Floating alerts'
+    ? `${providerName} real-time intelligence · Transit · 3 budget stays · 2 timeline plans · Explore`
     : isClaude
       ? parsed.cards.length > 0
         ? `Deep analytical breakdown · ${parsed.cards.length} section${parsed.cards.length === 1 ? '' : 's'}`
@@ -751,21 +758,45 @@ export const PublicResponseCard: React.FC<PublicResponseCardProps> = ({
         ? `Real-time intelligence · ${parsed.cards.length} option${parsed.cards.length === 1 ? '' : 's'}`
         : 'Real-time intelligence';
 
-  const handleCopy = async () => {
+  const activePromptText = promptText?.trim() || record.responseText;
+
+  const handleCopyPrompt = async () => {
+    try {
+      await navigator.clipboard.writeText(activePromptText);
+      setCopiedPrompt(true);
+      setTimeout(() => setCopiedPrompt(false), 1800);
+    } catch {
+      // Ignore clipboard restrictions
+    }
+  };
+
+  const handleCopyResponse = async () => {
     try {
       await navigator.clipboard.writeText(record.responseText);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1800);
+      setCopiedResponse(true);
+      setTimeout(() => setCopiedResponse(false), 1800);
     } catch {
       // Ignore clipboard restrictions
     }
   };
 
   return (
-    <div className="glass-panel rounded-3xl p-5 sm:p-6 flex flex-col gap-5 border-white/90 shadow-[0_24px_55px_-28px_rgba(15,23,42,0.28),0_6px_18px_-8px_rgba(15,23,42,0.10),inset_0_1px_0_rgba(255,255,255,0.92)]">
-      {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3 pb-3.5 border-b border-slate-200/60">
-        <div className="flex items-center gap-3">
+    <div
+      className={
+        useTripsDashboard
+          ? 'bg-transparent p-0 flex flex-col gap-6'
+          : 'glass-panel rounded-3xl p-5 sm:p-6 flex flex-col gap-5 border-white/90 shadow-[0_24px_55px_-28px_rgba(15,23,42,0.28),0_6px_18px_-8px_rgba(15,23,42,0.10),inset_0_1px_0_rgba(255,255,255,0.92)]'
+      }
+    >
+      {/* Header (floats cleanly with soft frosted glass when on transparent Trips canvas) */}
+      <div
+        className={`flex flex-wrap items-center justify-between gap-3 ${
+          useTripsDashboard
+            ? 'rounded-2xl bg-white/48 backdrop-blur-xl border border-white/75 px-4 sm:px-5 py-3.5 shadow-[0_14px_34px_-22px_rgba(15,23,42,0.22)]'
+            : 'pb-3.5 border-b border-slate-200/60'
+        }`}
+      >
+        <div className="flex items-center gap-3 min-w-0">
           <div
             className={`w-10 h-10 rounded-2xl flex items-center justify-center border shrink-0 shadow-[0_10px_20px_-8px_rgba(15,23,42,0.25),inset_0_1px_0_rgba(255,255,255,0.85)] ${
               isClaude
@@ -779,18 +810,48 @@ export const PublicResponseCard: React.FC<PublicResponseCardProps> = ({
               <Zap className="w-4.5 h-4.5" aria-hidden="true" />
             )}
           </div>
-          <div>
+          <div className="min-w-0">
             <div className="flex flex-wrap items-baseline gap-2">
-              <h2 className="text-base font-bold text-slate-900 tracking-tight">{briefTitle}</h2>
-              <span className="text-[11px] font-mono text-slate-500">
+              <h2 className="text-base sm:text-lg font-bold text-slate-900 tracking-tight truncate">
+                {displayTitle}
+              </h2>
+              <span className="text-[11px] font-mono text-slate-500 whitespace-nowrap">
                 {new Date(record.createdAt).toLocaleString()}
               </span>
             </div>
-            <p className="text-[11px] font-medium text-slate-600">{briefSubtitle}</p>
+            <p className="text-[11.5px] font-medium text-slate-600">{briefSubtitle}</p>
           </div>
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {promptText?.trim() && (
+            <button
+              type="button"
+              aria-expanded={showPrompt}
+              onClick={() => setShowPrompt((prev) => !prev)}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white/75 hover:bg-white border border-slate-200/80 text-[11px] font-semibold text-slate-700 cursor-pointer transition-colors whitespace-nowrap"
+            >
+              <FileText className="w-3 h-3" aria-hidden="true" />
+              <span>{showPrompt ? 'Hide prompt' : 'View prompt'}</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => void handleCopyPrompt()}
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white/75 hover:bg-white border border-slate-200/80 text-[11px] font-semibold text-slate-700 cursor-pointer transition-colors whitespace-nowrap"
+          >
+            {copiedPrompt ? (
+              <>
+                <Check className="w-3 h-3 text-teal-700" aria-hidden="true" />
+                <span>Prompt copied</span>
+              </>
+            ) : (
+              <>
+                <Copy className="w-3 h-3" aria-hidden="true" />
+                <span>Copy prompt</span>
+              </>
+            )}
+          </button>
           <div className="inline-flex rounded-xl bg-white/65 border border-white/90 p-0.5 shadow-[inset_0_1px_2px_rgba(15,23,42,0.06)]">
             <button
               type="button"
@@ -819,25 +880,35 @@ export const PublicResponseCard: React.FC<PublicResponseCardProps> = ({
               <span>Raw</span>
             </button>
           </div>
-          <button
-            type="button"
-            onClick={() => void handleCopy()}
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-gradient-to-b from-white to-slate-50/90 hover:to-white border border-slate-200/80 border-b-slate-300/80 text-[11px] font-semibold text-slate-700 shadow-[0_2px_6px_-2px_rgba(15,23,42,0.12),inset_0_1px_0_rgba(255,255,255,0.95)] cursor-pointer transition-all"
-          >
-            {copied ? (
-              <>
-                <Check className="w-3 h-3 text-teal-700" aria-hidden="true" />
-                <span>Copied</span>
-              </>
-            ) : (
-              <>
-                <Copy className="w-3 h-3" aria-hidden="true" />
-                <span>Copy</span>
-              </>
-            )}
-          </button>
+          {viewMode === 'raw' && (
+            <button
+              type="button"
+              onClick={() => void handleCopyResponse()}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white/75 hover:bg-white border border-slate-200/80 text-[11px] font-semibold text-slate-700 cursor-pointer transition-colors whitespace-nowrap"
+            >
+              {copiedResponse ? (
+                <>
+                  <Check className="w-3 h-3 text-teal-700" aria-hidden="true" />
+                  <span>Response copied</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="w-3 h-3" aria-hidden="true" />
+                  <span>Copy response</span>
+                </>
+              )}
+            </button>
+          )}
         </div>
       </div>
+
+      {showPrompt && promptText?.trim() && (
+        <div className="rounded-2xl bg-white/78 backdrop-blur-xl border border-white/90 p-4">
+          <pre className="text-[11.5px] font-mono text-slate-800 whitespace-pre-wrap leading-relaxed max-h-60 overflow-y-auto">
+            {promptText}
+          </pre>
+        </div>
+      )}
 
       {/* Quick-Read Card Dashboard OR Dedicated Trips Blueprint OR Raw Text */}
       {viewMode === 'cards' ? (

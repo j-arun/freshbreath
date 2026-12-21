@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeftRight,
@@ -13,6 +13,7 @@ import {
   CloudSun,
   Compass,
   ExternalLink,
+  GripHorizontal,
   MapPin,
   MessageCircle,
   Moon,
@@ -954,9 +955,58 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
     [record.responseText, record.groundingLinks],
   );
 
-  // Floating right-hand Alerts pane — defaults to OPEN/VISIBLE
+  // Floating right-hand Alerts pane — defaults to OPEN/VISIBLE & DRAGGABLE
   const [showAlerts, setShowAlerts] = useState(true);
   const [alertIndex, setAlertIndex] = useState(0);
+  const alertPaneRef = useRef<HTMLElement>(null);
+  const [alertPos, setAlertPos] = useState<{ x: number; y: number } | null>(null);
+  const dragStateRef = useRef<{
+    pointerId: number;
+    offsetX: number;
+    offsetY: number;
+  } | null>(null);
+
+  useEffect(() => {
+    const handleMove = (e: PointerEvent) => {
+      const drag = dragStateRef.current;
+      const pane = alertPaneRef.current;
+      if (!drag || drag.pointerId !== e.pointerId || !pane) return;
+      const rect = pane.getBoundingClientRect();
+      const maxX = Math.max(8, window.innerWidth - rect.width - 8);
+      const maxY = Math.max(8, window.innerHeight - rect.height - 8);
+      const nextX = Math.min(Math.max(8, e.clientX - drag.offsetX), maxX);
+      const nextY = Math.min(Math.max(8, e.clientY - drag.offsetY), maxY);
+      setAlertPos({ x: nextX, y: nextY });
+    };
+    const handleUp = (e: PointerEvent) => {
+      if (dragStateRef.current?.pointerId === e.pointerId) {
+        dragStateRef.current = null;
+      }
+    };
+    window.addEventListener('pointermove', handleMove);
+    window.addEventListener('pointerup', handleUp);
+    window.addEventListener('pointercancel', handleUp);
+    return () => {
+      window.removeEventListener('pointermove', handleMove);
+      window.removeEventListener('pointerup', handleUp);
+      window.removeEventListener('pointercancel', handleUp);
+    };
+  }, []);
+
+  const handleAlertDragStart = (e: React.PointerEvent<HTMLDivElement>) => {
+    if ((e.target as HTMLElement).closest('button, a')) return;
+    const pane = alertPaneRef.current;
+    if (!pane) return;
+    const rect = pane.getBoundingClientRect();
+    dragStateRef.current = {
+      pointerId: e.pointerId,
+      offsetX: e.clientX - rect.left,
+      offsetY: e.clientY - rect.top,
+    };
+    if (!alertPos) {
+      setAlertPos({ x: rect.left, y: rect.top });
+    }
+  };
 
   // Flipped state per transit card (false = From → To, true = To → From)
   const [flippedTransit, setFlippedTransit] = useState<Record<string, boolean>>({});
@@ -1367,20 +1417,33 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
         </button>
       ) : (
         <aside
+          ref={alertPaneRef}
           aria-label="Alerts, Precautions and Prerequisites"
-          className="fixed top-20 right-4 z-40 w-[min(360px,calc(100vw-2rem))] max-h-[calc(100vh-7rem)] overflow-y-auto rounded-3xl bg-slate-900/90 backdrop-blur-2xl border border-white/18 text-white p-4 sm:p-5 shadow-[0_28px_64px_-20px_rgba(15,23,42,0.62),inset_0_1px_0_rgba(255,255,255,0.16)] flex flex-col gap-3.5"
+          style={
+            alertPos
+              ? { left: `${alertPos.x}px`, top: `${alertPos.y}px` }
+              : { right: '16px', top: '80px' }
+          }
+          className="fixed z-40 w-[min(360px,calc(100vw-2rem))] max-h-[calc(100vh-7rem)] overflow-y-auto rounded-3xl bg-slate-900/90 backdrop-blur-2xl border border-white/18 text-white p-4 sm:p-5 shadow-[0_28px_64px_-20px_rgba(15,23,42,0.62),inset_0_1px_0_rgba(255,255,255,0.16)] flex flex-col gap-3.5"
         >
-          <div className="flex items-start justify-between gap-2.5">
+          <div
+            onPointerDown={handleAlertDragStart}
+            title="Drag to move anywhere on screen"
+            className="flex items-start justify-between gap-2.5 cursor-grab active:cursor-grabbing select-none touch-none"
+          >
             <div className="flex items-start gap-2">
-              <ShieldAlert className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" aria-hidden="true" />
+              <div className="flex flex-col items-center gap-0.5 pt-0.5 shrink-0">
+                <GripHorizontal className="w-3.5 h-3.5 text-white/45" aria-hidden="true" />
+                <ShieldAlert className="w-4 h-4 text-amber-400" aria-hidden="true" />
+              </div>
               <div>
                 <h3 className="text-sm font-bold text-white leading-snug">
                   Alerts &amp; Prerequisites
                 </h3>
                 <p className="text-[11px] text-white/65 mt-0.5">
                   {parsed.alerts.length > 0
-                    ? `${parsed.alerts.length} flagged · check locally before travel`
-                    : 'Verify weather, conditions & passes before travel'}
+                    ? `${parsed.alerts.length} flagged · drag to move`
+                    : 'Drag to move · verify passes before travel'}
                 </p>
               </div>
             </div>
