@@ -238,3 +238,27 @@ export function evaluateUrlTrust(rawUrl: string): UrlTrustResult {
     hostname: displayHost,
   };
 }
+
+/**
+ * Produces a safe `tel:` href only when the input contains a realistic public phone number
+ * (7 to 15 digits, optional leading +). Rejects arbitrary schemes or injection strings.
+ */
+export function sanitizePhoneHref(raw: string): string | null {
+  const digits = raw.replace(/[^\d+]/g, '');
+  const normalized = digits.startsWith('+')
+    ? `+${digits.slice(1).replace(/\+/g, '')}`
+    : digits.replace(/\+/g, '');
+  const digitCount = normalized.replace(/\D/g, '').length;
+  if (digitCount < 7 || digitCount > 15) return null;
+  return `tel:${normalized}`;
+}
+
+/**
+ * Produces a safe `https://wa.me/` link from a public phone/WhatsApp number.
+ */
+export function sanitizeWhatsAppHref(raw: string): string | null {
+  const onlyDigits = raw.replace(/\D/g, '');
+  if (onlyDigits.length < 10 || onlyDigits.length > 15) return null;
+  return `https://wa.me/${onlyDigits}`;
+}
+

@@ -24,6 +24,7 @@ import {
 import { EscalationRecord, LifeProjectTemplateId } from '../types/planner';
 import { formatProviderDisplayName } from '../utils/outboundProviders';
 import { evaluateUrlTrust } from '../utils/urlTrust';
+import { TripsResponseDashboard } from './TripsResponseDashboard';
 
 interface QuickMetric {
   label: string;
@@ -727,17 +728,28 @@ export const PublicResponseCard: React.FC<PublicResponseCardProps> = ({
   const [viewMode, setViewMode] = useState<'cards' | 'raw'>('cards');
   const [copied, setCopied] = useState(false);
 
+  const hasTripsMarkers = useMemo(
+    () =>
+      /^===\s*(?:ALERTS|STAY:|PLAN:|EXPLORE|CONTACTS\s*&\s*LINKS)/im.test(
+        record.responseText,
+      ),
+    [record.responseText],
+  );
+  const useTripsDashboard = templateId === 'trips' && hasTripsMarkers;
+
   const parsed = useMemo(() => parseQuickReadResponse(record.responseText), [record.responseText]);
   const providerName = formatProviderDisplayName(record.provider);
   const isClaude = record.provider === 'claude';
   const briefTitle = getScenarioBriefTitle(providerName, templateId, isClaude);
-  const briefSubtitle = isClaude
-    ? parsed.cards.length > 0
-      ? `Deep analytical breakdown · ${parsed.cards.length} section${parsed.cards.length === 1 ? '' : 's'}`
-      : 'Deep analytical breakdown'
-    : parsed.cards.length > 0
-      ? `Real-time intelligence · ${parsed.cards.length} option${parsed.cards.length === 1 ? '' : 's'}`
-      : 'Real-time intelligence';
+  const briefSubtitle = useTripsDashboard
+    ? 'Alerts · 3 budget stays · 2 timeline plans · Explore · Safe links'
+    : isClaude
+      ? parsed.cards.length > 0
+        ? `Deep analytical breakdown · ${parsed.cards.length} section${parsed.cards.length === 1 ? '' : 's'}`
+        : 'Deep analytical breakdown'
+      : parsed.cards.length > 0
+        ? `Real-time intelligence · ${parsed.cards.length} option${parsed.cards.length === 1 ? '' : 's'}`
+        : 'Real-time intelligence';
 
   const handleCopy = async () => {
     try {
@@ -827,8 +839,11 @@ export const PublicResponseCard: React.FC<PublicResponseCardProps> = ({
         </div>
       </div>
 
-      {/* Quick-Read Card Dashboard OR Raw Text */}
+      {/* Quick-Read Card Dashboard OR Dedicated Trips Blueprint OR Raw Text */}
       {viewMode === 'cards' ? (
+        useTripsDashboard ? (
+          <TripsResponseDashboard record={record} />
+        ) : (
         <div className="flex flex-col gap-4">
           {/* At-a-Glance Elevated Hero Stage */}
           {(parsed.takeaway || parsed.highlights.length > 0) && (
@@ -1027,6 +1042,7 @@ export const PublicResponseCard: React.FC<PublicResponseCardProps> = ({
             </div>
           )}
         </div>
+        )
       ) : (
         <pre className="rounded-xl bg-white/70 border border-white/85 p-4 text-xs font-mono text-slate-800 whitespace-pre-wrap leading-relaxed max-h-[420px] overflow-y-auto">
           {record.responseText}

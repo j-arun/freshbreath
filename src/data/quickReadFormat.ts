@@ -37,7 +37,11 @@ URL SAFETY (STRICT):
 export function appendQuickReadFormat(basePrompt: string): string {
   const trimmed = basePrompt.trim();
   if (!trimmed) return QUICK_READ_RESPONSE_FORMAT;
-  if (trimmed.includes('=== SUMMARY ===') && trimmed.includes('=== CARD:')) {
+  if (
+    (trimmed.includes('=== SUMMARY ===') && trimmed.includes('=== CARD:')) ||
+    (trimmed.includes('=== ALERTS ===') &&
+      (trimmed.includes('=== STAY:') || trimmed.includes('=== PLAN:')))
+  ) {
     return trimmed;
   }
   return `${trimmed}\n\n${QUICK_READ_RESPONSE_FORMAT}`;

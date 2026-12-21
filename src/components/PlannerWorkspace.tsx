@@ -277,6 +277,9 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
   const [newKind, setNewKind] = useState<ChallengeKind>('project');
   const [newTemplateId, setNewTemplateId] = useState<LifeProjectTemplateId>('custom');
   const [commuteBuilderReady, setCommuteBuilderReady] = useState(false);
+  const [assignedProviderOverride, setAssignedProviderOverride] = useState<
+    OutboundProviderId | null
+  >(null);
 
   const handleCommuteBuilderSync = useCallback(
     ({ title, prompt, isReady }: { title: string; prompt: string; isReady: boolean }) => {
@@ -1209,11 +1212,19 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
     const routeDecision = getRecommendedProviderForScenario(
       newKind === 'project' ? newTemplateId : undefined,
     );
+    const chosenProvider =
+      newKind === 'project' && assignedProviderOverride
+        ? assignedProviderOverride
+        : routeDecision.provider;
+    setAssignedProviderOverride(null);
     setEscalationModalState({
       goalNote: draftChallenge.title,
       preparedDraft,
-      suggestedProvider: routeDecision.provider,
-      suggestedReason: `${routeDecision.reason}. ${preparedDraft.whyEscalate}`,
+      suggestedProvider: chosenProvider,
+      suggestedReason:
+        chosenProvider !== routeDecision.provider
+          ? `Manually assigned to ${formatProviderDisplayName(chosenProvider)}. ${preparedDraft.whyEscalate}`
+          : `${routeDecision.reason}. ${preparedDraft.whyEscalate}`,
     });
   };
 
@@ -1255,6 +1266,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
     if (!tmpl) return;
 
     setCommuteBuilderReady(false);
+    setAssignedProviderOverride(null);
     setNewTitle(tmpl.suggestedTitle);
     setNewContext('');
   };
@@ -2425,32 +2437,37 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
 
                       {newKind === 'project' && (() => {
                         const routed = getRecommendedProviderForScenario(newTemplateId);
-                        const isClaude = routed.provider === 'claude';
+                        const activeProvider: OutboundProviderId =
+                          assignedProviderOverride ?? routed.provider;
+                        const isClaude = activeProvider === 'claude';
+                        const activeLabel = isClaude ? 'Claude' : 'Gemini';
+                        const nextLabel = isClaude ? 'Gemini' : 'Claude';
                         return (
-                          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-white/55 border border-white/75 px-3 py-2 text-[11px]">
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <span className="font-semibold text-teal-900">1. Controls</span>
-                              <span className="text-slate-400">→</span>
-                              <span className="font-semibold text-teal-900">2. Narrative &amp; Template</span>
-                              <span className="text-slate-400">→</span>
-                              <span className="font-medium text-slate-600">3. MITM → {routed.label}</span>
-                              <span className="text-slate-400">→</span>
-                              <span className="font-medium text-slate-600">4. Cards (Private LLM on demand)</span>
-                            </div>
-                            <span
-                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-semibold border ${
+                          <div className="flex items-center justify-end">
+                            <button
+                              type="button"
+                              disabled={thinking}
+                              title={`Click to switch to ${nextLabel}`}
+                              aria-label={`Assigned to ${activeLabel}. Click to switch to ${nextLabel}.`}
+                              onClick={() =>
+                                setAssignedProviderOverride(isClaude ? 'gemini' : 'claude')
+                              }
+                              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors cursor-pointer disabled:opacity-50 ${
                                 isClaude
-                                  ? 'bg-indigo-50/90 border-indigo-200 text-indigo-800'
-                                  : 'bg-teal-50/90 border-teal-200 text-teal-800'
+                                  ? 'bg-indigo-50/95 border-indigo-200 text-indigo-900 hover:bg-indigo-100/90'
+                                  : 'bg-teal-50/95 border-teal-200 text-teal-900 hover:bg-teal-100/90'
                               }`}
                             >
                               {isClaude ? (
-                                <Brain className="w-3 h-3" aria-hidden="true" />
+                                <Brain className="w-3.5 h-3.5" aria-hidden="true" />
                               ) : (
-                                <Zap className="w-3 h-3" aria-hidden="true" />
+                                <Zap className="w-3.5 h-3.5" aria-hidden="true" />
                               )}
-                              <span>Assigned: {routed.label}</span>
-                            </span>
+                              <span>Assigned: {activeLabel}</span>
+                              <span className="text-[10px] font-medium opacity-70">
+                                · switch to {nextLabel}
+                              </span>
+                            </button>
                           </div>
                         );
                       })()}
