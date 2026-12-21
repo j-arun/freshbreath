@@ -361,7 +361,7 @@ export function buildZeroPiiStayAnchorPrompt(input: ZeroPiiStayAnchorInput): str
     '',
     'STRICT INTELLIGENCE RULES:',
     '- Cluster stops geographically around this hotel so each day flows naturally with minimal back-and-forth transit.',
-    '- Respect the trip start time on Day 1 and end/return time on the final day. ALWAYS use exact clock start–end time slots like `8:00 AM – 10:00 AM` — NEVER vague labels like "Morning", "Afternoon", "Evening", or "Night".',
+    '- Preserve the arrival clock-start (no sightseeing before reaching the destination; night arrival = check-in/dinner only) and treat the final End Date as a complete full day AND night before overnight return to reach home the next morning. ALWAYS use exact clock start–end time slots like `8:00 AM – 10:00 AM` — NEVER vague labels like "Morning", "Afternoon", "Evening", or "Night".',
     '- Include realistic departure time FROM this hotel (note commute in Stop 1 Watch Out or What to do) and avoid wasting long midday round-trips back to the hotel if it is far from the sights (explicitly mention when an afternoon rest break IS convenient if central).',
     '- Schedule remote hills, ghats, waterfalls, beaches, or poorly lit stretches in safe daylight hours and set clear evening return-to-hotel cutoffs.',
     '- Explicitly tell the traveler whether night travel back to this hotel is safe (lighting, cab/auto availability, traffic) and name nearby nightlife, late cafes, live music, sunset walks, or calm resort evening spots close to THIS hotel.',

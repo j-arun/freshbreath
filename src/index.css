@@ -253,6 +253,44 @@
     animation: fbCardFloat 6.5s ease-in-out infinite;
   }
 
+  .fb-thumb-up {
+    transform-origin: 35% 85%;
+    animation: fbThumbUp 2.2s ease-in-out infinite;
+  }
+
+  .fb-thumb-down {
+    transform-origin: 35% 15%;
+    animation: fbThumbDown 2.5s ease-in-out infinite;
+  }
+
+  .fb-sparkle-glitter {
+    transform-origin: center;
+    animation: fbSparkleGlitter 1.9s ease-in-out infinite;
+  }
+
+  .fb-glitter-box {
+    position: relative;
+    overflow: hidden;
+    background: linear-gradient(125deg, #fffbeb 0%, #fef3c7 48%, #ffedd5 100%);
+    border-color: rgba(245, 158, 11, 0.55);
+  }
+
+  .fb-glitter-box::after {
+    content: "";
+    position: absolute;
+    inset: -20%;
+    pointer-events: none;
+    background: linear-gradient(
+      115deg,
+      transparent 30%,
+      rgba(255, 255, 255, 0.72) 48%,
+      rgba(253, 224, 71, 0.36) 54%,
+      transparent 70%
+    );
+    transform: translate3d(-120%, 0, 0);
+    animation: fbGlitterSweep 3.4s ease-in-out infinite;
+  }
+
   [data-app-mode='test'] .glass-header {
     background-color: rgba(255, 255, 255, 0.85);
     border-bottom-color: rgba(226, 232, 240, 0.9);
@@ -339,6 +377,57 @@
   }
 }
 
+@keyframes fbThumbUp {
+  0%, 60%, 100% {
+    transform: translateY(0) rotate(0deg) scale(1);
+  }
+  20% {
+    transform: translateY(-2.5px) rotate(-10deg) scale(1.1);
+  }
+  40% {
+    transform: translateY(-0.5px) rotate(4deg) scale(1.03);
+  }
+}
+
+@keyframes fbThumbDown {
+  0%, 60%, 100% {
+    transform: translateY(0) rotate(0deg) scale(1);
+  }
+  20% {
+    transform: translateY(2.5px) rotate(8deg) scale(1.08);
+  }
+  40% {
+    transform: translateY(0.5px) rotate(-3deg) scale(1.02);
+  }
+}
+
+@keyframes fbSparkleGlitter {
+  0%, 100% {
+    transform: scale(0.92) rotate(0deg);
+    opacity: 0.8;
+    filter: drop-shadow(0 0 0 rgba(245, 158, 11, 0));
+  }
+  35% {
+    transform: scale(1.18) rotate(12deg);
+    opacity: 1;
+    filter: drop-shadow(0 0 5px rgba(245, 158, 11, 0.72));
+  }
+  65% {
+    transform: scale(1.04) rotate(-8deg);
+    opacity: 0.92;
+    filter: drop-shadow(0 0 3px rgba(251, 191, 36, 0.55));
+  }
+}
+
+@keyframes fbGlitterSweep {
+  0% {
+    transform: translate3d(-120%, 0, 0);
+  }
+  55%, 100% {
+    transform: translate3d(130%, 0, 0);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .fan-card-sweep,
   .fan-box-sweep::before,
@@ -346,7 +435,11 @@
   .fb-wave-drift-b,
   .fb-marquee-track-left,
   .fb-marquee-track-right,
-  .fb-card-float {
+  .fb-card-float,
+  .fb-thumb-up,
+  .fb-thumb-down,
+  .fb-sparkle-glitter,
+  .fb-glitter-box::after {
     animation: none;
     transform: none;
   }

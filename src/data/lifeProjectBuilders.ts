@@ -102,6 +102,26 @@ function formatTripDateWithYear(raw: string): string {
   return `${readable} (${dmy})`;
 }
 
+function addDaysToIsoDate(raw: string, daysToAdd: number): string {
+  if (!raw) return '';
+  const parsed = new Date(`${raw}T00:00:00`);
+  if (Number.isNaN(parsed.getTime())) return '';
+  parsed.setDate(parsed.getDate() + daysToAdd);
+  const y = parsed.getFullYear();
+  const m = String(parsed.getMonth() + 1).padStart(2, '0');
+  const d = String(parsed.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function diffDaysInclusive(startRaw: string, endRaw: string): number | null {
+  if (!startRaw || !endRaw) return null;
+  const s = new Date(`${startRaw}T00:00:00`);
+  const e = new Date(`${endRaw}T00:00:00`);
+  if (Number.isNaN(s.getTime()) || Number.isNaN(e.getTime())) return null;
+  const diff = Math.round((e.getTime() - s.getTime()) / (1000 * 60 * 60 * 24));
+  return diff >= 0 ? diff + 1 : null;
+}
+
 function formatReadableTime(raw: string): string {
   const match = raw.match(/^(\d{1,2}):(\d{2})$/);
   if (!match) return raw;
@@ -193,25 +213,43 @@ const TRIPS_FIELDS: BuilderFieldDef[] = [
   },
   {
     key: 'startDate',
-    label: 'Start Date',
+    label: 'Journey Start Date (Leave Origin)',
     kind: 'date',
     defaultValue: '',
   },
   {
     key: 'startTime',
-    label: 'Trip Start Time',
+    label: 'Departure Time from Origin',
     kind: 'time',
-    defaultValue: '08:00',
+    defaultValue: '06:00',
   },
   {
-    key: 'endTime',
-    label: 'Trip End / Return Time',
+    key: 'arriveDate',
+    label: 'Reach Destination Date (optional)',
+    kind: 'date',
+    defaultValue: '',
+  },
+  {
+    key: 'arriveTime',
+    label: 'Reach Destination By (Clock Starts Here)',
     kind: 'time',
-    defaultValue: '20:00',
+    defaultValue: '',
+  },
+  {
+    key: 'endDate',
+    label: 'Last Full Day at Destination (incl. Night)',
+    kind: 'date',
+    defaultValue: '',
+  },
+  {
+    key: 'returnHomeTime',
+    label: 'Back Home By (Next Morning)',
+    kind: 'time',
+    defaultValue: '07:00',
   },
   {
     key: 'days',
-    label: 'Duration (Days)',
+    label: 'Duration (Days, if End Date blank)',
     kind: 'number',
     min: 1,
     max: 30,
@@ -920,10 +958,24 @@ export const LIFE_PROJECT_BUILDERS: Record<
     buildNarrative: (v) => {
       const origin = getStr(v, 'origin') || 'my origin city';
       const dest = getStr(v, 'destination') || 'my destination';
-      const start = formatTripDateWithYear(getStr(v, 'startDate'));
+      const startRaw = getStr(v, 'startDate');
+      const start = formatTripDateWithYear(startRaw);
       const startTime = formatReadableTime(getStr(v, 'startTime'));
-      const endTime = formatReadableTime(getStr(v, 'endTime'));
-      const days = getNum(v, 'days', 3);
+      const arriveRaw = getStr(v, 'arriveDate') || startRaw;
+      const arriveDateFmt = formatTripDateWithYear(arriveRaw);
+      const arriveTime = formatReadableTime(getStr(v, 'arriveTime'));
+      const endRaw = getStr(v, 'endDate');
+      const endDateFmt = formatTripDateWithYear(endRaw);
+      const returnHomeRaw = endRaw
+        ? addDaysToIsoDate(endRaw, 1)
+        : startRaw
+          ? addDaysToIsoDate(startRaw, getNum(v, 'days', 3))
+          : '';
+      const returnHomeFmt = formatTripDateWithYear(returnHomeRaw);
+      const returnHomeTime = formatReadableTime(getStr(v, 'returnHomeTime'));
+      const computedDays =
+        endRaw && arriveRaw ? diffDaysInclusive(arriveRaw, endRaw) : null;
+      const days = computedDays ?? getNum(v, 'days', 3);
       const count = getNum(v, 'groupCount', 2);
       const pace = labelFor(TRIPS_FIELDS, 'pace', getStr(v, 'pace')).toLowerCase();
       const budget = labelFor(TRIPS_FIELDS, 'budgetTier', getStr(v, 'budgetTier')).toLowerCase();
@@ -949,11 +1001,21 @@ export const LIFE_PROJECT_BUILDERS: Record<
         day: 'numeric',
         year: 'numeric',
       });
+      const timingDetails: string[] = [];
+      if (arriveDateFmt || arriveTime) {
+        timingDetails.push(
+          `TARGET DESTINATION ARRIVAL (ON-GROUND CLOCK STARTS HERE): ${arriveDateFmt || 'arrival day'}${arriveTime ? ` around ${arriveTime}` : ''}. Do NOT schedule sightseeing before I arrive in ${dest}; if arriving in the evening/night, plan only check-in, dinner, or a light nearby walk that night and start full sightseeing the next morning.`,
+        );
+      }
+      if (endDateFmt || returnHomeFmt || returnHomeTime) {
+        timingDetails.push(
+          `END DATE & OVERNIGHT RETURN RULE: ${endDateFmt ? `Treat ${endDateFmt} as a COMPLETE full day AND night at ${dest} (right through evening/dinner/nightlife).` : `Treat the final trip day as a COMPLETE full day AND night at ${dest}.`} Schedule overnight return travel so I am back home in ${origin}${returnHomeFmt ? ` on ${returnHomeFmt} morning` : ' the next morning'}${returnHomeTime ? ` by ${returnHomeTime}` : ''}.`,
+        );
+      }
       return [
-        `I am planning a ${days}-day trip from ${origin} to ${dest}${start ? ` starting ${start}` : ''}${startTime ? ` at ${startTime}` : ''}${endTime ? ` and ending/returning by ${endTime}` : ''} for ${count} ${count === 1 ? 'traveler' : 'travelers'} (real-time check as of ${checkedOn}).`,
-        startTime || endTime
-          ? `Schedule every STOP using exact clock time ranges (never vague Morning/Afternoon/Evening labels) starting from ${startTime || 'my departure time'} on Day 1 and finishing by ${endTime || 'my return time'} on the final day, and include exact travel duration AND distance in km between every consecutive stop.`
-          : 'Schedule every STOP using exact clock time ranges (never vague Morning/Afternoon/Evening labels) and include exact travel duration AND distance in km between every consecutive stop.',
+        `I am planning a ${days}-day trip from ${origin} to ${dest}${start ? ` leaving ${origin} on ${start}` : ''}${startTime ? ` at ${startTime}` : ''}${endDateFmt ? ` with last full day + night on ${endDateFmt}` : ''} for ${count} ${count === 1 ? 'traveler' : 'travelers'} (real-time check as of ${checkedOn}).`,
+        ...timingDetails,
+        `Schedule every STOP using exact clock time ranges (never vague Morning/Afternoon/Evening labels) and include exact travel duration AND distance in km between every consecutive stop.`,
         `Preferred pace is ${pace} with a ${budget} spend tier${nightlyBudget ? ` and target stay budget around ${nightlyBudget}` : ''}.`,
         transitModes.length > 0 ? `Explore these travel modes (pick up to 3 best viable ones for this route & budget): ${transitModes.join(', ')}.` : '',
         stayTypes.length > 0 ? `Compare approximate nightly rates for: ${stayTypes.join(', ')}.` : '',
@@ -994,16 +1056,22 @@ Use these exact plain-text markers so every section renders in dedicated visual 
 ALERT: <Category e.g. Weather · Watch | Safety · Alert | Scarcity · Watch | Pass Required | Prerequisite> | <Date or window> | <Short crisp title> | <2-line explanation of what to watch out for or confirm locally> | <Official portal HTTPS URL if verified, else blank>
 
 === TRANSIT ===
+(NO vague durations like "10–15 hrs" alone! Use real search-grounded schedules for the exact travel dates. BUS: give EXACTLY 2 named omnibus/operator options per direction with exact boarding point & drop point. TRAIN: give specific real train name + number, exact boarding station e.g. Bengaluru Cantonment/KSR/Yesvantpur, exact Dep → Arr time & operating days. FLIGHT: give specific flight(s) for that day plus day-before/day-after option if smarter, AND ALWAYS set BUFFER_TIP with a 4–5 hr door-to-airport buffer incl. exact leave-home time.)
 MODE: <Car | Bus | Train | Flight>
-TITLE: <Short headline e.g. Self-Drive / Cab via NH 275>
+TITLE: <Short headline>
 TOP_PICK: <Yes — brief reason | No>
-OUTBOUND_ROUTE: <From → To step-by-step including boarding point and any transfer steps>
-OUTBOUND_TIME: <Duration or departure → arrival times>
-OUTBOUND_COST: <Approx cost range>
-RETURN_ROUTE: <To → From return leg step-by-step>
-RETURN_TIME: <Return duration or departure → arrival times>
+OUTBOUND_ROUTE: <Short From → To summary incl. boarding hub & transfers>
+OUTBOUND_TIME: <Exact Dep → Arr window e.g. 9:00 PM → 6:45 AM (9h 45m)>
+OUTBOUND_COST: <Approx cost range; for Car include km & ₹/km>
+OUTBOUND_OPT: <Operator/Train#/Flight# & Name> | <Exact boarding → Exact drop> | <Exact Dep → Arr time + day> | <Approx fare & class> | <Short note e.g. Daily / Day-before option / Verify live>
+OUTBOUND_OPT: <(Repeat for 2nd option — 2 required for Bus; 1–2 for Train/Flight)>
+RETURN_ROUTE: <Short To → From summary incl. boarding hub & transfers>
+RETURN_TIME: <Exact return Dep → Arr window>
 RETURN_COST: <Return cost or round-trip estimate>
-DETAIL: <Key detail>
+RETURN_OPT: <Operator/Train#/Flight# & Name> | <Exact return boarding → Exact drop> | <Exact Dep → Arr time + day> | <Approx fare & class> | <Short note>
+RETURN_OPT: <(Repeat for 2nd return option — 2 required for Bus; 1–2 for Train/Flight)>
+BUFFER_TIP: <For Flight ALWAYS state 4–5 hr door-to-airport buffer incl. leave-home time; for Bus/Train state reporting buffer & last-mile>
+DETAIL: <Key practical tip>
 LINK: <Verified official HTTPS booking URL; omit if unsure>
 (Repeat MODE: ... block for each viable mode, max 3 cards total.)
 
@@ -1059,11 +1127,11 @@ LINK: <Verified official stay HTTPS URL if known; otherwise omit>
 BOOK_LINKS: <Up to 2 safe HTTPS links as Label|URL separated by ;>
 
 === PLAN: Plan A — <Short Catchy Name> ===
-(Top pick #1: Complete end-to-end timeline from Start Date & Start Time through Final Return Time. Target 6 to 10 STOP entries. Use real D/M/YYYY calendar dates like 22/6/2026, ALWAYS give exact clock start–end time slots like 8:00 AM – 10:00 AM — NEVER vague labels like "Morning", "Afternoon", or "Evening". The 11th field is MANDATORY on every STOP and MUST include travel mode + duration + distance in km e.g. "Cab · 25 min · 9 km", "Walk · 8 min · 0.6 km", "Cab · 1 hr 15 min · 42 km", or "End of day — Cab · 22 min · 8 km back to hotel".)
+(Top pick #1: Complete end-to-end timeline. Start the ON-GROUND sightseeing clock strictly AFTER reaching the destination at the stated Target Arrival Date & Time — if arriving at night, only plan check-in/dinner/light nearby walk that night and start full sightseeing the next morning. Treat the End Date as a COMPLETE full day AND night at the destination, then schedule overnight return travel so the traveler is back home on End Date + 1 morning. Target 6 to 10 STOP entries. Use real D/M/YYYY calendar dates like 22/6/2026, ALWAYS give exact clock start–end time slots like 8:00 AM – 10:00 AM — NEVER vague labels like "Morning", "Afternoon", or "Evening". The 11th field is MANDATORY on every STOP and MUST include travel mode + duration + distance in km e.g. "Cab · 25 min · 9 km", "Walk · 8 min · 0.6 km", "Cab · 1 hr 15 min · 42 km", or "End of day — Cab · 22 min · 8 km back to hotel".)
 STOP: <Date e.g. 22/6/2026> | <Exact clock range e.g. 8:00 AM – 10:00 AM> | <Location / Stop name> | <Duration> | <Weather e.g. Sunny · 28°C / Misty & Cold · 14°C / Light Rain · 19°C> | <What to do in under 16 words> | <Local food to try here> | <Watch out for / tip> | <Optional verified HTTPS image URL or blank> | <Optional verified HTTPS link URL or blank> | <Commute to next stop: Mode · Duration · km e.g. Cab · 25 min · 9 km / Walk · 8 min · 0.6 km / End of day — Cab · 20 min · 7 km back to stay>
 
 === PLAN: Plan B — <Short Catchy Name> ===
-(Top pick #2: Alternative pace or route from Start Date & Start Time through Final Return Time. Target 6 to 10 STOP entries. NEVER use vague Morning/Afternoon/Evening labels — use exact clock ranges and mandatory Mode · Duration · km in the 11th field.)
+(Top pick #2: Alternative pace or route obeying the exact same arrival clock-start, full End Date + night, and next-morning home return rules. Target 6 to 10 STOP entries. NEVER use vague Morning/Afternoon/Evening labels — use exact clock ranges and mandatory Mode · Duration · km in the 11th field.)
 STOP: <Date e.g. 22/6/2026> | <Exact clock range e.g. 8:00 AM – 10:00 AM> | <Location / Stop name> | <Duration> | <Weather> | <What to do> | <Local food to try> | <Watch out for / tip> | <Optional verified HTTPS image URL or blank> | <Optional verified HTTPS link URL or blank> | <Commute to next stop: Mode · Duration · km e.g. Cab · 25 min · 9 km / Walk · 8 min · 0.6 km / End of day — Cab · 20 min · 7 km back to stay>
 
 === EXPLORE ===
@@ -1092,17 +1160,22 @@ Use these exact markers focusing on viable connectivity (with From→To and To�
 ALERT: <Category> | <Date or window> | <Short title> | <2-line explanation & local check reminder> | <Official HTTPS URL or blank>
 
 === TRANSIT ===
-(Max 3 viable modes from user's selections; include both outbound & return legs.)
+(Max 3 viable modes; NO vague "10–15 hrs" summaries. BUS: 2 named omnibus options per direction w/ boarding & drop points. TRAIN: named train # + exact boarding station + Dep→Arr. FLIGHT: day-specific flight + day-before/after note + 4–5 hr airport BUFFER_TIP.)
 MODE: <Car | Bus | Train | Flight>
 TITLE: <Headline>
 TOP_PICK: <Yes — reason | No>
-OUTBOUND_ROUTE: <From → To incl. transfers>
-OUTBOUND_TIME: <Duration or departure/arrival times>
+OUTBOUND_ROUTE: <Short From → To summary incl. transfers>
+OUTBOUND_TIME: <Exact Dep → Arr window>
 OUTBOUND_COST: <Cost; for Car include km & ₹/km>
-RETURN_ROUTE: <To → From incl. transfers>
-RETURN_TIME: <Duration or departure/arrival times>
+OUTBOUND_OPT: <Operator/Train#/Flight#> | <Exact boarding → drop> | <Exact Dep → Arr + day> | <Fare & class> | <Note>
+OUTBOUND_OPT: <(2nd option — mandatory for Bus)>
+RETURN_ROUTE: <Short To → From summary incl. transfers>
+RETURN_TIME: <Exact return Dep → Arr window>
 RETURN_COST: <Return cost>
-DETAIL: <Airport transit time / total km & rate / transfer instructions>
+RETURN_OPT: <Operator/Train#/Flight#> | <Exact boarding → drop> | <Exact Dep → Arr + day> | <Fare & class> | <Note>
+RETURN_OPT: <(2nd return option — mandatory for Bus)>
+BUFFER_TIP: <4–5 hr airport buffer for Flight incl. leave-home time / reporting tip for Bus/Train>
+DETAIL: <Total km & rate / transfer guidance>
 LINK: <Verified HTTPS booking URL or omit>
 
 === STAY: Below Budget ===
@@ -1182,17 +1255,22 @@ Design a calm, low-fatigue trip with realistic resort returns and scenic highlig
 ALERT: <Category> | <Date or window> | <Short title> | <2-line explanation & local verification reminder> | <Official HTTPS URL or blank>
 
 === TRANSIT ===
-(Max 3 calmest viable modes from user's selections; include both outbound & return legs.)
+(Max 3 calmest viable modes; NO vague "10–15 hrs" summaries. BUS: 2 named omnibus options per direction w/ boarding & drop points. TRAIN: named train # + exact boarding station + Dep→Arr. FLIGHT: day-specific flight + day-before/after note + 4–5 hr airport BUFFER_TIP.)
 MODE: <Car | Bus | Train | Flight>
 TITLE: <Headline>
 TOP_PICK: <Yes — reason | No>
-OUTBOUND_ROUTE: <From → To incl. transfers>
-OUTBOUND_TIME: <Duration or departure/arrival times>
+OUTBOUND_ROUTE: <Short From → To summary incl. transfers>
+OUTBOUND_TIME: <Exact Dep → Arr window>
 OUTBOUND_COST: <Cost; for Car include km & ₹/km>
-RETURN_ROUTE: <To → From incl. transfers>
-RETURN_TIME: <Duration or departure/arrival times>
+OUTBOUND_OPT: <Operator/Train#/Flight#> | <Exact boarding → drop> | <Exact Dep → Arr + day> | <Fare & class> | <Note>
+OUTBOUND_OPT: <(2nd option — mandatory for Bus)>
+RETURN_ROUTE: <Short To → From summary incl. transfers>
+RETURN_TIME: <Exact return Dep → Arr window>
 RETURN_COST: <Return cost>
-DETAIL: <Airport transit time / total km & rate / transfer instructions>
+RETURN_OPT: <Operator/Train#/Flight#> | <Exact boarding → drop> | <Exact Dep → Arr + day> | <Fare & class> | <Note>
+RETURN_OPT: <(2nd return option — mandatory for Bus)>
+BUFFER_TIP: <4–5 hr airport buffer for Flight incl. leave-home time / reporting tip for Bus/Train>
+DETAIL: <Total km & rate / transfer guidance>
 LINK: <Verified HTTPS booking URL or omit>
 
 === STAY: Below Budget ===
@@ -1635,17 +1713,22 @@ Rewrite the updated plan using these exact markers so the entire Trips dashboard
 ALERT: <Category> | <Date or window> | <Short title> | <2-line explanation & local verification reminder> | <Official HTTPS URL or blank>
 
 === TRANSIT ===
-(Max 3 viable modes; include both outbound & return legs.)
+(Max 3 viable modes; NO vague durations. BUS: 2 named omnibus options per direction w/ boarding & drop points. TRAIN: named train # + exact boarding station + Dep→Arr. FLIGHT: day-specific flight + day-before/after note + 4–5 hr airport BUFFER_TIP.)
 MODE: <Car | Bus | Train | Flight>
 TITLE: <Headline>
 TOP_PICK: <Yes — reason | No>
-OUTBOUND_ROUTE: <From → To incl. transfers>
-OUTBOUND_TIME: <Duration or departure/arrival times>
+OUTBOUND_ROUTE: <Short From → To summary incl. transfers>
+OUTBOUND_TIME: <Exact Dep → Arr window>
 OUTBOUND_COST: <Cost; for Car include km & ₹/km>
-RETURN_ROUTE: <To → From incl. transfers>
-RETURN_TIME: <Duration or departure/arrival times>
+OUTBOUND_OPT: <Operator/Train#/Flight#> | <Exact boarding → drop> | <Exact Dep → Arr + day> | <Fare & class> | <Note>
+OUTBOUND_OPT: <(2nd option — mandatory for Bus)>
+RETURN_ROUTE: <Short To → From summary incl. transfers>
+RETURN_TIME: <Exact return Dep → Arr window>
 RETURN_COST: <Return cost>
-DETAIL: <Airport transit time / total km & rate / transfer instructions>
+RETURN_OPT: <Operator/Train#/Flight#> | <Exact boarding → drop> | <Exact Dep → Arr + day> | <Fare & class> | <Note>
+RETURN_OPT: <(2nd return option — mandatory for Bus)>
+BUFFER_TIP: <4–5 hr airport buffer for Flight incl. leave-home time / reporting tip for Bus/Train>
+DETAIL: <Total km & rate / transfer guidance>
 LINK: <Verified HTTPS booking URL or omit>
 
 === STAY: Below Budget ===
@@ -1697,7 +1780,7 @@ LINK: <Official HTTPS URL or omit>
 BOOK_LINKS: <Up to 2 safe HTTPS links as Label|https://... separated by ;>
 
 === PLAN: Plan A — <Short Catchy Name> ===
-(Use exact clock ranges like 8:00 AM – 10:00 AM — NEVER vague Morning/Afternoon/Evening labels. Keep the user's trip start and end times. The 11th field is MANDATORY with Mode · Duration · km.)
+(On-ground clock starts strictly AFTER reaching the destination at the stated arrival date & time. Treat the End Date as a full day AND night, then overnight return to reach home the next morning. Use exact clock ranges like 8:00 AM – 10:00 AM — NEVER vague Morning/Afternoon/Evening labels. The 11th field is MANDATORY with Mode · Duration · km.)
 STOP: <Date e.g. 22/6/2026> | <Exact clock range e.g. 8:00 AM – 10:00 AM> | <Location> | <Duration> | <Weather> | <What to do> | <Food to try> | <Watch out> | <Optional HTTPS image> | <Optional HTTPS link> | <Commute to next stop: Mode · Duration · km e.g. Cab · 25 min · 9 km / Walk · 8 min · 0.6 km / End of day — Cab · 20 min · 7 km back to stay>
 
 === PLAN: Plan B — <Short Catchy Name> ===
