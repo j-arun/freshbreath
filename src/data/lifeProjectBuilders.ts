@@ -903,6 +903,8 @@ LINK: <Verified official HTTPS booking URL e.g. irctc.co.in, redbus.in, makemytr
 NAME: <Specific stay or area name>
 PRICE: <Approx nightly rate e.g. ₹2,200 / night>
 AREA: <Neighborhood / distance from key spots>
+PLANS: <Which tour plan(s) this stay is close & easy to commute to: Plan A | Plan B | Plan A, Plan B>
+COMMUTE: <Short commute distance/time to matched plan start & stops e.g. 12 min to Plan A · 35 min to Plan B>
 RATING: <Type & approx rating e.g. Basic Lodge · 3.9/5>
 INCLUDED: <Comma-separated what IS included>
 EXCLUDED: <Comma-separated what is NOT included>
@@ -917,6 +919,8 @@ BOOK_LINKS: <Up to 2 safe HTTPS cross-check links as Label|URL separated by ; e.
 NAME: <Specific stay or area name>
 PRICE: <Approx nightly rate matching my budget>
 AREA: <Neighborhood / distance from key spots>
+PLANS: <Which tour plan(s) this stay is close & easy to commute to: Plan A | Plan B | Plan A, Plan B>
+COMMUTE: <Short commute distance/time to matched plan start & stops>
 RATING: <Type & approx rating e.g. Boutique Hotel / Homestay · 4.4/5>
 INCLUDED: <Comma-separated inclusions>
 EXCLUDED: <Comma-separated exclusions if any>
@@ -931,6 +935,8 @@ BOOK_LINKS: <Up to 2 safe HTTPS cross-check links as Label|URL separated by ;>
 NAME: <Specific resort / upgraded stay name>
 PRICE: <Approx nightly rate slightly above my budget>
 AREA: <Neighborhood / scenic setting>
+PLANS: <Which tour plan(s) this stay is close & easy to commute to: Plan A | Plan B | Plan A, Plan B>
+COMMUTE: <Short commute distance/time to matched plan start & stops>
 RATING: <Type & approx rating e.g. Nature Resort · 4.7/5>
 INCLUDED: <Comma-separated base inclusions>
 EXCLUDED: <Any minor exclusions if relevant>
@@ -992,6 +998,8 @@ LINK: <Verified HTTPS booking URL or omit>
 NAME: <Stay name>
 PRICE: <Approx nightly rate>
 AREA: <Area / distance>
+PLANS: <Plan A | Plan B | Plan A, Plan B — only plans close & easy to commute to>
+COMMUTE: <Short commute distance/time to matched plan start & stops>
 RATING: <Type & rating>
 INCLUDED: <What is included>
 EXCLUDED: <What is NOT included>
@@ -1006,6 +1014,8 @@ BOOK_LINKS: <Label|https://... ; Label|https://...>
 NAME: <Stay name>
 PRICE: <Approx nightly rate>
 AREA: <Area / distance>
+PLANS: <Plan A | Plan B | Plan A, Plan B — only plans close & easy to commute to>
+COMMUTE: <Short commute distance/time to matched plan start & stops>
 RATING: <Type & rating>
 INCLUDED: <What is included>
 EXCLUDED: <What is NOT included>
@@ -1020,6 +1030,8 @@ BOOK_LINKS: <Label|https://... ; Label|https://...>
 NAME: <Stay / resort name>
 PRICE: <Approx nightly rate slightly above budget>
 AREA: <Area / setting>
+PLANS: <Plan A | Plan B | Plan A, Plan B — only plans close & easy to commute to>
+COMMUTE: <Short commute distance/time to matched plan start & stops>
 RATING: <Type & rating>
 INCLUDED: <Base inclusions>
 EXCLUDED: <Minor exclusions if any>
@@ -1076,6 +1088,8 @@ LINK: <Verified HTTPS booking URL or omit>
 NAME: <Stay name>
 PRICE: <Approx nightly rate>
 AREA: <Area>
+PLANS: <Plan A | Plan B | Plan A, Plan B — only plans close & easy to commute to>
+COMMUTE: <Short commute distance/time to matched plan start & stops>
 RATING: <Type & rating>
 INCLUDED: <Included>
 EXCLUDED: <Excluded>
@@ -1090,6 +1104,8 @@ BOOK_LINKS: <Label|https://... ; Label|https://...>
 NAME: <Stay name>
 PRICE: <Approx nightly rate>
 AREA: <Area>
+PLANS: <Plan A | Plan B | Plan A, Plan B — only plans close & easy to commute to>
+COMMUTE: <Short commute distance/time to matched plan start & stops>
 RATING: <Type & rating>
 INCLUDED: <Included>
 EXCLUDED: <Excluded>
@@ -1104,6 +1120,8 @@ BOOK_LINKS: <Label|https://... ; Label|https://...>
 NAME: <Resort name>
 PRICE: <Approx nightly rate>
 AREA: <Area>
+PLANS: <Plan A | Plan B | Plan A, Plan B — only plans close & easy to commute to>
+COMMUTE: <Short commute distance/time to matched plan start & stops>
 RATING: <Type & rating>
 INCLUDED: <Included>
 EXCLUDED: <Excluded>
@@ -1492,3 +1510,92 @@ Only include verified official/trusted HTTPS URLs (no shorteners, http://, affil
     ],
   },
 };
+
+/**
+ * Reusable strict Trips blueprint schema suffix used when redrawing an existing
+ * trip thread via "More Clarity -> Redraw Plan" so the moving 3D dashboard layout
+ * (including Plan A/B stay stickers, flippable transit, and weather-tinted stops)
+ * is preserved cleanly.
+ */
+export const TRIPS_BLUEPRINT_REDRAW_SUFFIX = `OUTPUT FORMAT — STRUCTURED TRIPS BLUEPRINT (STRICT, COPY-SAFE):
+Rewrite the updated plan using these exact markers so the entire Trips dashboard redraws cleanly in the same layout (preserve unchanged sections, update only what needs changing):
+
+=== ALERTS ===
+ALERT: <Category> | <Date or window> | <Short title> | <2-line explanation & local verification reminder> | <Official HTTPS URL or blank>
+
+=== TRANSIT ===
+(Max 3 viable modes; include both outbound & return legs.)
+MODE: <Car | Bus | Train | Flight>
+TITLE: <Headline>
+TOP_PICK: <Yes — reason | No>
+OUTBOUND_ROUTE: <From → To incl. transfers>
+OUTBOUND_TIME: <Duration or departure/arrival times>
+OUTBOUND_COST: <Cost; for Car include km & ₹/km>
+RETURN_ROUTE: <To → From incl. transfers>
+RETURN_TIME: <Duration or departure/arrival times>
+RETURN_COST: <Return cost>
+DETAIL: <Airport transit time / total km & rate / transfer instructions>
+LINK: <Verified HTTPS booking URL or omit>
+
+=== STAY: Below Budget ===
+NAME: <Stay name>
+PRICE: <Approx nightly rate>
+AREA: <Neighborhood / distance>
+PLANS: <Plan A | Plan B | Plan A, Plan B — only plans close & easy to commute to>
+COMMUTE: <Short commute distance/time to matched plan start & stops>
+RATING: <Type & rating>
+INCLUDED: <Included>
+EXCLUDED: <Excluded>
+EXTRA: Basic stay option
+SUMMARY: <1-2 line reality check vs stated budget>
+IMAGE: <Verified HTTPS URL or omit>
+CONTACT: <Public phone or omit>
+LINK: <Official HTTPS URL or omit>
+BOOK_LINKS: <Up to 2 safe HTTPS links as Label|https://... separated by ;>
+
+=== STAY: Within Budget ===
+NAME: <Stay name>
+PRICE: <Approx nightly rate>
+AREA: <Neighborhood / distance>
+PLANS: <Plan A | Plan B | Plan A, Plan B — only plans close & easy to commute to>
+COMMUTE: <Short commute distance/time to matched plan start & stops>
+RATING: <Type & rating>
+INCLUDED: <Included>
+EXCLUDED: <Excluded>
+EXTRA: <Balanced perks>
+SUMMARY: <1-2 line reality check vs stated budget>
+IMAGE: <Verified HTTPS URL or omit>
+CONTACT: <Public phone or omit>
+LINK: <Official HTTPS URL or omit>
+BOOK_LINKS: <Up to 2 safe HTTPS links as Label|https://... separated by ;>
+
+=== STAY: Slightly Above Budget ===
+NAME: <Resort / upgraded stay name>
+PRICE: <Approx nightly rate>
+AREA: <Neighborhood / setting>
+PLANS: <Plan A | Plan B | Plan A, Plan B — only plans close & easy to commute to>
+COMMUTE: <Short commute distance/time to matched plan start & stops>
+RATING: <Type & rating>
+INCLUDED: <Base inclusions>
+EXCLUDED: <Minor exclusions if any>
+EXTRA: <Extra features gained: meals, campfire, pool/bar, views>
+SUMMARY: <1-2 line pitch showing why stretching gives noticeably more>
+IMAGE: <Verified HTTPS URL or omit>
+CONTACT: <Public phone or omit>
+LINK: <Official HTTPS URL or omit>
+BOOK_LINKS: <Up to 2 safe HTTPS links as Label|https://... separated by ;>
+
+=== PLAN: Plan A — <Short Catchy Name> ===
+STOP: <Day> | <Time> | <Location> | <Duration> | <Weather> | <What to do> | <Food to try> | <Watch out> | <Optional HTTPS image> | <Optional HTTPS link>
+
+=== PLAN: Plan B — <Short Catchy Name> ===
+STOP: <Day> | <Time> | <Location> | <Duration> | <Weather> | <What to do> | <Food to try> | <Watch out> | <Optional HTTPS image> | <Optional HTTPS link>
+
+=== EXPLORE ===
+ITEM: <Title> | <Location> | <Category> | <Why not to miss> | <Cost & time> | <Optional HTTPS image> | <Optional HTTPS link>
+
+=== CONTACTS & LINKS ===
+LINK: <Label> | <Verified official HTTPS URL>
+PHONE: <Label> | <Public phone number>
+
+Only include verified official/trusted HTTPS URLs (no shorteners, http://, affiliates, or guessed links).`;

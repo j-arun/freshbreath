@@ -85,6 +85,10 @@ export interface TripStayOption {
   contact?: string;
   link?: { label: string; href: string; official: boolean };
   bookLinks: Array<{ label: string; href: string; official: boolean }>;
+  /** Short plan badges matching this stay (e.g. ["Plan A"], ["Plan B"], or ["Plan A", "Plan B"]) */
+  matchedPlans: string[];
+  /** Optional short commute note from the stay to the matched plan start/stops */
+  commuteNote?: string;
 }
 
 export interface TripTimelineStop {
@@ -458,6 +462,29 @@ export function parseTripsBlueprint(
             ? { label: safeLink.hostname, href: safeLink.href, official: safeLink.official }
             : undefined,
           bookLinks,
+          matchedPlans: (() => {
+            const rawPlans = (kv.PLANS || kv.PLAN || kv.MATCHES || '').trim();
+            if (!rawPlans || /^(omit|none|n\/a|blank|-)$/i.test(rawPlans)) return [];
+            const found: string[] = [];
+            if (/\bboth\b|\ball\s+plans?\b/i.test(rawPlans)) {
+              found.push('Plan A', 'Plan B');
+            } else {
+              if (/\bplan\s*a\b|\ba\s*(?:&|,|and)\s*b\b|\b^a$\b/i.test(rawPlans)) {
+                found.push('Plan A');
+              }
+              if (/\bplan\s*b\b|\ba\s*(?:&|,|and)\s*b\b|\b^b$\b/i.test(rawPlans)) {
+                found.push('Plan B');
+              }
+              if (found.length === 0 && /\bplan\s*c\b/i.test(rawPlans)) {
+                found.push('Plan C');
+              }
+            }
+            return Array.from(new Set(found));
+          })(),
+          commuteNote:
+            kv.COMMUTE && !/^(omit|none|n\/a|blank|-)$/i.test(kv.COMMUTE)
+              ? kv.COMMUTE
+              : undefined,
         });
       } else if (/^===\s*PLAN:\s*(.+?)\s*===?$/i.test(header)) {
         const name =
@@ -560,6 +587,66 @@ export function parseTripsBlueprint(
 
   const order: Record<StayTierKey, number> = { below: 0, within: 1, above: 2 };
   result.stays.sort((a, b) => order[a.tierKey] - order[b.tierKey]);
+
+  // Link stays to Plan A / Plan B (explicit PLANS: wins; otherwise infer proximity from stop overlap)
+  if (result.plans.length > 0) {
+    const planLabels = result.plans.map((p, i) => {
+      const m = p.name.match(/\bPlan\s+([A-Z])\b/i);
+      return m ? `Plan ${m[1].toUpperCase()}` : `Plan ${String.fromCharCode(65 + i)}`;
+    });
+    const stopTokensByPlan = result.plans.map((p) => {
+      const joined = p.stops.map((s) => `${s.location} ${s.todo}`).join(' ').toLowerCase();
+      return new Set(
+        joined
+          .split(/[^a-z0-9]+/)
+          .filter(
+            (w) =>
+              w.length >= 4 &&
+              !['from', 'with', 'near', 'into', 'this', 'that', 'your', 'will', 'stay', 'plan', 'stop', 'time', 'road', 'view', 'area', 'town', 'city', 'cafe', 'food', 'walk', 'back', 'home', 'rest', 'spot', 'take', 'park', 'lake', 'hill', 'main', 'mins', 'hour', 'drive', 'ride', 'visit', 'explore', 'check', 'morning', 'evening', 'night', 'afternoon'].includes(w),
+          ),
+      );
+    });
+
+    for (const stay of result.stays) {
+      if (stay.matchedPlans.length > 0) {
+        // Keep only labels that correspond to parsed plans
+        const valid = stay.matchedPlans.filter((lbl) =>
+          planLabels.some((pl) => pl.toLowerCase() === lbl.toLowerCase()),
+        );
+        if (valid.length > 0) {
+          stay.matchedPlans = valid;
+          continue;
+        }
+      }
+      const stayText = `${stay.area} ${stay.name} ${stay.summary}`.toLowerCase();
+      const stayWords = Array.from(
+        new Set(
+          stayText
+            .split(/[^a-z0-9]+/)
+            .filter(
+              (w) =>
+                w.length >= 4 &&
+                !['from', 'with', 'near', 'into', 'stay', 'area', 'road', 'view', 'town', 'city', 'budget', 'night', 'resort', 'hotel', 'homestay', 'lodge', 'above', 'below', 'within', 'best', 'good', 'easy', 'quiet', 'clean', 'basic', 'option'].includes(w),
+            ),
+        ),
+      );
+      const scores = stopTokensByPlan.map((tokens) =>
+        stayWords.reduce((acc, w) => (tokens.has(w) ? acc + 1 : acc), 0),
+      );
+      const maxScore = Math.max(0, ...scores);
+      if (maxScore > 0) {
+        const matched: string[] = [];
+        scores.forEach((sc, idx) => {
+          if (sc === maxScore || (sc >= 1 && sc >= maxScore - 1)) {
+            matched.push(planLabels[idx]);
+          }
+        });
+        stay.matchedPlans = Array.from(new Set(matched));
+      } else {
+        stay.matchedPlans = planLabels.length >= 2 ? [planLabels[0], planLabels[1]] : [planLabels[0]];
+      }
+    }
+  }
 
   return result;
 }
@@ -1020,8 +1107,46 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
   const [explorePlaying, setExplorePlaying] = useState(true);
 
   const [activePlanIndex, setActivePlanIndex] = useState(0);
+  const tourSectionRef = useRef<HTMLElement | null>(null);
+
+  const getPlanShortLabel = (plan: TripTourPlan, idx: number): string => {
+    const m = plan.name.match(/\bPlan\s+([A-Z])\b/i);
+    return m ? `Plan ${m[1].toUpperCase()}` : `Plan ${String.fromCharCode(65 + idx)}`;
+  };
+
+  const getPlanStickerClasses = (label: string): string => {
+    const upper = label.toUpperCase();
+    if (upper.endsWith('A')) {
+      return 'bg-teal-600 text-white border-teal-700/80 shadow-[0_6px_14px_-6px_rgba(15,118,110,0.65)] hover:bg-teal-700';
+    }
+    if (upper.endsWith('B')) {
+      return 'bg-indigo-600 text-white border-indigo-700/80 shadow-[0_6px_14px_-6px_rgba(79,70,229,0.65)] hover:bg-indigo-700';
+    }
+    return 'bg-slate-800 text-white border-slate-900/80 hover:bg-slate-900';
+  };
+
+  const jumpToPlanLabel = (label: string) => {
+    const idx = parsed.plans.findIndex(
+      (pl, i) => getPlanShortLabel(pl, i).toLowerCase() === label.toLowerCase(),
+    );
+    if (idx >= 0) {
+      setActivePlanIndex(idx);
+      setSelectedStay(null);
+      window.setTimeout(() => {
+        tourSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, 60);
+    }
+  };
 
   const activePlan = parsed.plans[activePlanIndex] || parsed.plans[0];
+  const activePlanShortLabel = activePlan ? getPlanShortLabel(activePlan, activePlanIndex) : 'Plan A';
+  const staysMatchingActivePlan = useMemo(
+    () =>
+      parsed.stays.filter((s) =>
+        s.matchedPlans.some((lbl) => lbl.toLowerCase() === activePlanShortLabel.toLowerCase()),
+      ),
+    [parsed.stays, activePlanShortLabel],
+  );
   const safeAlertIdx = parsed.alerts.length > 0 ? alertIndex % parsed.alerts.length : 0;
   const currentAlert = parsed.alerts[safeAlertIdx];
 
@@ -1098,6 +1223,41 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
             </div>
           )}
         </div>
+
+        {/* Plan A / Plan B match stickers linking this resort directly to nearby tour plans */}
+        {stay.matchedPlans.length > 0 && (
+          <div className="flex flex-col gap-1 relative z-10">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {stay.matchedPlans.map((planLbl) =>
+                duplicate ? (
+                  <span
+                    key={planLbl}
+                    className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold tracking-wide border ${getPlanStickerClasses(planLbl)}`}
+                  >
+                    <Compass className="w-2.5 h-2.5 shrink-0" aria-hidden="true" />
+                    <span>Matches {planLbl}</span>
+                  </span>
+                ) : (
+                  <button
+                    key={planLbl}
+                    type="button"
+                    onClick={() => jumpToPlanLabel(planLbl)}
+                    title={`Jump to ${planLbl} in Tour Navigation`}
+                    className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold tracking-wide border cursor-pointer transition-transform hover:-translate-y-0.5 ${getPlanStickerClasses(planLbl)}`}
+                  >
+                    <Compass className="w-2.5 h-2.5 shrink-0" aria-hidden="true" />
+                    <span>Matches {planLbl}</span>
+                  </button>
+                ),
+              )}
+            </div>
+            {stay.commuteNote && (
+              <span className="text-[10.5px] font-medium text-slate-600 line-clamp-1">
+                {stay.commuteNote}
+              </span>
+            )}
+          </div>
+        )}
 
         <div className="relative rounded-2xl h-28 flex items-center justify-center overflow-hidden border border-white/60">
           <SafeMediaImage
@@ -1701,13 +1861,31 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
 
       {/* Part 3: Tour Navigation (MOVING weather + time-of-day 3D translucent cards) */}
       {parsed.plans.length > 0 && activePlan && (
-        <section className="flex flex-col gap-3">
+        <section ref={tourSectionRef} className="flex flex-col gap-3 scroll-mt-20">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
+            <div className="flex flex-col gap-1">
               <h3 className="text-base font-bold text-slate-900">3. Tour Navigation</h3>
               <p className="text-xs text-slate-600">
                 Card glow reflects time of day &amp; weather · hover any stop to pause
               </p>
+              {staysMatchingActivePlan.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
+                  <span className="text-[11px] font-semibold text-slate-700">
+                    Stays near {activePlanShortLabel}:
+                  </span>
+                  {staysMatchingActivePlan.map((st, sIdx) => (
+                    <button
+                      key={`${st.name}-${sIdx}`}
+                      type="button"
+                      onClick={() => setSelectedStay(st)}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/75 hover:bg-white border border-white/90 text-[10.5px] font-semibold text-slate-800 cursor-pointer transition-colors"
+                    >
+                      <MapPin className="w-2.5 h-2.5 text-teal-700 shrink-0" aria-hidden="true" />
+                      <span className="max-w-[160px] truncate">{st.name}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
@@ -1926,6 +2104,25 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
                 <X className="w-4 h-4" aria-hidden="true" />
               </button>
             </div>
+
+            {selectedStay.matchedPlans.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2">
+                {selectedStay.matchedPlans.map((planLbl) => (
+                  <button
+                    key={planLbl}
+                    type="button"
+                    onClick={() => jumpToPlanLabel(planLbl)}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-extrabold border cursor-pointer transition-colors ${getPlanStickerClasses(planLbl)}`}
+                  >
+                    <Compass className="w-3 h-3 shrink-0" aria-hidden="true" />
+                    <span>Matches {planLbl} · View route</span>
+                  </button>
+                ))}
+                {selectedStay.commuteNote && (
+                  <span className="text-[11px] text-white/75">{selectedStay.commuteNote}</span>
+                )}
+              </div>
+            )}
 
             {selectedStay.imageUrl && (
               <div className="rounded-2xl overflow-hidden h-44 w-full">

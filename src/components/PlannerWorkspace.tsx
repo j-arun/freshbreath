@@ -65,6 +65,8 @@ import { CommuteNarrativeBuilder } from './builders/CommuteNarrativeBuilder';
 import { LifeProjectNarrativeBuilder } from './builders/LifeProjectNarrativeBuilder';
 import { PrivateCoachView } from './PrivateCoachView';
 import { PublicResponseCard } from './PublicResponseCard';
+import { QuickAnswerCard } from './QuickAnswerCard';
+import { TRIPS_BLUEPRINT_REDRAW_SUFFIX } from '../data/lifeProjectBuilders';
 import {
   ActionTask,
   AdapterTestResult,
@@ -259,7 +261,14 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
   const [activeChallengeId, setActiveChallengeId] = useState<string | null>(null);
   const [expandedPromptThreadId, setExpandedPromptThreadId] = useState<string | null>(null);
   const [moreClarityOpen, setMoreClarityOpen] = useState(false);
+  const [moreClarityMode, setMoreClarityMode] = useState<'qa' | 'redraw'>('qa');
   const [moreClarityNote, setMoreClarityNote] = useState('');
+  const [showOlderPlans, setShowOlderPlans] = useState(false);
+  const moreClarityRef = useRef<HTMLDivElement | null>(null);
+  const pendingEscalationMetaRef = useRef<{
+    recordKind?: 'main' | 'qa' | 'redraw';
+    questionNote?: string;
+  } | null>(null);
   const [creatingNew, setCreatingNew] = useState(true);
   const [intakeStage, setIntakeStage] = useState<'pick' | 'compose'>('pick');
 
@@ -334,6 +343,8 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
     preparedDraft?: PreparedEscalationDraft | null;
     suggestedProvider?: OutboundProviderId;
     suggestedReason?: string;
+    recordKind?: 'main' | 'qa' | 'redraw';
+    questionNote?: string;
   } | null>(null);
 
   // Local LLM & Secondary Outbound Providers Settings + diagnostics
@@ -1422,6 +1433,14 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
     setError(null);
     setPausedNotice(null);
 
+    const pendingMeta = pendingEscalationMetaRef.current;
+    pendingEscalationMetaRef.current = null;
+    const enrichedRecord: EscalationRecord = {
+      ...record,
+      ...(pendingMeta?.recordKind ? { recordKind: pendingMeta.recordKind } : {}),
+      ...(pendingMeta?.questionNote ? { questionNote: pendingMeta.questionNote } : {}),
+    };
+
     // Save the public LLM response IMMEDIATELY with zero automatic Private LLM wait.
     await onUpdatePayload((prev) => ({
       ...prev,
@@ -1430,14 +1449,20 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
         return {
           ...c,
           stage: 'discovering',
-          escalationHistory: [record, ...c.escalationHistory],
+          escalationHistory: [enrichedRecord, ...c.escalationHistory],
           updatedAt: new Date().toISOString(),
         };
       }),
       updatedAt: new Date().toISOString(),
     }));
 
-    setBackgroundReadyTitle(`${providerLabel} response saved — ready on screen`);
+    setBackgroundReadyTitle(
+      enrichedRecord.recordKind === 'qa'
+        ? `${providerLabel} quick answer ready above your plan`
+        : enrichedRecord.recordKind === 'redraw'
+          ? `${providerLabel} redrew your plan in the same layout`
+          : `${providerLabel} response saved — ready on screen`,
+    );
   };
 
   const handleAskPrivateLlmOnRecord = async (recordId: string, question: string) => {
@@ -3037,26 +3062,95 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                   </div>
                 )}
 
-                {/* Saved Public LLM Responses (instant 3D quick-read cards) */}
-                {activeChallenge.escalationHistory.length > 0 && (
-                  <div className="flex flex-col gap-4">
-                    {activeChallenge.escalationHistory.map((escRecord) => (
-                      <PublicResponseCard
-                        key={escRecord.id}
-                        record={escRecord}
-                        templateId={activeChallenge.templateId}
-                        threadTitle={activeChallenge.title}
-                        promptText={activeChallenge.initialContext}
-                      />
-                    ))}
-                  </div>
-                )}
-
-                {/* More Clarity Follow-Up Flow (bundles: originally asked + previous response + new user note -> MITM) */}
-                {activeChallenge.kind === 'project' && activeChallenge.escalationHistory.length > 0 && (() => {
-                  const latestRecord = activeChallenge.escalationHistory[0];
+                {/* Saved Public LLM Responses: minimizable Quick Answers on top + untouched main/redraw layout */}
+                {activeChallenge.escalationHistory.length > 0 && (() => {
+                  const quickAnswers = activeChallenge.escalationHistory.filter(
+                    (r) => r.recordKind === 'qa',
+                  );
+                  const planRecords = activeChallenge.escalationHistory.filter(
+                    (r) => r.recordKind !== 'qa',
+                  );
+                  const latestPlanRecord = planRecords[0];
+                  const olderPlanRecords = planRecords.slice(1);
                   const routed = getRecommendedProviderForScenario(activeChallenge.templateId);
-                  const providerLabel = formatProviderDisplayName(latestRecord.provider || routed.provider);
+
+                  const handleRedrawFromQuickAnswer = (qaRec: EscalationRecord) => {
+                    const snippet = qaRec.responseText.trim().slice(0, 600);
+                    setMoreClarityMode('redraw');
+                    setMoreClarityNote(
+                      `Based on this follow-up answer ("${qaRec.questionNote || 'Quick check'}"), please update the plan accordingly:\n${snippet}`,
+                    );
+                    setMoreClarityOpen(true);
+                    window.setTimeout(() => {
+                      moreClarityRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                    }, 60);
+                  };
+
+                  return (
+                    <div className="flex flex-col gap-4">
+                      {quickAnswers.length > 0 && (
+                        <div className="flex flex-col gap-2.5">
+                          {quickAnswers.map((qaRec, idx) => (
+                            <QuickAnswerCard
+                              key={qaRec.id}
+                              record={qaRec}
+                              providerLabel={formatProviderDisplayName(qaRec.provider || routed.provider)}
+                              defaultCollapsed={idx > 0}
+                              onRedrawWithAnswer={
+                                activeChallenge.kind === 'project' ? handleRedrawFromQuickAnswer : undefined
+                              }
+                            />
+                          ))}
+                        </div>
+                      )}
+
+                      {latestPlanRecord && (
+                        <PublicResponseCard
+                          key={latestPlanRecord.id}
+                          record={latestPlanRecord}
+                          templateId={activeChallenge.templateId}
+                          threadTitle={activeChallenge.title}
+                          promptText={activeChallenge.initialContext}
+                        />
+                      )}
+
+                      {olderPlanRecords.length > 0 && (
+                        <div className="flex flex-col gap-3">
+                          <button
+                            type="button"
+                            onClick={() => setShowOlderPlans((prev) => !prev)}
+                            className="self-start inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/60 hover:bg-white/85 border border-white/80 text-[11px] font-semibold text-slate-700 cursor-pointer"
+                          >
+                            <History className="w-3.5 h-3.5 text-slate-500" aria-hidden="true" />
+                            <span>
+                              {showOlderPlans ? 'Hide' : 'Show'} {olderPlanRecords.length} earlier plan version
+                              {olderPlanRecords.length === 1 ? '' : 's'}
+                            </span>
+                          </button>
+                          {showOlderPlans &&
+                            olderPlanRecords.map((escRecord) => (
+                              <PublicResponseCard
+                                key={escRecord.id}
+                                record={escRecord}
+                                templateId={activeChallenge.templateId}
+                                threadTitle={`${activeChallenge.title} (Earlier Version)`}
+                                promptText={activeChallenge.initialContext}
+                              />
+                            ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
+
+                {/* Two-Path More Clarity Flow: (1) Ask Question (keep layout intact) OR (2) Redraw Plan (same structured template) */}
+                {activeChallenge.kind === 'project' && activeChallenge.escalationHistory.length > 0 && (() => {
+                  const latestPlanRecord =
+                    activeChallenge.escalationHistory.find((r) => r.recordKind !== 'qa') ||
+                    activeChallenge.escalationHistory[0];
+                  const routed = getRecommendedProviderForScenario(activeChallenge.templateId);
+                  const providerLabel = formatProviderDisplayName(latestPlanRecord.provider || routed.provider);
+                  const isTripsTemplate = activeChallenge.templateId === 'trips';
 
                   const handleSubmitMoreClarity = (e: React.FormEvent) => {
                     e.preventDefault();
@@ -3064,73 +3158,157 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                     if (!note) return;
 
                     const cleanOriginal = activeChallenge.initialContext
-                      .split(/OUTPUT FORMAT\s*[—-]\s*QUICK-READ SUMMARY CARDS/i)[0]
+                      .split(/OUTPUT FORMAT\s*[—-]\s*(?:QUICK-READ SUMMARY CARDS|STRUCTURED TRIPS BLUEPRINT)/i)[0]
                       .trim();
-                    const priorResponse = latestRecord.responseText.trim();
+                    const priorResponse = latestPlanRecord.responseText.trim();
 
-                    const bundledPrompt = appendQuickReadFormat(
-                      [
-                        'FOLLOW-UP REQUEST FOR MORE CLARITY',
+                    let bundledPrompt: string;
+                    if (moreClarityMode === 'qa') {
+                      bundledPrompt = [
+                        'SPECIFIC FOLLOW-UP QUESTION — QUICK ANSWER ONLY (DO NOT REDRAW THE FULL PLAN)',
+                        '',
+                        'CONTEXT (MY ORIGINAL TRIP / PROJECT):',
+                        cleanOriginal || activeChallenge.title,
+                        '',
+                        `REFERENCE (${providerLabel.toUpperCase()}'S CURRENT PLAN):`,
+                        priorResponse,
+                        '',
+                        'MY SPECIFIC QUESTION:',
+                        note,
+                        '',
+                        'INSTRUCTIONS:',
+                        '- Answer ONLY my specific question directly, practically, and concisely (short bullets allowed).',
+                        '- Check real-time/seasonal conditions (e.g., water flow, closures, hours, weather, better nearby substitute) if relevant.',
+                        '- If the original spot is NOT worth visiting right now, say so clearly and name 1–2 better nearby alternatives.',
+                        '- Do NOT regenerate the full itinerary or output === PLAN === / === STAY === / === CARD === markers.',
+                        '- Include ONLY verified official/trusted HTTPS URLs (no shorteners, http://, or guessed links).',
+                      ].join('\n');
+                    } else {
+                      const redrawBase = [
+                        'FOLLOW-UP REDRAW — UPDATE MY EXISTING PLAN IN THE EXACT SAME TEMPLATE',
                         '',
                         '1) WHAT I ORIGINALLY ASKED:',
                         cleanOriginal || activeChallenge.title,
                         '',
-                        `2) WHAT ${providerLabel.toUpperCase()} PREVIOUSLY REFERRED / ANSWERED:`,
+                        `2) ${providerLabel.toUpperCase()}'S CURRENT PLAN:`,
                         priorResponse,
                         '',
-                        '3) WHAT I JUST SAID (MORE CLARITY / ADJUSTMENTS):',
+                        '3) WHAT TO CHANGE / IMPROVE:',
                         note,
                         '',
-                        'Please synthesize all three parts above into an updated, sharper plan. Keep approximate prices, real-time checks/restrictions where relevant, and ONLY verified official/trusted HTTPS links.',
-                      ].join('\n'),
-                    );
+                        'Synthesize all three parts into an updated, sharper plan. Preserve unchanged sections and update only what needs changing.',
+                      ].join('\n');
+                      bundledPrompt = isTripsTemplate
+                        ? `${redrawBase}\n\n${TRIPS_BLUEPRINT_REDRAW_SUFFIX}`
+                        : appendQuickReadFormat(redrawBase);
+                    }
 
                     const preparedDraft = buildPreparedDraftForPrompt(
                       bundledPrompt,
                       'direct-retry',
                     );
+                    const chosenKind = moreClarityMode;
+                    const shortQuestion = note.replace(/\s+/g, ' ').slice(0, 120);
+                    pendingEscalationMetaRef.current = {
+                      recordKind: chosenKind,
+                      questionNote: chosenKind === 'qa' ? shortQuestion : undefined,
+                    };
                     setMoreClarityOpen(false);
                     setMoreClarityNote('');
                     setEscalationModalState({
-                      goalNote: `${activeChallenge.title} · More Clarity`,
+                      goalNote:
+                        chosenKind === 'qa'
+                          ? `${activeChallenge.title} · Quick Question`
+                          : `${activeChallenge.title} · Redraw Plan`,
                       preparedDraft,
                       suggestedProvider:
-                        latestRecord.provider === 'gemini' || latestRecord.provider === 'claude'
-                          ? latestRecord.provider
+                        latestPlanRecord.provider === 'gemini' || latestPlanRecord.provider === 'claude'
+                          ? latestPlanRecord.provider
                           : routed.provider,
-                      suggestedReason: `Follow-up refinement bundling your original prompt, ${providerLabel}'s previous response, and your new clarity note.`,
+                      suggestedReason:
+                        chosenKind === 'qa'
+                          ? `Answers your specific question without touching your existing layout.`
+                          : `Redraws the same ${isTripsTemplate ? 'Trips' : 'structured'} layout with your requested changes.`,
+                      recordKind: chosenKind,
+                      questionNote: chosenKind === 'qa' ? shortQuestion : undefined,
                     });
                   };
 
                   return (
-                    <div className="glass-panel rounded-2xl p-5 border-white/85 shadow-[0_14px_32px_-20px_rgba(15,23,42,0.22),inset_0_1px_0_rgba(255,255,255,0.9)]">
+                    <div
+                      ref={moreClarityRef}
+                      className="rounded-2xl bg-white/58 backdrop-blur-xl border border-white/80 p-5 shadow-[0_14px_32px_-20px_rgba(15,23,42,0.22),inset_0_1px_0_rgba(255,255,255,0.9)]"
+                    >
                       {!moreClarityOpen ? (
                         <div className="flex flex-wrap items-center justify-between gap-3">
                           <div className="min-w-0 flex-1">
                             <h3 className="text-sm font-bold text-slate-900">Need more clarity or changes?</h3>
                             <p className="text-xs text-slate-600 mt-0.5">
-                              Add a quick note—we&apos;ll bundle what was asked, what {providerLabel} returned, and your note into one prompt and resend it through MITM.
+                              Ask a specific question to keep your layout untouched as a minimizable answer, or redraw the same template with changes.
                             </p>
                           </div>
-                          <button
-                            type="button"
-                            disabled={!isThreadLive}
-                            onClick={() => setMoreClarityOpen(true)}
-                            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-gradient-to-b from-teal-600 to-teal-800 hover:from-teal-700 hover:to-teal-900 disabled:opacity-45 disabled:cursor-not-allowed rounded-xl shadow-[0_6px_14px_-6px_rgba(15,118,110,0.5),inset_0_1px_0_rgba(255,255,255,0.28)] cursor-pointer shrink-0 transition-all"
-                          >
-                            <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
-                            <span>More Clarity</span>
-                          </button>
+                          <div className="flex flex-wrap items-center gap-2 shrink-0">
+                            <button
+                              type="button"
+                              disabled={!isThreadLive}
+                              onClick={() => {
+                                setMoreClarityMode('qa');
+                                setMoreClarityOpen(true);
+                              }}
+                              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-gradient-to-b from-teal-600 to-teal-800 hover:from-teal-700 hover:to-teal-900 disabled:opacity-45 disabled:cursor-not-allowed rounded-xl shadow-[0_6px_14px_-6px_rgba(15,118,110,0.5),inset_0_1px_0_rgba(255,255,255,0.28)] cursor-pointer transition-all"
+                            >
+                              <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+                              <span>Ask Question</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={!isThreadLive}
+                              onClick={() => {
+                                setMoreClarityMode('redraw');
+                                setMoreClarityOpen(true);
+                              }}
+                              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-800 bg-white/80 hover:bg-white border border-slate-300/80 disabled:opacity-45 disabled:cursor-not-allowed rounded-xl cursor-pointer transition-all"
+                            >
+                              <RefreshCw className="w-3.5 h-3.5 text-teal-800" aria-hidden="true" />
+                              <span>Redraw Plan</span>
+                            </button>
+                          </div>
                         </div>
                       ) : (
                         <form onSubmit={handleSubmitMoreClarity} className="flex flex-col gap-3.5">
                           <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div className="flex items-center gap-2">
-                              <Sparkles className="w-4 h-4 text-teal-800 shrink-0" aria-hidden="true" />
-                              <h3 className="text-sm font-bold text-slate-900">More Clarity</h3>
+                            <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-white/75 border border-slate-200/80">
+                              <button
+                                type="button"
+                                aria-pressed={moreClarityMode === 'qa'}
+                                onClick={() => setMoreClarityMode('qa')}
+                                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-colors ${
+                                  moreClarityMode === 'qa'
+                                    ? 'bg-teal-700 text-white'
+                                    : 'text-slate-700 hover:text-slate-950'
+                                }`}
+                              >
+                                <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+                                <span>Ask Question (Keep Layout)</span>
+                              </button>
+                              <button
+                                type="button"
+                                aria-pressed={moreClarityMode === 'redraw'}
+                                onClick={() => setMoreClarityMode('redraw')}
+                                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-colors ${
+                                  moreClarityMode === 'redraw'
+                                    ? 'bg-slate-900 text-white'
+                                    : 'text-slate-700 hover:text-slate-950'
+                                }`}
+                              >
+                                <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+                                <span>Redraw Plan</span>
+                              </button>
                             </div>
                             <span className="text-[11px] font-medium text-slate-500">
-                              Bundles: original prompt + {providerLabel}&apos;s reply + your note
+                              {moreClarityMode === 'qa'
+                                ? 'Adds a minimizable answer above — current cards stay untouched'
+                                : `Rebuilds the same ${isTripsTemplate ? 'Trips dashboard' : 'card layout'} with your updates`}
                             </span>
                           </div>
 
@@ -3139,7 +3317,11 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                             autoFocus
                             value={moreClarityNote}
                             onChange={(e) => setMoreClarityNote(e.target.value)}
-                            placeholder="Tell us what to clarify, adjust, compare, or add (e.g., cheaper stay near the station, skip early morning trek, add vegetarian food spots)..."
+                            placeholder={
+                              moreClarityMode === 'qa'
+                                ? 'Ask a specific question (e.g., does Abbey Falls have enough water at this time of day, or is there a better option nearby?)...'
+                                : 'Describe what to change and redraw (e.g., swap out Abbey Falls for a better sunset spot, pick stays closer to Plan A, adjust departure time)...'
+                            }
                             className="w-full rounded-xl glass-input px-3.5 py-2.5 text-sm leading-relaxed"
                           />
 
@@ -3154,10 +3336,18 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                             <button
                               type="submit"
                               disabled={!moreClarityNote.trim() || !isThreadLive}
-                              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-45 disabled:cursor-not-allowed rounded-lg cursor-pointer"
+                              className={`inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white disabled:opacity-45 disabled:cursor-not-allowed rounded-lg cursor-pointer ${
+                                moreClarityMode === 'qa'
+                                  ? 'bg-teal-700 hover:bg-teal-800'
+                                  : 'bg-slate-900 hover:bg-slate-800'
+                              }`}
                             >
                               <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
-                              <span>Bundle &amp; Open in MITM</span>
+                              <span>
+                                {moreClarityMode === 'qa'
+                                  ? 'Ask in MITM (Keep Layout)'
+                                  : 'Redraw in MITM'}
+                              </span>
                               <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
                             </button>
                           </div>

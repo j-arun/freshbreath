@@ -140,6 +140,10 @@ export interface EscalationRecord {
   privateJudgmentQuestion?: string;
   privateJudgmentAt?: string;
   privateJudgmentDurationSeconds?: number;
+  /** Distinguishes main plans, minimizable Quick Answers that preserve layout, and full plan redraws */
+  recordKind?: 'main' | 'qa' | 'redraw';
+  /** Short user question displayed on the minimizable Quick Answer header */
+  questionNote?: string;
   createdAt: string;
 }
 
