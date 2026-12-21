@@ -238,6 +238,9 @@ export interface EncryptedVaultPayload {
   version: 1;
   username: string;
   profileCompleted: boolean;
+  /** Optional small round icon preset id or compact resized data URL shown on the left side of the app */
+  avatarPreset?: string;
+  avatarDataUrl?: string;
   /** Copy 1: Authoritative Explicit Profile (updated strictly by onboarding and manual updates only) */
   profile: ProfileDraftState;
   /** Manually curated Private Coach memory notes (only added when the user explicitly approves or writes them) */

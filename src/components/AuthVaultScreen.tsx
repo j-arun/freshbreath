@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Lock, KeyRound, Copy, Check, RefreshCw, ShieldCheck, ArrowRight, BookOpen, FlaskConical } from 'lucide-react';
 import { SetupGuideModal } from './SetupGuide';
+import { DEFAULT_AVATAR_PRESET, ProfileAvatarPicker } from './ProfileAvatarPicker';
 import { EMPTY_INFERRED_PROFILE } from '../utils/inferredProfile';
 import { EMPTY_PROFILE_DRAFT } from '../utils/profileDefaults';
 import { createDefaultOutboundProviders } from '../utils/outboundProviders';
@@ -47,6 +48,8 @@ export const AuthVaultScreen: React.FC<AuthVaultScreenProps> = ({
   const [createStep, setCreateStep] = useState<'credentials' | 'passphrases'>('credentials');
   const [newUsername, setNewUsername] = useState('');
   const [newPassword, setNewPassword] = useState('');
+  const [newAvatarPreset, setNewAvatarPreset] = useState<string>(DEFAULT_AVATAR_PRESET);
+  const [newAvatarDataUrl, setNewAvatarDataUrl] = useState<string | undefined>(undefined);
   const [passphrase1, setPassphrase1] = useState('');
   const [passphrase2, setPassphrase2] = useState('');
   const [savedConfirmed, setSavedConfirmed] = useState(false);
@@ -130,7 +133,9 @@ export const AuthVaultScreen: React.FC<AuthVaultScreenProps> = ({
       const initialPayload: EncryptedVaultPayload = {
         version: 1,
         username: cleanUser,
-        profileCompleted: false,
+        profileCompleted: true,
+        avatarPreset: newAvatarPreset,
+        avatarDataUrl: newAvatarDataUrl,
         profile: EMPTY_PROFILE_DRAFT(),
         inferredProfile: EMPTY_INFERRED_PROFILE(),
         inferredWeeklyVersions: [],
@@ -221,6 +226,8 @@ export const AuthVaultScreen: React.FC<AuthVaultScreenProps> = ({
               version: 1,
               username: 'test_sandbox',
               profileCompleted: true,
+              avatarPreset: typeof parsed.avatarPreset === 'string' ? parsed.avatarPreset : DEFAULT_AVATAR_PRESET,
+              avatarDataUrl: typeof parsed.avatarDataUrl === 'string' ? parsed.avatarDataUrl : undefined,
               profile: parsed.profile,
               inferredProfile: parsed.inferredProfile ?? EMPTY_INFERRED_PROFILE(),
               inferredWeeklyVersions: Array.isArray(parsed.inferredWeeklyVersions)
@@ -252,6 +259,7 @@ export const AuthVaultScreen: React.FC<AuthVaultScreenProps> = ({
           version: 1,
           username: 'test_sandbox',
           profileCompleted: true,
+          avatarPreset: DEFAULT_AVATAR_PRESET,
           profile: EMPTY_PROFILE_DRAFT(),
           inferredProfile: EMPTY_INFERRED_PROFILE(),
           inferredWeeklyVersions: [],
@@ -431,17 +439,33 @@ export const AuthVaultScreen: React.FC<AuthVaultScreenProps> = ({
                 <div>
                   <div className="inline-flex items-center gap-1.5 text-xs font-medium text-teal-800 mb-2">
                     <ShieldCheck className="w-4 h-4" aria-hidden="true" />
-                    <span>First-Time Private Vault Setup</span>
+                    <span>Simple Account Setup</span>
                   </div>
                   <h1 className="text-xl font-bold text-slate-900 text-balance">
-                    Configure your account & generate login passphrases
+                    Pick a username, passphrase &amp; icon
                   </h1>
                   <p className="text-sm text-slate-600 mt-1.5 leading-relaxed">
-                    Enter your username and initial setup password. Fresh Breath will generate two high-entropy passphrases for you to store safely in your email or notes—and you will use a passphrase to unlock your encrypted profile.
+                    No personal questionnaire required — just create your username, choose a small round icon for the workspace corner, and save your generated passphrase.
                   </p>
                 </div>
 
                 <div className="flex flex-col gap-3.5">
+                  <div>
+                    <span className="block text-xs font-semibold text-slate-700 mb-1.5">
+                      Small Round Icon (changeable in Settings)
+                    </span>
+                    <ProfileAvatarPicker
+                      compact
+                      avatarPreset={newAvatarPreset}
+                      avatarDataUrl={newAvatarDataUrl}
+                      username={newUsername.trim() || undefined}
+                      onChange={({ avatarPreset, avatarDataUrl }) => {
+                        setNewAvatarPreset(avatarPreset || DEFAULT_AVATAR_PRESET);
+                        setNewAvatarDataUrl(avatarDataUrl);
+                      }}
+                    />
+                  </div>
+
                   <div>
                     <label htmlFor="setup-username" className="block text-xs font-semibold text-slate-700 mb-1.5">
                       Username

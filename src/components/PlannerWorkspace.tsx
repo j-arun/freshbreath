@@ -65,6 +65,11 @@ import { PrivateCoachView } from './PrivateCoachView';
 import { PublicResponseCard } from './PublicResponseCard';
 import { QuickAnswerCard } from './QuickAnswerCard';
 import { PromptTemplatesSettingsPanel } from './PromptTemplatesSettingsPanel';
+import {
+  AvatarBadge,
+  DEFAULT_AVATAR_PRESET,
+  ProfileAvatarPicker,
+} from './ProfileAvatarPicker';
 import { TRIPS_BLUEPRINT_REDRAW_SUFFIX } from '../data/lifeProjectBuilders';
 import {
   detectAffectedPlanScope,
@@ -2133,30 +2138,24 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
 
   return (
     <div className="min-h-screen flex flex-col text-[#0F172A]">
+      {/* Top-Left Small Round Profile Icon */}
+      <button
+        type="button"
+        onClick={() => navigateToView('settings')}
+        aria-label={`${username} profile icon — open Settings`}
+        title={username}
+        className="fixed top-4 left-4 z-30 rounded-full p-0.5 bg-white/55 hover:bg-white/90 border border-white/75 backdrop-blur-md shadow-sm transition-all cursor-pointer"
+      >
+        <AvatarBadge
+          avatarPreset={payload.avatarPreset}
+          avatarDataUrl={payload.avatarDataUrl}
+          username={username}
+          size="sm"
+        />
+      </button>
+
       {/* Embedded Top-Right Corner Icons (no flat menu bar) */}
       <div className="fixed top-4 right-4 z-30 flex items-center gap-1.5">
-        <button
-          type="button"
-          onClick={() => {
-            if (view === 'coach') {
-              navigateToView('challenges');
-            } else {
-              navigateToView('coach');
-            }
-          }}
-          aria-label="Private Coach"
-          aria-pressed={view === 'coach'}
-          title={view === 'coach' ? 'Back to workspace' : 'Private Coach (Manual Memory)'}
-          className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-full border backdrop-blur-md text-xs font-semibold transition-colors shrink-0 cursor-pointer ${
-            view === 'coach'
-              ? 'border-teal-700/70 bg-teal-700 text-white shadow-sm'
-              : 'border-white/60 bg-white/55 text-slate-700 hover:text-slate-950 hover:bg-white/85'
-          }`}
-        >
-          <Brain className="w-3.5 h-3.5" aria-hidden="true" />
-          <span className="hidden sm:inline">Private Coach</span>
-        </button>
-
         <button
           type="button"
           onClick={() => {
@@ -5013,157 +5012,32 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                     ← Back to Workspace
                   </button>
                 </div>
-                {/* Settings > Pending Inferred Profile Review (Top of Settings) */}
-                <div
-                  className={`rounded-2xl p-5 flex flex-col gap-3.5 ${
-                    isPendingAlertDue
-                      ? 'bg-amber-50/85 backdrop-blur-md border border-amber-300/85 shadow-[0_12px_28px_-14px_rgba(180,83,9,0.25)]'
-                      : 'glass-panel'
-                  }`}
-                >
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div>
-                      <div className="inline-flex items-center gap-1.5 text-sm font-bold text-slate-900">
-                        <Sparkles
-                          className={`w-4 h-4 shrink-0 ${
-                            isPendingAlertDue ? 'text-amber-700' : 'text-teal-700'
-                          }`}
-                          aria-hidden="true"
-                        />
-                        <span>Inferred Profile Updates</span>
-                      </div>
-                      <p className="text-xs text-slate-600 mt-1 leading-relaxed">
-                        {inferablePendingQueue.length > 0
-                          ? `${inferablePendingQueue.length} pending detail(s) ready to infer and merge into your Inferred Profile${
-                              oldestPendingDays > 0
-                                ? ` · oldest pending ${oldestPendingDays} day(s)`
-                                : ' · added today'
-                            }.${heldPendingCount > 0 ? ` (${heldPendingCount} held while thread Live is OFF.)` : ''}`
-                          : heldPendingCount > 0
-                            ? `${heldPendingCount} detail(s) held until their thread Live switch is turned back ON.`
-                            : 'No pending updates right now — your Inferred Profile is up to date.'}
-                      </p>
-                    </div>
-                    {inferablePendingQueue.length > 0 && (
-                      <div className="flex flex-wrap items-center gap-2 shrink-0">
-                        <button
-                          type="button"
-                          disabled={inferringProfile}
-                          onClick={() => void handleDiscardPendingInference()}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 glass-subpanel hover:bg-white/85 disabled:opacity-45 rounded-lg cursor-pointer whitespace-nowrap"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                          <span>Discard</span>
-                        </button>
-                        <button
-                          type="button"
-                          disabled={inferringProfile}
-                          onClick={() => void handleRunManualInference()}
-                          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-45 rounded-lg cursor-pointer whitespace-nowrap"
-                        >
-                          {inferringProfile ? (
-                            <RefreshCw className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
-                          ) : (
-                            <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
-                          )}
-                          <span>{inferringProfile ? 'Inferring...' : 'Infer & Merge'}</span>
-                        </button>
-                      </div>
-                    )}
+                {/* Settings > Profile Icon (small round icon on left side) */}
+                <div className="glass-panel rounded-2xl p-5 flex flex-col gap-4">
+                  <div className="flex flex-col gap-0.5">
+                    <h2 className="text-base font-bold text-slate-900">
+                      Profile Icon
+                    </h2>
+                    <p className="text-xs text-slate-600">
+                      <span className="font-mono font-semibold text-slate-800">{username}</span> · choose the small round icon shown on the left side of the app.
+                    </p>
                   </div>
 
-                  {inferablePendingQueue.length > 0 && (
-                    <div className="rounded-xl bg-white/70 border border-white/85 divide-y divide-slate-200/60 px-3.5">
-                      {inferablePendingQueue.slice(0, 5).map((item) => (
-                        <div
-                          key={item.id}
-                          className="py-2 flex items-start justify-between gap-3 text-xs"
-                        >
-                          <div className="min-w-0">
-                            <span className="font-semibold text-slate-900">
-                              {item.threadTitle || formatPendingSourceLabel(item.source)}
-                            </span>
-                            <span className="text-slate-600">
-                              {' '}— {summarizePendingPrompt(item, 88)}
-                            </span>
-                          </div>
-                          <span className="text-[11px] font-mono text-slate-500 whitespace-nowrap shrink-0">
-                            {new Date(item.createdAt).toLocaleDateString()}
-                          </span>
-                        </div>
-                      ))}
-                      {inferablePendingQueue.length > 5 && (
-                        <div className="py-2 text-[11px] text-slate-500">
-                          +{inferablePendingQueue.length - 5} more pending item(s)
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </div>
+                  <ProfileAvatarPicker
+                    avatarPreset={payload.avatarPreset || DEFAULT_AVATAR_PRESET}
+                    avatarDataUrl={payload.avatarDataUrl}
+                    username={username}
+                    onChange={({ avatarPreset, avatarDataUrl }) => {
+                      void onUpdatePayload((prev) => ({
+                        ...prev,
+                        avatarPreset: avatarPreset || DEFAULT_AVATAR_PRESET,
+                        avatarDataUrl,
+                        updatedAt: new Date().toISOString(),
+                      }));
+                    }}
+                  />
 
-                {/* Settings > Profile & Encrypted Vault (Collapsible) */}
-                <div className="glass-panel rounded-2xl overflow-hidden">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setOpenSettingsSections((prev) => ({ ...prev, profile: !prev.profile }))
-                    }
-                    aria-expanded={openSettingsSections.profile}
-                    className="w-full px-6 py-4 flex items-center justify-between gap-4 text-left hover:bg-white/30 transition-colors cursor-pointer"
-                  >
-                    <div className="min-w-0">
-                      <h2 className="text-base font-bold text-slate-900">
-                        Profile &amp; Encrypted Vault
-                      </h2>
-                      <p className="text-xs text-slate-600 mt-0.5 truncate">
-                        <span className="font-mono text-slate-700">{username}</span> · Authenticator:{' '}
-                        <span
-                          className={`font-semibold ${
-                            totpEnabled ? 'text-teal-800' : 'text-amber-800'
-                          }`}
-                        >
-                          {totpEnabled ? 'Paired' : 'Not paired'}
-                        </span>{' '}
-                        · {Object.keys(payload.profile.answers).length} answers · {payload.challenges.length} thread(s)
-                      </p>
-                    </div>
-                    {openSettingsSections.profile ? (
-                      <ChevronDown className="w-4 h-4 text-slate-500 shrink-0" aria-hidden="true" />
-                    ) : (
-                      <ChevronRight className="w-4 h-4 text-slate-500 shrink-0" aria-hidden="true" />
-                    )}
-                  </button>
-
-                  {openSettingsSections.profile && (
-                  <div className="px-6 pb-6 pt-1 border-t border-white/60 flex flex-col gap-5">
-                    <div className="flex flex-wrap items-center justify-between gap-3 pt-3">
-                      <p className="text-xs text-slate-600 leading-relaxed">
-                        {Object.keys(payload.profile.answers).length} Standard Profile answers ·{' '}
-                        {payload.profile.customFacts.length} custom facts ·{' '}
-                        {payload.challenges.length} thread(s) encrypted on disk.
-                      </p>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={handleDownloadEncryptedVault}
-                          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-700 glass-subpanel hover:bg-white/80 rounded-lg cursor-pointer whitespace-nowrap"
-                        >
-                          <Download className="w-3.5 h-3.5" aria-hidden="true" />
-                          <span>Backup Encrypted Vault (.fbvault)</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setShowProfileUpdateModal(true)}
-                          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-teal-900 bg-teal-50/80 backdrop-blur-sm hover:bg-teal-100/85 border border-teal-200/80 rounded-lg cursor-pointer whitespace-nowrap"
-                        >
-                          <UserCog className="w-3.5 h-3.5" aria-hidden="true" />
-                          <span>Upgrade Standard Profile</span>
-                        </button>
-                      </div>
-                    </div>
-
-                  {/* One-Liner Authenticator App Status */}
-                  <div className="pt-4 border-t border-white/60 flex flex-col gap-3">
+                  <div className="pt-3 border-t border-white/60 flex flex-col gap-3">
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div className="flex items-center gap-2 text-xs">
                         <Smartphone className="w-4 h-4 text-slate-600 shrink-0" aria-hidden="true" />
@@ -5197,519 +5071,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                       />
                     )}
                   </div>
-
-                  {/* OTP-Protected Standard Profile & Inferred Profile (Max 5 Weekly Encrypted Snapshots) */}
-                  <div className="pt-4 border-t border-white/60 flex flex-col gap-3">
-                    <div className="flex flex-wrap items-center justify-between gap-3">
-                      <div>
-                        <h2 className="text-sm font-bold text-slate-900">
-                          Standard Profile &amp; Inferred Profile
-                        </h2>
-                        <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">
-                          Standard Profile grows only from intentional manual upgrades. Inferred Profile saves up to 5 encrypted weekly snapshots (~1 month) so you can roll back any one-time activity.
-                        </p>
-                      </div>
-
-                      {!profileViewUnlocked && !profileViewPromptOpen && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setProfileViewPromptOpen(true);
-                            setViewError(null);
-                            setViewTotpCode('');
-                          }}
-                          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-800 glass-subpanel hover:bg-white/80 rounded-lg cursor-pointer whitespace-nowrap"
-                        >
-                          <Eye className="w-3.5 h-3.5" aria-hidden="true" />
-                          <span>Open Profiles &amp; Snapshots</span>
-                        </button>
-                      )}
-
-                      {profileViewUnlocked && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setProfileViewUnlocked(false);
-                            setProfileViewPromptOpen(false);
-                            setPendingCopy2Action(null);
-                            setCopy2Notice(null);
-                            setViewTotpCode('');
-                          }}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg cursor-pointer"
-                        >
-                          <EyeOff className="w-3.5 h-3.5" aria-hidden="true" />
-                          <span>Lock Profiles</span>
-                        </button>
-                      )}
-                    </div>
-
-                    {profileViewPromptOpen && !profileViewUnlocked && (
-                      !totpEnabled || viewNeedsTotpSetup ? (
-                        <div className="rounded-xl glass-subpanel p-4 flex flex-col gap-3">
-                          <div className="text-xs text-amber-950 font-medium">
-                            Pair your Authenticator app first to unlock Standard Profile &amp; Inferred Profile.
-                          </div>
-                          <AuthenticatorEnrollmentPanel
-                            token={token}
-                            totpEnabled={totpEnabled}
-                            onEnrolled={() => {
-                              onTotpEnrolled();
-                              setViewNeedsTotpSetup(false);
-                            }}
-                          />
-                        </div>
-                      ) : (
-                        <form
-                          onSubmit={async (e) => {
-                            e.preventDefault();
-                            if (viewTotpCode.trim().length !== 6) {
-                              setViewError('Enter your 6-digit Authenticator OTP.');
-                              return;
-                            }
-                            setViewError(null);
-                            setVerifyingView(true);
-                            try {
-                              await verifyTotpOnServer(token, viewTotpCode.trim());
-                              setProfileViewUnlocked(true);
-                              setProfileViewPromptOpen(false);
-                              setViewTotpCode('');
-                            } catch (err) {
-                              if (err instanceof SensitiveUnlockError && err.needsTotpSetup) {
-                                setViewNeedsTotpSetup(true);
-                              }
-                              setViewError(
-                                err instanceof Error ? err.message : 'Invalid 6-digit Authenticator code.',
-                              );
-                            } finally {
-                              setVerifyingView(false);
-                            }
-                          }}
-                          className="rounded-xl glass-subpanel p-4 flex flex-col gap-3"
-                        >
-                          <label
-                            htmlFor="view-profile-totp"
-                            className="text-xs font-semibold text-slate-800"
-                          >
-                            Requires 6-digit Authenticator OTP to inspect profiles and snapshots
-                          </label>
-                          <div className="relative">
-                            <Smartphone className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" aria-hidden="true" />
-                            <input
-                              id="view-profile-totp"
-                              type="text"
-                              required
-                              autoFocus
-                              inputMode="numeric"
-                              autoComplete="one-time-code"
-                              maxLength={6}
-                              value={viewTotpCode}
-                              onChange={(e) => setViewTotpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                              placeholder="123456"
-                              className="w-full rounded-xl glass-input pl-9 pr-3.5 py-2 text-sm font-mono tracking-widest"
-                            />
-                          </div>
-
-                          {viewError && (
-                            <div className="text-xs font-medium text-red-700">{viewError}</div>
-                          )}
-
-                          <div className="flex items-center justify-end gap-2.5">
-                            <button
-                              type="button"
-                              disabled={verifyingView}
-                              onClick={() => {
-                                setProfileViewPromptOpen(false);
-                                setViewTotpCode('');
-                                setViewError(null);
-                              }}
-                              className="px-3.5 py-2 text-xs font-medium text-slate-600 hover:text-slate-900 cursor-pointer"
-                            >
-                              Cancel
-                            </button>
-                            <button
-                              type="submit"
-                              disabled={verifyingView || viewTotpCode.length !== 6}
-                              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-50 rounded-lg cursor-pointer"
-                            >
-                              <Lock className="w-3.5 h-3.5" aria-hidden="true" />
-                              <span>{verifyingView ? 'Verifying OTP...' : 'Unlock Profiles'}</span>
-                            </button>
-                          </div>
-                        </form>
-                      )
-                    )}
-
-                    {profileViewUnlocked && (
-                      <div className="flex flex-col gap-3">
-                        {/* Separate Portable Profile Export File (.fbprofile.json) */}
-                        <div className="rounded-xl glass-subpanel px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-3">
-                          <label className="inline-flex items-center gap-2 text-xs text-slate-700 cursor-pointer select-none">
-                            <input
-                              type="checkbox"
-                              checked={exportIncludeCopy2}
-                              onChange={(e) => setExportIncludeCopy2(e.target.checked)}
-                              className="rounded border-slate-300 text-teal-700"
-                            />
-                            <span>
-                              Include Inferred Profile &amp; weekly snapshots in portable <code className="font-mono">.fbprofile.json</code> file
-                            </span>
-                          </label>
-                          <button
-                            type="button"
-                            onClick={handleDownloadPortableBackup}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-teal-900 bg-teal-50/85 border border-teal-200/80 hover:bg-teal-100/85 rounded-lg cursor-pointer whitespace-nowrap"
-                          >
-                            <Download className="w-3.5 h-3.5" aria-hidden="true" />
-                            <span>Export Portable Profile (.fbprofile.json)</span>
-                          </button>
-                        </div>
-
-                        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/70 pb-2">
-                          <div className="flex items-center gap-1.5 p-1 glass-subpanel rounded-xl">
-                            <button
-                              type="button"
-                              onClick={() => setProfileViewTab('copy1')}
-                              className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
-                                profileViewTab === 'copy1'
-                                  ? 'bg-white/95 text-slate-900 shadow-xs'
-                                  : 'text-slate-600 hover:text-slate-900'
-                              }`}
-                            >
-                              Standard Profile
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setProfileViewTab('copy2')}
-                              className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
-                                profileViewTab === 'copy2'
-                                  ? 'bg-white/95 text-slate-900 shadow-xs'
-                                  : 'text-slate-600 hover:text-slate-900'
-                              }`}
-                            >
-                              Private Coach Memory ({currentCoachNotes.length})
-                            </button>
-                          </div>
-
-                          {profileViewTab === 'copy1' && (
-                            <button
-                              type="button"
-                              onClick={async () => {
-                                try {
-                                  await navigator.clipboard.writeText(formattedProfileText);
-                                  setCopiedProfileText(true);
-                                  setTimeout(() => setCopiedProfileText(false), 1800);
-                                } catch {
-                                  // Ignore clipboard block
-                                }
-                              }}
-                              className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-slate-700 border border-slate-200 hover:bg-slate-50 rounded-lg cursor-pointer"
-                            >
-                              {copiedProfileText ? (
-                                <>
-                                  <Check className="w-3.5 h-3.5 text-teal-700" aria-hidden="true" />
-                                  <span>Copied Standard Profile</span>
-                                </>
-                              ) : (
-                                <>
-                                  <Copy className="w-3.5 h-3.5" aria-hidden="true" />
-                                  <span>Copy Standard Profile</span>
-                                </>
-                              )}
-                            </button>
-                          )}
-                        </div>
-
-                        {profileViewTab === 'copy1' && (
-                          <pre className="rounded-xl glass-code text-slate-100 p-4 text-xs leading-relaxed font-mono overflow-x-auto max-h-[380px] whitespace-pre-wrap break-words">
-                            {formattedProfileText}
-                          </pre>
-                        )}
-
-                        {profileViewTab === 'copy2' && (
-                          <div className="rounded-xl border border-teal-200/80 bg-teal-50/55 p-4 flex flex-col gap-3">
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                              <div>
-                                <div className="text-xs font-bold text-slate-900">
-                                  Automatic Inferencing Removed
-                                </div>
-                                <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">
-                                  Your Private LLM no longer infers profile updates in the background. Use{' '}
-                                  <strong className="font-semibold text-slate-800">Private Coach</strong> to manually teach, approve, edit, or delete preferences ({currentCoachNotes.length} saved).
-                                </p>
-                              </div>
-                              <button
-                                type="button"
-                                onClick={() => navigateToView('coach')}
-                                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-lg cursor-pointer shrink-0"
-                              >
-                                <Brain className="w-3.5 h-3.5" aria-hidden="true" />
-                                <span>Open Private Coach</span>
-                              </button>
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Authenticator-Protected Delete Profile & Vault */}
-                  <div className="pt-4 border-t border-white/60 flex flex-col gap-3">
-                    <div className="flex flex-wrap items-center justify-between gap-3">
-                      <div>
-                        <h2 className="text-sm font-bold text-red-900">
-                          Delete Profile & Vault
-                        </h2>
-                        <p className="text-xs text-slate-600 mt-0.5">
-                          Permanently erase all captured profile answers, threads, bubbles, and your encrypted vault file. Requires your 6-digit Authenticator code.
-                        </p>
-                      </div>
-                      {!confirmDeleteOpen && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setConfirmDeleteOpen(true);
-                            setDeleteError(null);
-                            setDeleteTotpCode('');
-                          }}
-                          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-red-800 bg-red-50/80 backdrop-blur-sm hover:bg-red-100/85 border border-red-200/80 rounded-lg cursor-pointer whitespace-nowrap"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                          <span>Delete Profile</span>
-                        </button>
-                      )}
-                    </div>
-
-                    {confirmDeleteOpen && (
-                      !totpEnabled || deleteNeedsTotpSetup ? (
-                        <div className="rounded-xl border border-red-200/80 bg-red-50/70 backdrop-blur-md p-4 flex flex-col gap-3">
-                          <div className="text-xs font-semibold text-red-950">
-                            Bind your Authenticator app first to confirm permanent deletion with a 6-digit OTP.
-                          </div>
-                          <AuthenticatorEnrollmentPanel
-                            token={token}
-                            totpEnabled={totpEnabled}
-                            onEnrolled={() => {
-                              onTotpEnrolled();
-                              setDeleteNeedsTotpSetup(false);
-                            }}
-                          />
-                        </div>
-                      ) : (
-                        <form
-                          onSubmit={async (e) => {
-                            e.preventDefault();
-                            if (deleteTotpCode.trim().length !== 6) {
-                              setDeleteError('Enter your 6-digit Authenticator code to confirm deletion.');
-                              return;
-                            }
-                            setDeleteError(null);
-                            setDeletingVault(true);
-                            try {
-                              await onDeleteVault(deleteTotpCode.trim());
-                            } catch (err) {
-                              if (err instanceof SensitiveUnlockError && err.needsTotpSetup) {
-                                setDeleteNeedsTotpSetup(true);
-                              }
-                              setDeleteError(
-                                err instanceof Error ? err.message : 'Authenticator verification failed.',
-                              );
-                            } finally {
-                              setDeletingVault(false);
-                            }
-                          }}
-                          className="rounded-xl border border-red-200/80 bg-red-50/70 backdrop-blur-md p-4 flex flex-col gap-3"
-                        >
-                          <label
-                            htmlFor="delete-totp-confirm"
-                            className="text-xs font-semibold text-red-950"
-                          >
-                            Enter your 6-digit Authenticator code to permanently delete your profile and vault
-                          </label>
-                          <div className="relative">
-                            <Smartphone className="w-3.5 h-3.5 text-red-500 absolute left-3 top-1/2 -translate-y-1/2" aria-hidden="true" />
-                            <input
-                              id="delete-totp-confirm"
-                              type="text"
-                              required
-                              autoFocus
-                              inputMode="numeric"
-                              autoComplete="one-time-code"
-                              maxLength={6}
-                              value={deleteTotpCode}
-                              onChange={(e) => setDeleteTotpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                              placeholder="123456"
-                              className="w-full rounded-xl glass-input border-red-200/80 pl-9 pr-3.5 py-2 text-sm font-mono tracking-widest focus:border-red-600"
-                            />
-                          </div>
-
-                          {deleteError && (
-                            <div className="text-xs font-medium text-red-800">{deleteError}</div>
-                          )}
-
-                          <div className="flex items-center justify-end gap-2.5">
-                            <button
-                              type="button"
-                              disabled={deletingVault}
-                              onClick={() => {
-                                setConfirmDeleteOpen(false);
-                                setDeleteTotpCode('');
-                                setDeleteError(null);
-                              }}
-                              className="px-3.5 py-2 text-xs font-medium text-slate-600 hover:text-slate-900 cursor-pointer"
-                            >
-                              Cancel
-                            </button>
-                            <button
-                              type="submit"
-                              disabled={deletingVault || deleteTotpCode.length !== 6}
-                              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-red-700 hover:bg-red-800 disabled:opacity-50 rounded-lg cursor-pointer"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                              <span>
-                                {deletingVault ? 'Deleting Vault...' : 'Confirm Permanent Delete'}
-                              </span>
-                            </button>
-                          </div>
-                        </form>
-                      )
-                    )}
-                  </div>
-                  </div>
-                  )}
                 </div>
-
-                {/* Settings > Private Local LLM (Ollama only) */}
-                <form
-                  onSubmit={handleSaveSettings}
-                  className="glass-panel rounded-2xl p-6 flex flex-col gap-4"
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div className="flex flex-col gap-0.5 min-w-0">
-                      <div className="flex items-center gap-2">
-                        <h2 className="text-base font-bold text-slate-900">
-                          Private Local LLM
-                        </h2>
-                        <button
-                          type="button"
-                          onClick={() => setShowLocalLlmInfo((prev) => !prev)}
-                          aria-expanded={showLocalLlmInfo}
-                          aria-label="Toggle Private Local LLM details"
-                          title="Know the details"
-                          className={`p-1 rounded-full border transition-colors cursor-pointer ${
-                            showLocalLlmInfo
-                              ? 'bg-teal-700 border-teal-700 text-white'
-                              : 'bg-white/70 border-slate-200/90 text-slate-600 hover:text-teal-800 hover:bg-white'
-                          }`}
-                        >
-                          <Info className="w-3.5 h-3.5" aria-hidden="true" />
-                        </button>
-                      </div>
-                      <p className="text-xs text-slate-600">
-                        Local model{' '}
-                        <span className="font-mono font-semibold text-slate-900">
-                          {llmDraft.model || 'llama3.2'}
-                        </span>{' '}
-                        listening on port{' '}
-                        <span className="font-mono font-semibold text-slate-900">
-                          {effectiveOllamaPort}
-                        </span>{' '}
-                        <span className="text-slate-500">(Ollama)</span>
-                      </p>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-2 shrink-0">
-                      <label htmlFor="llm-model-select" className="sr-only">
-                        Ollama Model Name
-                      </label>
-                      <select
-                        id="llm-model-select"
-                        value={llmDraft.model}
-                        onChange={(e) => {
-                          setLlmDraft({
-                            ...llmDraft,
-                            providerType: 'ollama',
-                            baseUrl: effectiveOllamaBaseUrl,
-                            model: e.target.value,
-                          });
-                          setSettingsSavedNotice(null);
-                        }}
-                        className="rounded-xl glass-input px-3 py-2 text-xs font-mono min-w-[168px]"
-                      >
-                        {Array.from(
-                          new Set(
-                            [llmDraft.model.trim(), ...detectedOllamaModels].filter(Boolean),
-                          ),
-                        ).map((modelName) => (
-                          <option key={modelName} value={modelName}>
-                            {modelName}
-                          </option>
-                        ))}
-                      </select>
-
-                      <button
-                        type="button"
-                        disabled={testingConn}
-                        onClick={handleTestConnection}
-                        className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-teal-900 bg-teal-50/85 hover:bg-teal-100/90 border border-teal-200/85 rounded-lg cursor-pointer whitespace-nowrap"
-                      >
-                        <RefreshCw
-                          className={`w-3.5 h-3.5 ${testingConn ? 'animate-spin' : ''}`}
-                          aria-hidden="true"
-                        />
-                        <span>{testingConn ? 'Testing...' : 'Test Local Connection'}</span>
-                      </button>
-                    </div>
-                  </div>
-
-                  {showLocalLlmInfo && (
-                    <div className="rounded-xl glass-subpanel px-4 py-3 text-xs text-slate-700 leading-relaxed flex flex-col gap-1.5">
-                      <div>
-                        <span className="font-semibold text-slate-900">Runtime:</span> Ollama is the only configured local engine (always at{' '}
-                        <code className="font-mono bg-white/75 px-1 py-0.5 rounded text-slate-900">
-                          {effectiveOllamaBaseUrl}
-                        </code>
-                        ). Start it with{' '}
-                        <code className="font-mono bg-white/75 px-1.5 py-0.5 rounded text-slate-900">
-                          OLLAMA_ORIGINS=&quot;*&quot; ollama serve
-                        </code>{' '}
-                        so your browser can connect directly.
-                      </div>
-                      <div className="text-[11px] text-slate-600">
-                        {detectedOllamaModels.length > 0
-                          ? `Detected ${detectedOllamaModels.length} local Ollama model(s): ${detectedOllamaModels.join(', ')}.`
-                          : 'Click Test Local Connection when Ollama is running to automatically list all pulled local models in the dropdown.'}
-                      </div>
-                    </div>
-                  )}
-
-                  {connectionStatus && (
-                    <div
-                      className={`text-xs font-medium ${
-                        connectionStatus.ok ? 'text-teal-800' : 'text-red-700'
-                      }`}
-                    >
-                      {connectionStatus.message}
-                    </div>
-                  )}
-
-                  <div className="pt-2 border-t border-white/60 flex flex-wrap items-center justify-between gap-3">
-                    {settingsSavedNotice ? (
-                      <span className="text-xs font-medium text-teal-800">
-                        {settingsSavedNotice}
-                      </span>
-                    ) : (
-                      <span />
-                    )}
-                    <button
-                      type="submit"
-                      disabled={savingVault}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-lg cursor-pointer"
-                    >
-                      <Check className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>{savingVault ? 'Saving...' : 'Save Local LLM'}</span>
-                    </button>
-                  </div>
-                </form>
 
                 {/* Settings > Outbound LLM Settings (Separate Section) */}
                 <form
@@ -6652,55 +6014,6 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
         <Layers className="w-3.5 h-3.5 text-teal-800 shrink-0" aria-hidden="true" />
         <span>Threads ({payload.challenges.length})</span>
       </button>
-
-      {/* Bottom-Right Corner 8-Day Pending Inferred Profile Alert (stacked above Threads trigger) */}
-      {isPendingAlertDue && view !== 'settings' && (
-        <aside
-          aria-live="polite"
-          aria-label="Pending inferred profile updates"
-          className="fixed bottom-16 right-4 z-40 w-80 max-w-[calc(100vw-2rem)] rounded-2xl bg-amber-50/95 backdrop-blur-md border border-amber-300/90 shadow-[0_14px_32px_-12px_rgba(180,83,9,0.28)] p-4 flex flex-col gap-2.5"
-        >
-          <div className="flex items-start gap-2">
-            <Sparkles className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" aria-hidden="true" />
-            <div className="min-w-0">
-              <div className="text-xs font-bold text-amber-950">
-                Pending profile inference ({oldestPendingDays} days)
-              </div>
-              <p className="text-[11px] text-amber-900/90 mt-0.5 leading-relaxed">
-                {inferablePendingQueue.length} item(s) waiting to merge into your Inferred Profile. Merge or discard in Settings?
-              </p>
-            </div>
-          </div>
-
-          <ul className="rounded-xl bg-white/75 border border-amber-200/80 px-3 py-2 flex flex-col gap-1.5 text-[11px] text-slate-800">
-            {inferablePendingQueue.slice(0, 3).map((item) => (
-              <li key={item.id} className="truncate">
-                <span className="font-semibold text-slate-900">
-                  {item.threadTitle || formatPendingSourceLabel(item.source)}:
-                </span>{' '}
-                <span className="text-slate-600">{summarizePendingPrompt(item, 56)}</span>
-              </li>
-            ))}
-            {inferablePendingQueue.length > 3 && (
-              <li className="text-[10px] font-medium text-amber-800">
-                +{inferablePendingQueue.length - 3} more pending update(s)
-              </li>
-            )}
-          </ul>
-
-          <button
-            type="button"
-            onClick={() => {
-              navigateToView('settings');
-              window.scrollTo({ top: 0, behavior: 'smooth' });
-            }}
-            className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-amber-700 hover:bg-amber-800 text-white text-xs font-semibold transition-colors cursor-pointer"
-          >
-            <Settings className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-            <span>Merge or Discard in Settings</span>
-          </button>
-        </aside>
-      )}
 
       {/* Active / Resolved Threads Modal Window */}
       {showThreadsModal && (
