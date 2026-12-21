@@ -3084,6 +3084,31 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                     }, 60);
                   };
 
+                  const handleDigDeepFromVariant = (payload: {
+                    title: string;
+                    prompt: string;
+                    variantName: string;
+                    area: string;
+                  }) => {
+                    if (activeChallenge.isLive === false) {
+                      setError('Live is OFF for this thread. Toggle Live back ON to run Stage 2 availability checks.');
+                      return;
+                    }
+                    setError(null);
+                    setPausedNotice(null);
+                    const preparedDraft = buildPreparedDraftForPrompt(
+                      payload.prompt,
+                      'buyer-choice-dig-deep',
+                    );
+                    const routeDecision = getRecommendedProviderForScenario('shopping');
+                    setEscalationModalState({
+                      goalNote: payload.title,
+                      preparedDraft,
+                      suggestedProvider: routeDecision.provider,
+                      suggestedReason: `Stage 2 Dig Deep availability check for ${payload.variantName} (${payload.area}). ${routeDecision.reason}. ${preparedDraft.whyEscalate}`,
+                    });
+                  };
+
                   return (
                     <div className="flex flex-col gap-4">
                       {latestPlanRecord && (
@@ -3093,6 +3118,11 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                           templateId={activeChallenge.templateId}
                           threadTitle={activeChallenge.title}
                           promptText={activeChallenge.initialContext}
+                          onDigDeepPrompt={
+                            activeChallenge.templateId === 'shopping'
+                              ? handleDigDeepFromVariant
+                              : undefined
+                          }
                         />
                       )}
 
@@ -3117,6 +3147,11 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                                 templateId={activeChallenge.templateId}
                                 threadTitle={`${activeChallenge.title} (Earlier Version)`}
                                 promptText={activeChallenge.initialContext}
+                                onDigDeepPrompt={
+                                  activeChallenge.templateId === 'shopping'
+                                    ? handleDigDeepFromVariant
+                                    : undefined
+                                }
                               />
                             ))}
                         </div>

@@ -6,8 +6,8 @@
       "id": "shopping",
       "label": "Buyer's Choice",
       "category": "Shopping & Value",
-      "defaultVersion": "v2",
-      "latestVersion": "v2",
+      "defaultVersion": "v3",
+      "latestVersion": "v3",
       "versions": [
         {
           "version": "v1",
@@ -20,8 +20,31 @@
           "version": "v2",
           "name": "Buy-Safe Alerts & Resources (Aligned)",
           "createdAt": "2026-12-20",
-          "changelog": "Synced with Trips & Personal Commute. Enforces full === VERDICT ===, === ALERTS ===, === ONLINE ===, === OFFLINE ===, and === CONTACTS & LINKS === across all modes.",
+          "changelog": "Single-stage Online vs. Offline comparison with full === VERDICT ===, === ALERTS ===, === ONLINE ===, === OFFLINE ===, and === CONTACTS & LINKS ===.",
           "file": "shopping/v2.md"
+        },
+        {
+          "version": "v3",
+          "name": "2-Stage Advisor (Discover → Dig Deep)",
+          "createdAt": "2026-12-21",
+          "changelog": "Stage 1 takes Item + 3-line Purpose (+ optional Pincode/Code/Budget) and suggests 3–4 concrete variants with honest quick-commerce tips and no fake prices. Clicking Dig Deep runs Stage 2 for that one model.",
+          "file": "shopping/v3.md"
+        }
+      ]
+    },
+    {
+      "id": "shopping_dig_deep",
+      "label": "Buyer's Choice · Stage 2 (Dig Deep)",
+      "category": "Shopping & Value",
+      "defaultVersion": "v1",
+      "latestVersion": "v1",
+      "versions": [
+        {
+          "version": "v1",
+          "name": "Single-Variant Availability Check",
+          "createdAt": "2026-12-21",
+          "changelog": "Triggered when clicking Dig Deep on any Stage 1 variant. Checks honest 10–15 min quick-commerce, online links, and 3–4 nearby authorized stores for that one model.",
+          "file": "shopping_dig_deep/v1.md"
         }
       ]
     },

@@ -93,7 +93,7 @@ export function resolveActivePromptVersion(
     return chosen;
   }
   if (section?.defaultVersion) return section.defaultVersion;
-  return sectionId === 'shopping' ? 'v2' : 'v1';
+  return sectionId === 'shopping' ? 'v3' : 'v1';
 }
 
 /**

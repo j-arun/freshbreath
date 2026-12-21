@@ -721,6 +721,12 @@ interface PublicResponseCardProps {
   templateId?: LifeProjectTemplateId;
   threadTitle?: string;
   promptText?: string;
+  onDigDeepPrompt?: (payload: {
+    title: string;
+    prompt: string;
+    variantName: string;
+    area: string;
+  }) => void;
 }
 
 export const PublicResponseCard: React.FC<PublicResponseCardProps> = ({
@@ -728,6 +734,7 @@ export const PublicResponseCard: React.FC<PublicResponseCardProps> = ({
   templateId,
   threadTitle,
   promptText,
+  onDigDeepPrompt,
 }) => {
   const [copiedPrompt, setCopiedPrompt] = useState(false);
 
@@ -747,15 +754,16 @@ export const PublicResponseCard: React.FC<PublicResponseCardProps> = ({
   );
   const hasBuyerChoiceMarkers = useMemo(
     () =>
-      /^===\s*(?:VERDICT|ONLINE|OFFLINE|ALERTS|RESOURCES|CONTACTS\s*&\s*LINKS)\b/im.test(
+      /^===\s*(?:VARIANTS|CHANNEL_NOTE|VERDICT|ONLINE|OFFLINE|ALERTS|RESOURCES|CONTACTS\s*&\s*LINKS)\b/im.test(
         record.responseText,
       ),
     [record.responseText],
   );
   const looksLikeBuyerChoice = useMemo(
     () =>
-      /^===\s*VERDICT\s*===/im.test(record.responseText) &&
-      /\b(?:ONLINE_WEIGHT|OFFLINE_WEIGHT)\s*:/i.test(record.responseText),
+      /^===\s*VARIANTS\s*===/im.test(record.responseText) ||
+      (/^===\s*VERDICT\s*===/im.test(record.responseText) &&
+        /\b(?:ONLINE_WEIGHT|OFFLINE_WEIGHT)\s*:/i.test(record.responseText)),
     [record.responseText],
   );
   const useTripsDashboard = templateId === 'trips' && hasTripsMarkers;
@@ -879,7 +887,7 @@ export const PublicResponseCard: React.FC<PublicResponseCardProps> = ({
       ) : useCommuteDashboard ? (
         <CommuteResponseDashboard record={record} />
       ) : useBuyerChoiceDashboard ? (
-        <BuyerChoiceDashboard record={record} />
+        <BuyerChoiceDashboard record={record} onDigDeepPrompt={onDigDeepPrompt} />
       ) : (
         <div className="flex flex-col gap-4">
           {/* At-a-Glance Elevated Hero Stage */}

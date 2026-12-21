@@ -1,13 +1,17 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowRight,
   BadgePercent,
   Box,
   CalendarClock,
+  Check,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Clock,
   Compass,
+  Copy,
   ExternalLink,
   GripHorizontal,
   LayoutGrid,
@@ -30,6 +34,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { EscalationRecord } from '../types/planner';
+import { applyPromptNarrative, fetchPromptTemplate } from '../utils/promptRegistry';
 import {
   evaluateUrlTrust,
   sanitizePhoneHref,
@@ -112,8 +117,36 @@ export interface OfflineStorePick {
   link?: { label: string; href: string; official: boolean };
 }
 
+export interface BuyerChoiceChannelNote {
+  quickCommerce: string;
+  bestApproach: string;
+  avoidTrap: string;
+}
+
+export interface BuyerChoiceVariant {
+  name: string;
+  brand: string;
+  code: string;
+  tier: string;
+  budgetRange: string;
+  whyItFits: string;
+  pros: string[];
+  watchOut: string;
+  quickCommerce: string;
+  link?: { label: string; href: string; official: boolean };
+}
+
+export interface BuyerChoiceDigDeepPayload {
+  title: string;
+  prompt: string;
+  variantName: string;
+  area: string;
+}
+
 export interface ParsedBuyerChoiceBlueprint {
   isStructured: boolean;
+  channelNote: BuyerChoiceChannelNote | null;
+  variants: BuyerChoiceVariant[];
   verdict: BuyerChoiceVerdict | null;
   alerts: BuyerChoiceAlert[];
   online: OnlineProductPick[];
@@ -121,6 +154,97 @@ export interface ParsedBuyerChoiceBlueprint {
   links: BuyerChoiceLink[];
   phones: BuyerChoicePhone[];
   blockedLinkCount: number;
+}
+
+type DigDeepUrgency = 'express' | 'standard' | 'walkin';
+
+const FALLBACK_DIG_DEEP_TEMPLATE = `{{narrative}}
+
+STAGE 2 — DIG DEEP FOR THIS ONE SELECTED VARIANT:
+Search where to check and buy **this exact model** around the stated area/pincode.
+- Be strictly honest: if live stock, exact selling price, MRP, or promo expiry date is NOT confirmed in search results, write "Check live" instead of guessing.
+- Check whether 10–15 minute quick-commerce delivery (Blinkit, Zepto, Swiggy Instamart) realistically stocks this exact item/size in this area/pincode.
+- Prefer verified official store/brand/search/Google Maps HTTPS links.
+
+=== VERDICT ===
+ONLINE_WEIGHT: <e.g. 45%>
+OFFLINE_WEIGHT: <e.g. 55%>
+ONLINE_RATING: <e.g. 4.2/5>
+OFFLINE_RATING: <e.g. 4.6/5>
+BEST_CHANNEL: <Online | Offline Store | Both — Depends on Need>
+WHY: <1-2 crisp sentences weighing try-on/fit, counterfeit risk, warranty, and speed>
+BUDGET_VERDICT: <Fits Budget | Stretch Recommended | Check Live Price — brief judgment>
+STRETCH_TIP: <Optional upgrade tip>
+SAVE_TIP: <Optional verified savings tip>
+
+=== ALERTS ===
+ALERT: <Category> | <Window> | <Short crisp title> | <Exact check before paying> | <Official HTTPS URL or blank>
+
+=== ONLINE ===
+STORE: <Platform name>
+ITEM: <Exact selected model / variant>
+CODE: <Article / SKU code if confirmed, else blank>
+QTY: <1 Unit / size>
+TOP_PICK: <Yes — brief reason | No>
+RATING: <Platform/seller trust note>
+PRICE: <Confirmed typical range OR Check live>
+MRP: <If confirmed, else blank>
+DISCOUNT: <Only confirmed ongoing offer notes, else Check live offers>
+DELIVERY: <Realistic ETA e.g. 10–15 mins (Express) | Same-day | 2–4 days>
+QUICK_COMMERCE: <Yes | No>
+AUTH_CHECK: <Authorized seller check / serial verification>
+LINK: <Verified official HTTPS search or product URL>
+
+=== OFFLINE ===
+STORE: <Shop / authorized brand outlet name>
+ITEM: <Exact selected model / category stocked>
+CODE: <Article / SKU code if confirmed, else blank>
+QTY: <1 Unit / size>
+TOP_PICK: <Yes — brief reason | No>
+AREA: <Neighborhood / mall / road near pincode>
+HOURS: <Typical hours — verify before visit>
+RATING: <Approx rating if verified, else blank>
+PRICE: <Typical range OR Check in store>
+MRP: <If confirmed, else blank>
+OFFER: <General store offer note OR Ask in store>
+OFFER_VALID: <Confirm in store>
+CHECK_IN_STORE: <What to inspect/try: size/fit, box code, seal, GST invoice, warranty>
+CONTACT: <Public phone if verified, else omit>
+LINK: <Verified official store locator or Google Maps search HTTPS URL>
+
+=== CONTACTS & LINKS ===
+LINK: <Label> | <Verified official HTTPS URL>
+PHONE: <Label> | <Public phone number>
+
+Strictly trusted HTTPS URLs only — never fabricate URLs or use shorteners.`;
+
+function classifyQuickCommerceTone(note: string): 'yes' | 'maybe' | 'no' {
+  const trimmed = note.trim();
+  if (/^yes\b/i.test(trimmed)) return 'yes';
+  if (/^maybe\b|^partial\b|^limited\b|^depends\b/i.test(trimmed)) return 'maybe';
+  if (/^no\b|^unlikely\b|^not\b/i.test(trimmed)) return 'no';
+  if (/\b(?:blinkit|zepto|instamart)\b/i.test(trimmed) && !/\bnot\b|\bunlikely\b|\brare\b/i.test(trimmed)) {
+    return 'yes';
+  }
+  return 'no';
+}
+
+function extractAreaHintFromPrompt(literalPrompt: string | undefined): string {
+  if (!literalPrompt) return '';
+  const m = literalPrompt.match(/Area\s*\/\s*pincode[^:]*:\s*([^.\n]+)/i);
+  return m?.[1]?.trim() || '';
+}
+
+function extractBudgetHintFromPrompt(literalPrompt: string | undefined): string {
+  if (!literalPrompt) return '';
+  const m = literalPrompt.match(/(?:Rough\s+)?budget(?:\s+range)?[^:]*:\s*([^.\n]+)/i);
+  return m?.[1]?.trim() || '';
+}
+
+function extractSizeHintFromPrompt(literalPrompt: string | undefined): string {
+  if (!literalPrompt) return '';
+  const m = literalPrompt.match(/size\/code\/variant:\s*([^)\n]+)/i);
+  return m?.[1]?.trim() || '';
 }
 
 const DEFAULT_BUY_SAFE_ALERTS: BuyerChoiceAlert[] = [
@@ -270,6 +394,8 @@ export function parseBuyerChoiceBlueprint(
   const text = rawText.replace(/\r\n/g, '\n').trim();
   const result: ParsedBuyerChoiceBlueprint = {
     isStructured: false,
+    channelNote: null,
+    variants: [],
     verdict: null,
     alerts: [],
     online: [],
@@ -325,6 +451,56 @@ export function parseBuyerChoiceBlueprint(
       const end = i + 1 < matches.length ? (matches[i + 1].index ?? text.length) : text.length;
       const body = text.slice(start, end).trim();
       const upper = heading.toUpperCase();
+
+      if (upper.startsWith('CHANNEL_NOTE') || upper.startsWith('CHANNEL NOTE')) {
+        const f = parseKeyValueFields(body);
+        if (f.QUICK_COMMERCE || f.BEST_APPROACH || f.AVOID_TRAP) {
+          result.channelNote = {
+            quickCommerce: f.QUICK_COMMERCE || '',
+            bestApproach: f.BEST_APPROACH || '',
+            avoidTrap: f.AVOID_TRAP || '',
+          };
+        }
+        continue;
+      }
+
+      if (upper.startsWith('VARIANT') || upper.startsWith('SUGGESTED MODEL')) {
+        const chunks = body
+          .split(/(?=^(?:[-*•]\s*)?(?:\*\*)?(?:NAME|MODEL)\s*:)/im)
+          .filter((c) => c.trim());
+        for (const chunk of chunks) {
+          if (result.variants.length >= 6) break;
+          const f = parseKeyValueFields(chunk);
+          const name = f.NAME || f.MODEL || '';
+          if (!name && !f.BRAND && !f.WHY_IT_FITS) continue;
+          const pros = (f.PROS || '')
+            .split(/\s*;\s*/)
+            .map((p) => p.replace(/^[-*•]\s*/, '').trim())
+            .filter(Boolean);
+          const urlMatch = (f.LINK || f.URL || '').match(/https?:\/\/[^\s<>"')\]]+/);
+          const safe = urlMatch
+            ? pushSafeLink(`${f.BRAND ? `${f.BRAND} ` : ''}${name || 'Variant'}`.trim(), urlMatch[0])
+            : undefined;
+          if (!urlMatch && /https?:\/\//i.test(f.LINK || f.URL || '')) {
+            result.blockedLinkCount += 1;
+          }
+          result.variants.push({
+            name: name || 'Suggested Variant',
+            brand: f.BRAND || '',
+            code: f.CODE || f.SKU || '',
+            tier: f.TIER || 'Recommended',
+            budgetRange: f.BUDGET_RANGE || f.PRICE_RANGE || f.PRICE || '',
+            whyItFits: f.WHY_IT_FITS || f.WHY || '',
+            pros,
+            watchOut: f.WATCH_OUT || f.TRADEOFF || f.CON || '',
+            quickCommerce: f.QUICK_COMMERCE || '',
+            link: safe
+              ? { label: safe.hostname, href: safe.href, official: safe.official }
+              : undefined,
+          });
+        }
+        continue;
+      }
 
       if (upper.startsWith('VERDICT')) {
         const f = parseKeyValueFields(body);
@@ -525,6 +701,8 @@ export function parseBuyerChoiceBlueprint(
   }
 
   result.isStructured =
+    Boolean(result.channelNote) ||
+    result.variants.length > 0 ||
     Boolean(result.verdict) ||
     result.alerts.length > 0 ||
     result.online.length > 0 ||
@@ -723,15 +901,165 @@ const ProductThumbnailSlot: React.FC<{
 
 interface BuyerChoiceDashboardProps {
   record: EscalationRecord;
+  onDigDeepPrompt?: (payload: BuyerChoiceDigDeepPayload) => void;
 }
 
 export const BuyerChoiceDashboard: React.FC<BuyerChoiceDashboardProps> = ({
   record,
+  onDigDeepPrompt,
 }) => {
   const parsed = useMemo(
     () => parseBuyerChoiceBlueprint(record.responseText, record.groundingLinks),
     [record.responseText, record.groundingLinks],
   );
+
+  const stage1AreaHint = useMemo(
+    () => extractAreaHintFromPrompt(record.literalPrompt),
+    [record.literalPrompt],
+  );
+  const stage1BudgetHint = useMemo(
+    () => extractBudgetHintFromPrompt(record.literalPrompt),
+    [record.literalPrompt],
+  );
+  const stage1SizeHint = useMemo(
+    () => extractSizeHintFromPrompt(record.literalPrompt),
+    [record.literalPrompt],
+  );
+
+  // Stage 2 "Dig Deep into This" modal state
+  const [selectedVariant, setSelectedVariant] = useState<BuyerChoiceVariant | null>(null);
+  const [digDeepArea, setDigDeepArea] = useState(stage1AreaHint);
+  const [digDeepBudget, setDigDeepBudget] = useState(stage1BudgetHint);
+  const [digDeepUrgency, setDigDeepUrgency] = useState<DigDeepUrgency>('express');
+  const [digDeepError, setDigDeepError] = useState<string | null>(null);
+  const [digDeepBusy, setDigDeepBusy] = useState(false);
+  const [digDeepCopied, setDigDeepCopied] = useState(false);
+  const [showDigDeepPreview, setShowDigDeepPreview] = useState(false);
+
+  const openDigDeepModal = (variant: BuyerChoiceVariant) => {
+    setSelectedVariant(variant);
+    setDigDeepArea((prev) => prev || stage1AreaHint);
+    setDigDeepBudget((prev) => prev || stage1BudgetHint);
+    const qcTone = classifyQuickCommerceTone(variant.quickCommerce);
+    setDigDeepUrgency(qcTone === 'no' ? 'walkin' : 'express');
+    setDigDeepError(null);
+    setDigDeepCopied(false);
+    setShowDigDeepPreview(false);
+  };
+
+  const closeDigDeepModal = () => {
+    setSelectedVariant(null);
+    setDigDeepError(null);
+    setDigDeepCopied(false);
+    setShowDigDeepPreview(false);
+  };
+
+  useEffect(() => {
+    if (!selectedVariant) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') closeDigDeepModal();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [selectedVariant]);
+
+  const buildDigDeepNarrative = (
+    variant: BuyerChoiceVariant,
+    areaValue: string,
+    budgetValue: string,
+    urgency: DigDeepUrgency,
+  ) => {
+    const fullLabel = [variant.brand, variant.name]
+      .filter((s) => s && !variant.name.toLowerCase().includes(variant.brand.toLowerCase()))
+      .join(' ') || variant.name;
+    const urgencyLine =
+      urgency === 'express'
+        ? 'Need urgency: ASAP — check if 10–15 min quick-commerce delivery (Blinkit/Zepto/Instamart) realistically stocks this, plus standard online and nearby walk-in stores.'
+        : urgency === 'walkin'
+          ? 'Need urgency: Walk-in try-on preferred — prioritize reputable authorized nearby stores where I can inspect/try this exact model, alongside online reference options.'
+          : 'Need urgency: Standard 1–3 days delivery is fine — focus on trusted online sellers and reliable nearby authorized stores.';
+
+    return [
+      `Selected exact model to buy: ${fullLabel}${variant.code ? ` (model/article code: ${variant.code})` : ''}.`,
+      stage1SizeHint ? `Requested size/variant note: ${stage1SizeHint}.` : '',
+      variant.budgetRange ? `Stage 1 typical range seen: ${variant.budgetRange}.` : '',
+      `Preferred area / pincode: ${areaValue.trim()}.`,
+      budgetValue.trim() ? `Max budget: ${budgetValue.trim()}.` : '',
+      urgencyLine,
+    ]
+      .filter(Boolean)
+      .join(' ');
+  };
+
+  const buildStage2Prompt = async (
+    variant: BuyerChoiceVariant,
+    areaValue: string,
+    budgetValue: string,
+    urgency: DigDeepUrgency,
+  ): Promise<string> => {
+    const narrative = buildDigDeepNarrative(variant, areaValue, budgetValue, urgency);
+    const loaded = await fetchPromptTemplate('shopping_dig_deep', 'v1');
+    const templateContent = loaded?.content || FALLBACK_DIG_DEEP_TEMPLATE;
+    return applyPromptNarrative(templateContent, narrative);
+  };
+
+  const handleCopyDigDeepPrompt = async () => {
+    if (!selectedVariant) return;
+    if (!digDeepArea.trim()) {
+      setDigDeepError('Please enter your area or pincode first.');
+      return;
+    }
+    setDigDeepError(null);
+    setDigDeepBusy(true);
+    try {
+      const prompt = await buildStage2Prompt(
+        selectedVariant,
+        digDeepArea,
+        digDeepBudget,
+        digDeepUrgency,
+      );
+      await navigator.clipboard.writeText(prompt);
+      setDigDeepCopied(true);
+      window.setTimeout(() => setDigDeepCopied(false), 2000);
+    } catch {
+      setDigDeepError('Could not copy to clipboard. Check browser clipboard permissions.');
+    } finally {
+      setDigDeepBusy(false);
+    }
+  };
+
+  const handleSubmitDigDeep = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedVariant || !onDigDeepPrompt) return;
+    if (!digDeepArea.trim()) {
+      setDigDeepError('Enter an area or pincode so we can check realistic nearby stores & delivery.');
+      return;
+    }
+    setDigDeepError(null);
+    setDigDeepBusy(true);
+    try {
+      const prompt = await buildStage2Prompt(
+        selectedVariant,
+        digDeepArea,
+        digDeepBudget,
+        digDeepUrgency,
+      );
+      const variantLabel =
+        selectedVariant.brand &&
+        !selectedVariant.name.toLowerCase().includes(selectedVariant.brand.toLowerCase())
+          ? `${selectedVariant.brand} ${selectedVariant.name}`
+          : selectedVariant.name;
+      onDigDeepPrompt({
+        title: `Dig Deep: ${variantLabel.slice(0, 48)}`,
+        prompt,
+        variantName: variantLabel,
+        area: digDeepArea.trim(),
+      });
+      closeDigDeepModal();
+    } finally {
+      setDigDeepBusy(false);
+    }
+  };
 
   // Merge parsed alerts with concise fallback buy-safe checks so the floating pane is always useful
   const displayAlerts = useMemo(
@@ -1278,7 +1606,269 @@ export const BuyerChoiceDashboard: React.FC<BuyerChoiceDashboardProps> = ({
         </aside>
       )}
 
-      {/* Top Glass Verdict Panel (mirrors Trips & Commute tabbed glass card) */}
+      {/* Stage 1 (v3): Quick-Commerce Honesty & Strategy Banner */}
+      {parsed.channelNote && (
+        <section className="glass-panel rounded-3xl p-4 sm:p-5 flex flex-col gap-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <div className="inline-flex items-center gap-2">
+              <span className="w-8 h-8 rounded-xl bg-slate-900/6 border border-slate-200/80 flex items-center justify-center text-teal-800 shrink-0">
+                <Sparkles className="w-4 h-4" aria-hidden="true" />
+              </span>
+              <div>
+                <div className="text-sm font-bold text-slate-900">
+                  Stage 1 · Pick the Right Variant First
+                </div>
+                <div className="text-[11px] font-medium text-slate-600">
+                  Compare 3–4 real models below, then click <strong className="text-slate-900">Dig Deep into This</strong> for nearby shops &amp; delivery
+                </div>
+              </div>
+            </div>
+            {stage1AreaHint && (
+              <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-teal-900 bg-teal-50/90 border border-teal-200/80 px-2.5 py-1 rounded-xl">
+                <MapPin className="w-3 h-3 text-teal-700 shrink-0" aria-hidden="true" />
+                <span>{stage1AreaHint}</span>
+              </span>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            {parsed.channelNote.quickCommerce && (() => {
+              const qcTone = classifyQuickCommerceTone(parsed.channelNote.quickCommerce);
+              const toneClasses =
+                qcTone === 'yes'
+                  ? 'bg-gradient-to-br from-emerald-50/90 via-teal-50/65 to-white/90 border-emerald-200/85 text-emerald-950'
+                  : qcTone === 'maybe'
+                    ? 'bg-gradient-to-br from-amber-50/90 via-orange-50/65 to-white/90 border-amber-200/85 text-amber-950'
+                    : 'bg-gradient-to-br from-slate-50/92 via-white/85 to-rose-50/55 border-slate-200/90 text-slate-900';
+              return (
+                <div className={`rounded-2xl border p-3.5 flex flex-col gap-1 ${toneClasses}`}>
+                  <div className="inline-flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-wider">
+                    {qcTone === 'yes' ? (
+                      <Zap className="w-3.5 h-3.5 text-emerald-700 shrink-0" aria-hidden="true" />
+                    ) : qcTone === 'maybe' ? (
+                      <Clock className="w-3.5 h-3.5 text-amber-700 shrink-0" aria-hidden="true" />
+                    ) : (
+                      <Store className="w-3.5 h-3.5 text-slate-600 shrink-0" aria-hidden="true" />
+                    )}
+                    <span>10–15 Min Quick-Commerce?</span>
+                  </div>
+                  <p className="text-xs font-semibold leading-relaxed">
+                    {parsed.channelNote.quickCommerce}
+                  </p>
+                </div>
+              );
+            })()}
+
+            {parsed.channelNote.bestApproach && (
+              <div className="rounded-2xl bg-white/70 border border-white/90 shadow-[0_0_0_1px_rgba(15,23,42,0.05),inset_0_1px_0_rgba(255,255,255,0.95)] p-3.5 flex flex-col gap-1">
+                <div className="inline-flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-wider text-teal-800">
+                  <Compass className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span>Smartest Way to Narrow Down</span>
+                </div>
+                <p className="text-xs text-slate-800 leading-relaxed">
+                  {parsed.channelNote.bestApproach}
+                </p>
+              </div>
+            )}
+
+            {parsed.channelNote.avoidTrap && (
+              <div className="rounded-2xl bg-gradient-to-br from-rose-50/75 via-white/80 to-amber-50/55 border border-rose-200/75 p-3.5 flex flex-col gap-1">
+                <div className="inline-flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-wider text-rose-800">
+                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span>#1 Mistake to Avoid</span>
+                </div>
+                <p className="text-xs text-slate-800 leading-relaxed">
+                  {parsed.channelNote.avoidTrap}
+                </p>
+              </div>
+            )}
+          </div>
+        </section>
+      )}
+
+      {/* Stage 1 (v3): 3–4 Concrete Model / Variant Cards */}
+      {parsed.variants.length > 0 && (
+        <section className="flex flex-col gap-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="inline-flex items-center gap-2">
+              <ShoppingBag className="w-4 h-4 text-teal-800 shrink-0" aria-hidden="true" />
+              <h3 className="text-sm sm:text-base font-bold text-slate-900">
+                Suggested Variants ({parsed.variants.length})
+              </h3>
+            </div>
+            <span className="text-[11px] font-medium text-slate-600">
+              Typical market ranges only — verify live price in Stage 2
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {parsed.variants.map((variant, idx) => {
+              const qcTone = classifyQuickCommerceTone(variant.quickCommerce);
+              const isOverall = /overall|top/i.test(variant.tier);
+              const isComfort = /comfort/i.test(variant.tier);
+              const isStretch = /stretch|upgrade|premium/i.test(variant.tier);
+              const cardBg = isOverall
+                ? 'linear-gradient(145deg, rgba(240, 253, 250, 0.90) 0%, rgba(255, 255, 255, 0.78) 54%, rgba(224, 242, 254, 0.66) 100%)'
+                : isComfort
+                  ? 'linear-gradient(145deg, rgba(236, 253, 245, 0.88) 0%, rgba(255, 255, 255, 0.78) 54%, rgba(204, 251, 241, 0.60) 100%)'
+                  : isStretch
+                    ? 'linear-gradient(145deg, rgba(238, 242, 255, 0.88) 0%, rgba(255, 255, 255, 0.78) 54%, rgba(224, 231, 255, 0.64) 100%)'
+                    : 'linear-gradient(145deg, rgba(255, 247, 237, 0.86) 0%, rgba(255, 255, 255, 0.78) 54%, rgba(254, 243, 199, 0.56) 100%)';
+              const cardBorder = isOverall
+                ? 'border-teal-200/90'
+                : isComfort
+                  ? 'border-emerald-200/85'
+                  : isStretch
+                    ? 'border-indigo-200/85'
+                    : 'border-amber-200/85';
+              const tierAccent = isOverall
+                ? 'text-teal-800'
+                : isComfort
+                  ? 'text-emerald-800'
+                  : isStretch
+                    ? 'text-indigo-800'
+                    : 'text-amber-800';
+
+              return (
+                <article
+                  key={`${variant.brand}-${variant.name}-${idx}`}
+                  style={{ background: cardBg }}
+                  className={`rounded-3xl backdrop-blur-2xl border ${cardBorder} p-4 sm:p-5 flex flex-col gap-3 relative overflow-hidden shadow-[0_22px_44px_-22px_rgba(15,23,42,0.26),inset_0_1px_0_rgba(255,255,255,0.9)]`}
+                >
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-x-0 top-0 h-12 bg-gradient-to-b from-white/50 to-transparent"
+                  />
+
+                  {/* Top metadata row */}
+                  <div className="flex items-start justify-between gap-2 relative z-10">
+                    <div className="min-w-0">
+                      <div className={`text-[10.5px] font-extrabold uppercase tracking-wider ${tierAccent}`}>
+                        {variant.tier}
+                        {variant.brand ? ` · ${variant.brand}` : ''}
+                      </div>
+                      <h4 className="text-[15px] font-extrabold text-slate-950 leading-snug mt-0.5">
+                        {variant.name}
+                      </h4>
+                      {variant.code && (
+                        <div className="text-[10.5px] font-mono font-semibold text-slate-500 mt-0.5">
+                          Code: {variant.code}
+                        </div>
+                      )}
+                    </div>
+                    {variant.budgetRange && (
+                      <div className="text-right shrink-0 rounded-2xl bg-white/75 border border-white/90 px-2.5 py-1.5 shadow-[0_0_0_1px_rgba(15,23,42,0.04)]">
+                        <div className="text-[9.5px] font-bold uppercase tracking-wider text-slate-500">
+                          Typical
+                        </div>
+                        <div className="text-[11.5px] font-extrabold text-slate-950 tabular-nums max-w-[135px] leading-tight">
+                          {variant.budgetRange.replace(/^typically\s*/i, '')}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Why it fits */}
+                  {variant.whyItFits && (
+                    <p className="text-xs sm:text-[12.5px] font-medium text-slate-800 leading-relaxed relative z-10">
+                      {variant.whyItFits}
+                    </p>
+                  )}
+
+                  {/* Pros list */}
+                  {variant.pros.length > 0 && (
+                    <div className="rounded-2xl bg-white/65 border border-white/85 p-3 flex flex-col gap-1.5 relative z-10">
+                      {variant.pros.map((pro, pIdx) => (
+                        <div
+                          key={pIdx}
+                          className="flex items-start gap-1.5 text-[11.5px] text-slate-800 leading-snug"
+                        >
+                          <CheckCircle2
+                            className="w-3.5 h-3.5 text-emerald-700 shrink-0 mt-0.5"
+                            aria-hidden="true"
+                          />
+                          <span>{pro}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Watch-out + honest quick-commerce note */}
+                  <div className="flex flex-col gap-1.5 relative z-10">
+                    {variant.watchOut && (
+                      <div className="flex items-start gap-1.5 text-[11px] text-amber-950 leading-snug">
+                        <AlertTriangle
+                          className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5"
+                          aria-hidden="true"
+                        />
+                        <span>
+                          <strong className="font-bold">Watch out:</strong> {variant.watchOut}
+                        </span>
+                      </div>
+                    )}
+                    {variant.quickCommerce && (
+                      <div
+                        className={`flex items-start gap-1.5 text-[11px] font-medium leading-snug ${
+                          qcTone === 'yes'
+                            ? 'text-emerald-900'
+                            : qcTone === 'maybe'
+                              ? 'text-amber-900'
+                              : 'text-slate-600'
+                        }`}
+                      >
+                        {qcTone === 'yes' ? (
+                          <Zap className="w-3.5 h-3.5 text-emerald-700 shrink-0 mt-0.5" aria-hidden="true" />
+                        ) : qcTone === 'maybe' ? (
+                          <Clock className="w-3.5 h-3.5 text-amber-700 shrink-0 mt-0.5" aria-hidden="true" />
+                        ) : (
+                          <Store className="w-3.5 h-3.5 text-slate-500 shrink-0 mt-0.5" aria-hidden="true" />
+                        )}
+                        <span>
+                          <strong className="font-bold">10–15 min:</strong> {variant.quickCommerce}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Card Footer: Official Link + Dig Deep into This CTA */}
+                  <div className="mt-auto pt-3 border-t border-slate-900/8 flex flex-wrap items-center justify-between gap-2 relative z-10">
+                    {variant.link ? (
+                      <a
+                        href={variant.link.href}
+                        target="_blank"
+                        rel="noopener noreferrer nofollow"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/80 hover:bg-white border border-slate-200/90 text-[11px] font-semibold text-teal-900 transition-colors"
+                      >
+                        {variant.link.official ? (
+                          <ShieldCheck className="w-3.5 h-3.5 text-emerald-700 shrink-0" aria-hidden="true" />
+                        ) : (
+                          <ExternalLink className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                        )}
+                        <span className="truncate max-w-[140px]">Inspect Official</span>
+                      </a>
+                    ) : (
+                      <span className="text-[10.5px] text-slate-500 font-medium">
+                        No direct link verified
+                      </span>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => openDigDeepModal(variant)}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-teal-800 text-white text-xs font-bold transition-colors cursor-pointer shadow-[0_8px_18px_-10px_rgba(15,23,42,0.55)]"
+                    >
+                      <span>Dig Deep into This</span>
+                      <ArrowRight className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    </button>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {/* Top Glass Verdict Panel (Stage 2 / v2 — mirrors Trips & Commute tabbed glass card) */}
       {parsed.verdict && (
         <section className="glass-panel rounded-3xl p-4 sm:p-5 flex flex-col gap-4">
           <div className="flex flex-wrap items-center justify-between gap-2.5">
@@ -1594,6 +2184,190 @@ export const BuyerChoiceDashboard: React.FC<BuyerChoiceDashboardProps> = ({
             </div>
           )}
         </section>
+      )}
+
+      {/* Stage 2 "Dig Deep into This" Modal */}
+      {selectedVariant && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/55 backdrop-blur-md"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) closeDigDeepModal();
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="dig-deep-modal-title"
+            className="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-3xl bg-white/95 backdrop-blur-2xl border border-white/90 shadow-[0_32px_80px_-24px_rgba(15,23,42,0.55)] p-5 sm:p-6 flex flex-col gap-4"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <div className="text-[10.5px] font-extrabold uppercase tracking-wider text-teal-800">
+                  Stage 2 · Availability &amp; Nearby Store Check
+                </div>
+                <h3
+                  id="dig-deep-modal-title"
+                  className="text-base sm:text-lg font-extrabold text-slate-950 leading-snug mt-0.5"
+                >
+                  Dig Deep into This Model
+                </h3>
+              </div>
+              <button
+                type="button"
+                aria-label="Close Dig Deep dialog"
+                onClick={closeDigDeepModal}
+                className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center justify-center cursor-pointer shrink-0"
+              >
+                <X className="w-4 h-4" aria-hidden="true" />
+              </button>
+            </div>
+
+            {/* Selected Variant Summary */}
+            <div className="rounded-2xl bg-gradient-to-br from-teal-50/90 via-white to-sky-50/75 border border-teal-200/80 p-3.5 flex flex-col gap-1">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[10.5px] font-extrabold uppercase tracking-wider text-teal-800">
+                  {selectedVariant.tier}
+                  {selectedVariant.brand ? ` · ${selectedVariant.brand}` : ''}
+                </span>
+                {selectedVariant.budgetRange && (
+                  <span className="text-[11px] font-bold text-slate-700 tabular-nums">
+                    {selectedVariant.budgetRange.replace(/^typically\s*/i, '')}
+                  </span>
+                )}
+              </div>
+              <div className="text-sm font-extrabold text-slate-950">{selectedVariant.name}</div>
+              {selectedVariant.code && (
+                <div className="text-[11px] font-mono text-slate-500">
+                  Code: {selectedVariant.code}
+                </div>
+              )}
+            </div>
+
+            <form onSubmit={(e) => void handleSubmitDigDeep(e)} className="flex flex-col gap-3.5">
+              <label className="flex flex-col gap-1.5">
+                <span className="text-xs font-bold text-slate-800">
+                  Area / Pincode <span className="text-rose-600">*</span>
+                </span>
+                <input
+                  type="text"
+                  required
+                  value={digDeepArea}
+                  onChange={(e) => {
+                    setDigDeepArea(e.target.value);
+                    if (digDeepError) setDigDeepError(null);
+                  }}
+                  placeholder="e.g., 560038 / Indiranagar, Bengaluru"
+                  className="w-full rounded-xl bg-white border border-slate-300/90 focus:border-teal-600 focus:ring-2 focus:ring-teal-500/20 px-3.5 py-2.5 text-sm text-slate-900 outline-none"
+                />
+              </label>
+
+              <label className="flex flex-col gap-1.5">
+                <span className="text-xs font-bold text-slate-800">
+                  Max Budget <span className="text-slate-400 font-medium">(optional)</span>
+                </span>
+                <input
+                  type="text"
+                  value={digDeepBudget}
+                  onChange={(e) => setDigDeepBudget(e.target.value)}
+                  placeholder="e.g., Under ₹4,000"
+                  className="w-full rounded-xl bg-white border border-slate-300/90 focus:border-teal-600 focus:ring-2 focus:ring-teal-500/20 px-3.5 py-2.5 text-sm text-slate-900 outline-none"
+                />
+              </label>
+
+              <div className="flex flex-col gap-1.5">
+                <span className="text-xs font-bold text-slate-800">How soon do you need it?</span>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  {(
+                    [
+                      { id: 'express', label: '10–15 min if available', icon: Zap },
+                      { id: 'standard', label: 'Standard 1–3 days', icon: Truck },
+                      { id: 'walkin', label: 'Walk-in try-on', icon: Store },
+                    ] as const
+                  ).map((opt) => {
+                    const Icon = opt.icon;
+                    const active = digDeepUrgency === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setDigDeepUrgency(opt.id)}
+                        className={`inline-flex items-center justify-center gap-1.5 px-2.5 py-2.5 rounded-xl border text-[11.5px] font-bold transition-all cursor-pointer ${
+                          active
+                            ? 'bg-slate-900 text-white border-slate-900 shadow-sm'
+                            : 'bg-slate-50 hover:bg-white text-slate-700 border-slate-200'
+                        }`}
+                      >
+                        <Icon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                        <span className="truncate">{opt.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div>
+                <button
+                  type="button"
+                  onClick={() => setShowDigDeepPreview((prev) => !prev)}
+                  className="text-[11px] font-semibold text-teal-800 hover:underline cursor-pointer"
+                >
+                  {showDigDeepPreview ? 'Hide prompt focus' : 'Show what Stage 2 will check'}
+                </button>
+                {showDigDeepPreview && (
+                  <p className="mt-1.5 rounded-xl bg-slate-50 border border-slate-200 p-2.5 text-[11px] text-slate-600 leading-relaxed">
+                    {buildDigDeepNarrative(
+                      selectedVariant,
+                      digDeepArea || '<your area/pincode>',
+                      digDeepBudget,
+                      digDeepUrgency,
+                    )}
+                  </p>
+                )}
+              </div>
+
+              {digDeepError && (
+                <div className="rounded-xl bg-rose-50 border border-rose-200 px-3 py-2 text-xs font-semibold text-rose-800">
+                  {digDeepError}
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-slate-200/80">
+                <button
+                  type="button"
+                  disabled={digDeepBusy}
+                  onClick={() => void handleCopyDigDeepPrompt()}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white hover:bg-slate-50 border border-slate-300 text-xs font-bold text-slate-800 cursor-pointer disabled:opacity-60"
+                >
+                  {digDeepCopied ? (
+                    <>
+                      <Check className="w-3.5 h-3.5 text-emerald-700" aria-hidden="true" />
+                      <span>Copied!</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Copy Stage 2 Prompt</span>
+                    </>
+                  )}
+                </button>
+
+                {onDigDeepPrompt && (
+                  <button
+                    type="submit"
+                    disabled={digDeepBusy}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-900 hover:bg-teal-800 text-white text-xs font-bold cursor-pointer transition-colors disabled:opacity-60 shadow-[0_8px_18px_-10px_rgba(15,23,42,0.55)]"
+                  >
+                    <Sparkles className="w-3.5 h-3.5 text-teal-300 shrink-0" aria-hidden="true" />
+                    <span>{digDeepBusy ? 'Preparing…' : 'Run Availability Check'}</span>
+                  </button>
+                )}
+              </div>
+              <p className="text-[10.5px] text-slate-500 leading-snug">
+                Opens your standard review gate first — nothing is sent until you approve it.
+              </p>
+            </form>
+          </div>
+        </div>
       )}
     </div>
   );
