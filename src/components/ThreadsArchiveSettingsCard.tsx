@@ -124,7 +124,7 @@ export const ThreadsArchiveSettingsCard: React.FC<ThreadsArchiveSettingsCardProp
       setStatusMessage(
         trimmed
           ? `Export folder saved: ${trimmed}`
-          : `Using default export folder: ${defaultFolderPath || 'data/thread-exports'}`,
+          : `Using default export folder: ${defaultFolderPath || '~/freshbreath/data/thread-exports'}`,
       );
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : 'Could not save folder path.');
@@ -275,7 +275,7 @@ export const ThreadsArchiveSettingsCard: React.FC<ThreadsArchiveSettingsCardProp
     }
   };
 
-  const activeFolderLabel = folderDraft.trim() || defaultFolderPath || 'data/thread-exports';
+  const activeFolderLabel = folderDraft.trim() || defaultFolderPath || '~/freshbreath/data/thread-exports';
 
   return (
     <div className="glass-panel rounded-2xl p-5 sm:p-6 flex flex-col gap-4">
@@ -309,7 +309,7 @@ export const ThreadsArchiveSettingsCard: React.FC<ThreadsArchiveSettingsCardProp
             type="text"
             value={folderDraft}
             onChange={(e) => setFolderDraft(e.target.value)}
-            placeholder={defaultFolderPath || 'Leave blank for default data/thread-exports folder'}
+            placeholder={defaultFolderPath || '~/freshbreath/data/thread-exports'}
             className="flex-1 rounded-xl glass-input px-3.5 py-2 text-xs font-mono text-slate-900"
           />
           <div className="flex items-center gap-2 shrink-0">

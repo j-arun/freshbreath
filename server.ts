@@ -27,7 +27,14 @@ const PORT = Number(process.env.PORT) || 8001;
 const DATA_DIR = path.resolve(__dirname, 'data');
 const VAULT_DIR = path.resolve(DATA_DIR, 'vaults');
 const TEST_SANDBOX_FILE = path.resolve(DATA_DIR, 'test-sandbox.json');
-const DEFAULT_THREAD_EXPORTS_DIR = path.resolve(DATA_DIR, 'thread-exports');
+const USER_HOME_DIR =
+  os.homedir() || process.env.USERPROFILE || process.env.HOME || __dirname;
+const DEFAULT_THREAD_EXPORTS_DIR = path.resolve(
+  USER_HOME_DIR,
+  'freshbreath',
+  'data',
+  'thread-exports',
+);
 fs.mkdirSync(VAULT_DIR, { recursive: true });
 fs.mkdirSync(DEFAULT_THREAD_EXPORTS_DIR, { recursive: true });
 

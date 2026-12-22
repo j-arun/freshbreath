@@ -30,6 +30,7 @@ import {
   History,
   Plane,
   Play,
+  Radio,
   RefreshCw,
   RotateCcw,
   Search,
@@ -69,6 +70,7 @@ import {
   exportTripPlanZip,
   mapQuickAnswerRecords,
 } from '../utils/exportTripZip';
+import { TourGuardianModal } from './TourGuardianModal';
 
 export interface TripAlertItem {
   category: string;
@@ -1935,6 +1937,7 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
   const [planMotionPlaying, setPlanMotionPlaying] = useState(true);
   const [explorePlaying, setExplorePlaying] = useState(true);
   const [showTimelineModal, setShowTimelineModal] = useState(false);
+  const [tourGuardianPlanIndex, setTourGuardianPlanIndex] = useState<number | null>(null);
   const [timelineCompareMode, setTimelineCompareMode] = useState<'all' | number>('all');
 
   useEffect(() => {
@@ -3483,6 +3486,15 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
 
                   <button
                     type="button"
+                    onClick={() => setTourGuardianPlanIndex(activePlanIndex)}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold cursor-pointer whitespace-nowrap transition-colors"
+                  >
+                    <Radio className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    <span>Live Prompt</span>
+                  </button>
+
+                  <button
+                    type="button"
                     onClick={() => setShowTimelineModal(true)}
                     className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-900 hover:bg-teal-800 text-white text-xs font-semibold cursor-pointer whitespace-nowrap transition-colors shadow-[0_8px_18px_-10px_rgba(15,23,42,0.55)]"
                   >
@@ -3868,6 +3880,14 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
                     })}
                   </div>
                 )}
+                <button
+                  type="button"
+                  onClick={() => setTourGuardianPlanIndex(planIdx)}
+                  className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-[10.5px] font-bold cursor-pointer transition-colors whitespace-nowrap"
+                >
+                  <Radio className="w-3 h-3 shrink-0" aria-hidden="true" />
+                  <span>{getPlanShortLabel(plan, planIdx)} Live Prompt</span>
+                </button>
               </div>
 
               {/* Sleek Alternating Horizontal Ribbon */}
@@ -4220,6 +4240,22 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
           </div>
         );
       })()}
+      <TourGuardianModal
+        open={tourGuardianPlanIndex !== null}
+        initialPlanIndex={tourGuardianPlanIndex ?? activePlanIndex}
+        parsed={parsed}
+        title={exportTitle || 'Trip Plan'}
+        destination={tripDestHint || undefined}
+        providerLabel={record.provider === 'claude' ? "Anthropic's Claude" : "Google's Gemini"}
+        snapshotNumber={activeSnapshotNumber}
+        snapshotLabel={activeSnapshotLabel}
+        activeHotelName={activeAnchoredCache?.stayName}
+        activeHotelArea={activeAnchoredCache?.stayArea}
+        activeHotelPrice={activeAnchoredCache?.stayPrice}
+        activeHotelVerdict={activeAnchoredCache?.insight?.timeVerdict}
+        costEstimateLine={costEstimateLine}
+        onClose={() => setTourGuardianPlanIndex(null)}
+      />
     </div>
   );
 };
