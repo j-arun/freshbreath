@@ -14,7 +14,7 @@ import {
   Compass,
   ExternalLink,
   Footprints,
-  GripHorizontal,
+  GitCommitHorizontal,
   Layers,
   MessageCircle,
   Moon,
@@ -854,65 +854,27 @@ export const CommuteResponseDashboard: React.FC<CommuteResponseDashboardProps> =
     [record.responseText, record.groundingLinks],
   );
 
-  // Floating right-hand Alerts & Precautions pane — defaults to OPEN & DRAGGABLE
-  const [showAlerts, setShowAlerts] = useState(true);
-  const [alertIndex, setAlertIndex] = useState(0);
-  const alertPaneRef = useRef<HTMLElement>(null);
-  const [alertPos, setAlertPos] = useState<{ x: number; y: number } | null>(null);
-  const dragStateRef = useRef<{
-    pointerId: number;
-    offsetX: number;
-    offsetY: number;
-  } | null>(null);
-
-  useEffect(() => {
-    const handleMove = (e: PointerEvent) => {
-      const drag = dragStateRef.current;
-      const pane = alertPaneRef.current;
-      if (!drag || drag.pointerId !== e.pointerId || !pane) return;
-      const rect = pane.getBoundingClientRect();
-      const maxX = Math.max(8, window.innerWidth - rect.width - 8);
-      const maxY = Math.max(8, window.innerHeight - rect.height - 8);
-      const nextX = Math.min(Math.max(8, e.clientX - drag.offsetX), maxX);
-      const nextY = Math.min(Math.max(8, e.clientY - drag.offsetY), maxY);
-      setAlertPos({ x: nextX, y: nextY });
-    };
-    const handleUp = (e: PointerEvent) => {
-      if (dragStateRef.current?.pointerId === e.pointerId) {
-        dragStateRef.current = null;
-      }
-    };
-    window.addEventListener('pointermove', handleMove);
-    window.addEventListener('pointerup', handleUp);
-    window.addEventListener('pointercancel', handleUp);
-    return () => {
-      window.removeEventListener('pointermove', handleMove);
-      window.removeEventListener('pointerup', handleUp);
-      window.removeEventListener('pointercancel', handleUp);
-    };
-  }, []);
-
-  const handleAlertDragStart = (e: React.PointerEvent<HTMLDivElement>) => {
-    if ((e.target as HTMLElement).closest('button, a')) return;
-    const pane = alertPaneRef.current;
-    if (!pane) return;
-    const rect = pane.getBoundingClientRect();
-    dragStateRef.current = {
-      pointerId: e.pointerId,
-      offsetX: e.clientX - rect.left,
-      offsetY: e.clientY - rect.top,
-    };
-  };
+  // Top-level 2-tab layout matching Trip Plan: Commute & Alerts | Timeline & Links
+  const [activePane, setActivePane] = useState<'commute' | 'timeline'>('commute');
 
   // Mode tab selector (no Flight)
   const [activeModeIndex, setActiveModeIndex] = useState(0);
 
-  // Plan timeline switcher & moving strip control
+  // Plan timeline switcher, moving strip control & Trip-style Timeline View modal
   const [activePlanIndex, setActivePlanIndex] = useState(0);
   const [planMotionPlaying, setPlanMotionPlaying] = useState(true);
+  const [showTimelineModal, setShowTimelineModal] = useState(false);
+  const [timelineCompareMode, setTimelineCompareMode] = useState<'all' | number>('all');
 
-  const safeAlertIdx = parsed.alerts.length > 0 ? alertIndex % parsed.alerts.length : 0;
-  const currentAlert = parsed.alerts[safeAlertIdx];
+  useEffect(() => {
+    if (!showTimelineModal) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowTimelineModal(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showTimelineModal]);
+
   const activePlan =
     parsed.plans.length > 0
       ? parsed.plans[Math.min(activePlanIndex, parsed.plans.length - 1)]
@@ -1043,159 +1005,64 @@ export const CommuteResponseDashboard: React.FC<CommuteResponseDashboardProps> =
   };
 
   return (
-    <div className="flex flex-col gap-7">
-      {/* Floating Right-Hand Draggable Alerts & Precautions Pane (default OPEN) */}
-      {!showAlerts ? (
-        <button
-          type="button"
-          onClick={() => setShowAlerts(true)}
-          aria-expanded={false}
-          className="fixed top-20 right-0 z-40 inline-flex items-center gap-2 pl-3.5 pr-4 py-2.5 rounded-l-2xl bg-slate-900/92 hover:bg-slate-900 backdrop-blur-xl text-white border border-r-0 border-amber-300/40 shadow-[0_14px_34px_-10px_rgba(15,23,42,0.5)] cursor-pointer transition-colors"
-        >
-          <ShieldAlert className="w-4 h-4 text-amber-400 shrink-0" aria-hidden="true" />
-          <span className="text-xs font-semibold whitespace-nowrap">
-            View Alerts{parsed.alerts.length > 0 ? ` (${parsed.alerts.length})` : ''}
-          </span>
-        </button>
-      ) : (
-        <aside
-          ref={alertPaneRef}
-          aria-label="Commute Alerts and Precautions"
-          style={
-            alertPos
-              ? { left: `${alertPos.x}px`, top: `${alertPos.y}px` }
-              : { right: '16px', top: '80px' }
-          }
-          className="fixed z-40 w-[min(360px,calc(100vw-2rem))] max-h-[calc(100vh-7rem)] overflow-y-auto rounded-3xl bg-slate-900/90 backdrop-blur-2xl border border-white/18 text-white p-4 sm:p-5 shadow-[0_28px_64px_-20px_rgba(15,23,42,0.62),inset_0_1px_0_rgba(255,255,255,0.16)] flex flex-col gap-3.5"
-        >
-          <div
-            onPointerDown={handleAlertDragStart}
-            title="Drag to move anywhere on screen"
-            className="flex items-start justify-between gap-2.5 cursor-grab active:cursor-grabbing select-none touch-none"
-          >
-            <div className="flex items-start gap-2">
-              <div className="flex flex-col items-center gap-0.5 pt-0.5 shrink-0">
-                <GripHorizontal className="w-3.5 h-3.5 text-white/45" aria-hidden="true" />
-                <ShieldAlert className="w-4 h-4 text-amber-400" aria-hidden="true" />
-              </div>
-              <div>
-                <h3 className="text-sm font-bold text-white leading-snug">
-                  Alerts &amp; Precautions
-                </h3>
-                <p className="text-[11px] text-white/65 mt-0.5">
-                  {parsed.alerts.length > 0
-                    ? `${parsed.alerts.length} flagged · traffic, avoids & rain`
-                    : 'Traffic jams, processions & rain checks'}
-                </p>
-              </div>
-            </div>
+    <div className="flex flex-col gap-5 w-full">
+      {/* Top 2-tab bar matching Trip Plan: Commute & Alerts | Timeline & Links */}
+      <nav
+        role="tablist"
+        aria-label="Commute plan sections"
+        className="w-full rounded-2xl bg-white/58 backdrop-blur-xl border border-white/80 p-1.5 flex items-center gap-1.5 shadow-[0_12px_28px_-20px_rgba(15,23,42,0.25),inset_0_1px_0_rgba(255,255,255,0.9)]"
+      >
+        {(
+          [
+            {
+              key: 'commute',
+              label: 'Commute & Alerts',
+              badge: parsed.alerts.length > 0 ? `${parsed.alerts.length}` : undefined,
+            },
+            {
+              key: 'timeline',
+              label: 'Timeline & Links',
+              badge: parsed.plans.length > 0 ? `${parsed.plans.length}` : undefined,
+            },
+          ] as const
+        ).map((tab) => {
+          const isActive = activePane === tab.key;
+          return (
             <button
+              key={tab.key}
               type="button"
-              onClick={() => setShowAlerts(false)}
-              aria-label="Hide alerts pane"
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/10 hover:bg-white/20 border border-white/15 text-[11px] font-semibold text-white cursor-pointer shrink-0"
+              role="tab"
+              aria-selected={isActive}
+              onClick={() => setActivePane(tab.key)}
+              className={`flex-1 inline-flex items-center justify-center gap-2 px-3 sm:px-4 py-2.5 rounded-xl text-xs sm:text-[13px] font-bold transition-all cursor-pointer whitespace-nowrap ${
+                isActive
+                  ? 'bg-slate-900 text-white shadow-[0_8px_20px_-8px_rgba(15,23,42,0.55)]'
+                  : 'text-slate-700 hover:text-slate-950 hover:bg-white/75'
+              }`}
             >
-              <span>Hide</span>
-              <X className="w-3 h-3" aria-hidden="true" />
-            </button>
-          </div>
-
-          {currentAlert ? (
-            <div className="flex flex-col gap-3">
-              <div className="rounded-2xl bg-slate-950/55 border border-white/14 p-3.5 flex flex-col gap-2">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5">
-                    <span
-                      className={`w-2 h-2 rounded-full shrink-0 ${getAlertTone(currentAlert.category).dot}`}
-                      aria-hidden="true"
-                    />
-                    <span
-                      className={`text-[11px] font-bold ${getAlertTone(currentAlert.category).badge}`}
-                    >
-                      {currentAlert.category}
-                    </span>
-                  </div>
-                  <span className="text-[11px] font-mono font-semibold tabular-nums text-amber-300">
-                    {currentAlert.window}
-                  </span>
-                </div>
-
-                <h4 className="text-xs font-bold text-white leading-snug">{currentAlert.title}</h4>
-                <p className="text-[11.5px] text-white/82 leading-relaxed">{currentAlert.detail}</p>
-
-                {currentAlert.link && (
-                  <a
-                    href={currentAlert.link.href}
-                    target="_blank"
-                    rel="noopener noreferrer nofollow"
-                    className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-teal-300 hover:text-teal-100 underline underline-offset-2 pt-0.5"
-                  >
-                    {currentAlert.link.official ? (
-                      <ShieldCheck className="w-3 h-3 text-emerald-300 shrink-0" aria-hidden="true" />
-                    ) : (
-                      <ExternalLink className="w-3 h-3 shrink-0" aria-hidden="true" />
-                    )}
-                    <span className="truncate">{currentAlert.link.label}</span>
-                  </a>
-                )}
-              </div>
-
-              {parsed.alerts.length > 1 && (
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5">
-                    {parsed.alerts.map((al, idx) => (
-                      <button
-                        key={`${al.title}-${idx}`}
-                        type="button"
-                        aria-label={`View alert ${idx + 1}: ${al.title}`}
-                        onClick={() => setAlertIndex(idx)}
-                        className={`h-1.5 rounded-full transition-all cursor-pointer ${
-                          idx === safeAlertIdx
-                            ? 'w-5 bg-amber-300'
-                            : 'w-1.5 bg-white/30 hover:bg-white/55'
-                        }`}
-                      />
-                    ))}
-                  </div>
-                  <div className="flex items-center gap-1">
-                    <button
-                      type="button"
-                      aria-label="Previous alert"
-                      onClick={() =>
-                        setAlertIndex(
-                          (prev) => (prev - 1 + parsed.alerts.length) % parsed.alerts.length,
-                        )
-                      }
-                      className="w-7 h-7 rounded-full bg-white/10 hover:bg-white/20 border border-white/15 flex items-center justify-center text-white cursor-pointer"
-                    >
-                      <ChevronLeft className="w-3.5 h-3.5" aria-hidden="true" />
-                    </button>
-                    <button
-                      type="button"
-                      aria-label="Next alert"
-                      onClick={() =>
-                        setAlertIndex((prev) => (prev + 1) % parsed.alerts.length)
-                      }
-                      className="w-7 h-7 rounded-full bg-white/10 hover:bg-white/20 border border-white/15 flex items-center justify-center text-white cursor-pointer"
-                    >
-                      <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
-                    </button>
-                  </div>
-                </div>
+              <span>{tab.label}</span>
+              {tab.badge && (
+                <span
+                  className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono tabular-nums ${
+                    isActive
+                      ? 'bg-white/20 text-white'
+                      : 'bg-slate-900/8 text-slate-700'
+                  }`}
+                >
+                  {tab.badge}
+                </span>
               )}
-            </div>
-          ) : (
-            <div className="rounded-2xl bg-slate-950/45 border border-white/12 p-3.5 text-[11.5px] text-white/75 leading-relaxed">
-              No active roadblocks flagged in this brief. Double-check live traffic jams, local processions, and rain radar before stepping out.
-            </div>
-          )}
-        </aside>
-      )}
+            </button>
+          );
+        })}
+      </nav>
 
-      {/* Single glassy tabbed mode pane (Cab / Bus / Metro / Train / Auto / Mixed — NO Flight) */}
-      {parsed.modes.length > 0 && (() => {
-        const safeIdx = Math.min(activeModeIndex, parsed.modes.length - 1);
-        const activeMode = parsed.modes[safeIdx] || parsed.modes[0];
+      {/* TAB 1: Commute Mode Options (top) + Full-Width Alerts & Precautions (bottom) */}
+      <div className={activePane === 'commute' ? 'flex flex-col gap-6 w-full' : 'hidden'}>
+        {/* Single glassy tabbed mode pane (Cab / Bus / Metro / Train / Auto / Mixed — NO Flight) */}
+        {parsed.modes.length > 0 && (() => {
+          const safeIdx = Math.min(activeModeIndex, parsed.modes.length - 1);
+          const activeMode = parsed.modes[safeIdx] || parsed.modes[0];
 
         return (
           <section className="glass-panel rounded-3xl p-4 sm:p-5 flex flex-col gap-4">
@@ -1367,67 +1234,155 @@ export const CommuteResponseDashboard: React.FC<CommuteResponseDashboardProps> =
                 )}
               </div>
             )}
-          </section>
+        </section>
         );
       })()}
 
-      {/* Moving Commute Timeline Plans (Plan A / Plan B / Plan C) */}
-      {parsed.plans.length > 0 && activePlan && (
-        <section className="flex flex-col gap-3">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h3 className="text-base font-bold text-slate-900">Commute Timeline</h3>
-              <p className="text-xs text-slate-600">
-                Step-by-step moving legs · card tone reflects time, traffic &amp; rain · hover to pause
-              </p>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              {parsed.plans.length > 1 && (
-                <div className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl bg-white/65 border border-white/80">
-                  {parsed.plans.map((pl, idx) => (
-                    <button
-                      key={pl.id}
-                      type="button"
-                      aria-pressed={activePlanIndex === idx}
-                      onClick={() => setActivePlanIndex(idx)}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap ${
-                        activePlanIndex === idx
-                          ? 'bg-slate-900 text-white'
-                          : 'text-slate-700 hover:text-slate-950'
-                      }`}
-                    >
-                      {pl.name}
-                    </button>
-                  ))}
-                </div>
-              )}
-
-              <button
-                type="button"
-                onClick={() => setPlanMotionPlaying((prev) => !prev)}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/70 hover:bg-white border border-white/85 text-xs font-semibold text-slate-800 cursor-pointer whitespace-nowrap"
-              >
-                {planMotionPlaying ? (
-                  <>
-                    <Pause className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>Browse</span>
-                  </>
-                ) : (
-                  <>
-                    <Play className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>Auto-scroll</span>
-                  </>
-                )}
-              </button>
+        {/* Full-Width Alerts & Precautions placed BELOW Commute Mode Options inside Tab 1 */}
+        <section
+          aria-label="Commute Alerts and Precautions"
+          className="w-full rounded-3xl bg-slate-900/92 backdrop-blur-2xl border border-white/18 text-white p-5 sm:p-6 shadow-[0_24px_54px_-22px_rgba(15,23,42,0.52),inset_0_1px_0_rgba(255,255,255,0.14)] flex flex-col gap-4"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5">
+              <ShieldAlert className="w-4.5 h-4.5 text-amber-400 shrink-0" aria-hidden="true" />
+              <div>
+                <h3 className="text-base font-bold text-white leading-snug">
+                  Alerts &amp; Precautions
+                </h3>
+                <p className="text-xs text-white/65 mt-0.5">
+                  {parsed.alerts.length > 0
+                    ? `${parsed.alerts.length} flagged · traffic jams, avoids & rain`
+                    : 'Traffic jams, processions & rain checks'}
+                </p>
+              </div>
             </div>
           </div>
 
-          <MovingCardStrip
-            playing={planMotionPlaying}
-            direction="left"
-            itemCount={activePlan.legs.length}
-            ariaLabel="Commute Timeline"
+          {parsed.alerts.length > 0 ? (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+              {parsed.alerts.map((al, idx) => (
+                <div
+                  key={`${al.title}-${idx}`}
+                  className="rounded-2xl bg-slate-950/55 border border-white/14 p-4 flex flex-col gap-2"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5">
+                      <span
+                        className={`w-2 h-2 rounded-full shrink-0 ${getAlertTone(al.category).dot}`}
+                        aria-hidden="true"
+                      />
+                      <span className={`text-[11px] font-bold ${getAlertTone(al.category).badge}`}>
+                        {al.category}
+                      </span>
+                    </div>
+                    <span className="text-[11px] font-mono font-semibold tabular-nums text-amber-300">
+                      {al.window}
+                    </span>
+                  </div>
+
+                  <h4 className="text-xs sm:text-[13px] font-bold text-white leading-snug">
+                    {al.title}
+                  </h4>
+                  <p className="text-[11.5px] text-white/82 leading-relaxed">{al.detail}</p>
+
+                  {al.link && (
+                    <a
+                      href={al.link.href}
+                      target="_blank"
+                      rel="noopener noreferrer nofollow"
+                      className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-teal-300 hover:text-teal-100 underline underline-offset-2 pt-0.5 mt-auto"
+                    >
+                      {al.link.official ? (
+                        <ShieldCheck className="w-3 h-3 text-emerald-300 shrink-0" aria-hidden="true" />
+                      ) : (
+                        <ExternalLink className="w-3 h-3 shrink-0" aria-hidden="true" />
+                      )}
+                      <span className="truncate">{al.link.label}</span>
+                    </a>
+                  )}
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="rounded-2xl bg-slate-950/45 border border-white/12 p-4 text-xs text-white/75 leading-relaxed">
+              No active roadblocks flagged in this brief. Double-check live traffic jams, local processions, and rain radar before stepping out.
+            </div>
+          )}
+        </section>
+      </div>
+
+      {/* TAB 2: Commute Timeline (with Trip-style Timeline View modal) + Useful Links & Contacts */}
+      <div className={activePane === 'timeline' ? 'flex flex-col gap-6 w-full' : 'hidden'}>
+        {/* Moving Commute Timeline Plans (Plan A / Plan B / Plan C) */}
+        {parsed.plans.length > 0 && activePlan && (
+          <section className="flex flex-col gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">Commute Timeline</h3>
+                <p className="text-xs text-slate-600">
+                  Step-by-step moving legs · card tone reflects time, traffic &amp; rain · hover to pause
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {parsed.plans.length > 1 && (
+                  <div className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl bg-white/65 border border-white/80">
+                    {parsed.plans.map((pl, idx) => (
+                      <button
+                        key={pl.id}
+                        type="button"
+                        aria-pressed={activePlanIndex === idx}
+                        onClick={() => setActivePlanIndex(idx)}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap ${
+                          activePlanIndex === idx
+                            ? 'bg-slate-900 text-white'
+                            : 'text-slate-700 hover:text-slate-950'
+                        }`}
+                      >
+                        {pl.name}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTimelineCompareMode('all');
+                    setShowTimelineModal(true);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold cursor-pointer whitespace-nowrap transition-colors"
+                >
+                  <GitCommitHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Timeline View</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setPlanMotionPlaying((prev) => !prev)}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/70 hover:bg-white border border-white/85 text-xs font-semibold text-slate-800 cursor-pointer whitespace-nowrap"
+                >
+                  {planMotionPlaying ? (
+                    <>
+                      <Pause className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Browse</span>
+                    </>
+                  ) : (
+                    <>
+                      <Play className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Auto-scroll</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+
+            <MovingCardStrip
+              playing={planMotionPlaying}
+              direction="left"
+              itemCount={activePlan.legs.length}
+              ariaLabel="Commute Timeline"
             renderItems={(duplicate) =>
               activePlan.legs.map((leg, idx) =>
                 renderLegCard(
@@ -1526,6 +1481,200 @@ export const CommuteResponseDashboard: React.FC<CommuteResponseDashboardProps> =
           )}
         </section>
       )}
+      </div>
+
+      {/* Trip-style Side-by-Side Comparison Timeline Modal for Daily Commute */}
+      {showTimelineModal && parsed.plans.length > 0 && (() => {
+        const plansToDisplay =
+          timelineCompareMode === 'all'
+            ? parsed.plans.map((plan, idx) => ({ plan, idx }))
+            : [
+                {
+                  plan: parsed.plans[Math.min(timelineCompareMode, parsed.plans.length - 1)],
+                  idx: Math.min(timelineCompareMode, parsed.plans.length - 1),
+                },
+              ];
+
+        const getShortName = (pl: CommutePlan, idx: number) => {
+          const m = pl.name.match(/\bPlan\s+([A-Z])\b/i);
+          return m ? `Plan ${m[1].toUpperCase()}` : `Plan ${String.fromCharCode(65 + idx)}`;
+        };
+
+        return (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-4 bg-slate-950/60 backdrop-blur-md"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setShowTimelineModal(false);
+            }}
+          >
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="commute-timeline-modal-title"
+              className="w-full max-w-[1400px] max-h-[94vh] rounded-3xl bg-white shadow-[0_32px_90px_-24px_rgba(15,23,42,0.6)] border border-slate-200/80 overflow-hidden flex flex-col"
+            >
+              <div className="px-4 sm:px-6 py-3 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2.5 shrink-0">
+                <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 min-w-0">
+                  <h3
+                    id="commute-timeline-modal-title"
+                    className="text-base sm:text-lg font-extrabold tracking-tight text-slate-900 whitespace-nowrap"
+                  >
+                    Timeline View
+                  </h3>
+                  <span className="text-xs text-slate-500 font-medium truncate">
+                    {parsed.plans.length > 1 && timelineCompareMode === 'all'
+                      ? `Comparing all ${parsed.plans.length} commute plans on one screen`
+                      : plansToDisplay[0]?.plan.name || ''}
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {parsed.plans.length > 1 && (
+                    <div className="inline-flex items-center gap-0.5 p-0.5 rounded-xl bg-slate-100 border border-slate-200/80">
+                      <button
+                        type="button"
+                        onClick={() => setTimelineCompareMode('all')}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer transition-colors whitespace-nowrap ${
+                          timelineCompareMode === 'all'
+                            ? 'bg-slate-900 text-white'
+                            : 'text-slate-600 hover:text-slate-950'
+                        }`}
+                      >
+                        Compare All
+                      </button>
+                      {parsed.plans.map((pl, idx) => (
+                        <button
+                          key={pl.id}
+                          type="button"
+                          onClick={() => {
+                            setTimelineCompareMode(idx);
+                            setActivePlanIndex(idx);
+                          }}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer transition-colors whitespace-nowrap ${
+                            timelineCompareMode === idx
+                              ? 'bg-slate-900 text-white'
+                              : 'text-slate-600 hover:text-slate-950'
+                          }`}
+                        >
+                          {getShortName(pl, idx)}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  <button
+                    type="button"
+                    aria-label="Close Timeline View"
+                    onClick={() => setShowTimelineModal(false)}
+                    className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center justify-center cursor-pointer transition-colors"
+                  >
+                    <X className="w-4 h-4" aria-hidden="true" />
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex-1 overflow-x-auto overflow-y-auto px-3 sm:px-5 py-4 bg-slate-50/60">
+                <div className="flex flex-col gap-5 w-max min-w-full">
+                  {plansToDisplay.map(({ plan, idx }) => {
+                    const accentBar =
+                      idx % 3 === 0
+                        ? 'bg-teal-600'
+                        : idx % 3 === 1
+                          ? 'bg-indigo-600'
+                          : 'bg-amber-600';
+                    const accentRing =
+                      idx % 3 === 0
+                        ? 'border-teal-600 text-teal-800 bg-teal-50'
+                        : idx % 3 === 1
+                          ? 'border-indigo-600 text-indigo-800 bg-indigo-50'
+                          : 'border-amber-600 text-amber-800 bg-amber-50';
+                    return (
+                      <div
+                        key={plan.id}
+                        className="rounded-2xl bg-white border border-slate-200/80 p-4 flex flex-col gap-3 shadow-xs"
+                      >
+                        <div className="flex items-center gap-2">
+                          <span className={`w-2.5 h-2.5 rounded-full ${accentBar}`} aria-hidden="true" />
+                          <h4 className="text-sm font-bold text-slate-900">{plan.name}</h4>
+                          <span className="text-[11px] text-slate-500 font-medium">
+                            · {plan.legs.length} leg{plan.legs.length === 1 ? '' : 's'}
+                          </span>
+                        </div>
+
+                        <div className="flex items-stretch">
+                          {plan.legs.map((leg, legIdx) => (
+                            <React.Fragment key={`${plan.id}-track-${legIdx}`}>
+                              <div className="w-[225px] shrink-0 flex flex-col gap-2">
+                                <div className="flex items-center gap-2">
+                                  <span
+                                    className={`w-8 h-8 rounded-full border-2 flex items-center justify-center shrink-0 ${accentRing}`}
+                                    title={leg.mode}
+                                  >
+                                    {getModeIcon(leg.modeKey, 'w-3.5 h-3.5 shrink-0')}
+                                  </span>
+                                  <div className="min-w-0">
+                                    <div className="text-[11px] font-bold font-mono text-slate-900 tabular-nums truncate">
+                                      {leg.timeWindow}
+                                    </div>
+                                    <div className="text-[10px] font-semibold text-slate-500 truncate">
+                                      {leg.mode}
+                                      {leg.cost ? ` · ${leg.cost}` : ''}
+                                    </div>
+                                  </div>
+                                </div>
+                                <div className="flex-1 rounded-xl bg-slate-50/90 border border-slate-200/80 p-3 flex flex-col gap-1.5">
+                                  <div className="text-xs font-bold text-slate-900 leading-snug">
+                                    {leg.route}
+                                  </div>
+                                  {leg.condition && (
+                                    <div className="text-[10.5px] font-medium text-slate-600">
+                                      {leg.condition}
+                                    </div>
+                                  )}
+                                  {leg.action && (
+                                    <p className="text-[11px] text-slate-700 leading-relaxed">
+                                      {leg.action}
+                                    </p>
+                                  )}
+                                  {leg.watchOut && (
+                                    <div className="mt-auto pt-1.5 border-t border-slate-200/70 text-[10.5px] text-rose-800 font-medium flex items-start gap-1">
+                                      <AlertTriangle className="w-3 h-3 shrink-0 mt-0.5" aria-hidden="true" />
+                                      <span>{leg.watchOut}</span>
+                                    </div>
+                                  )}
+                                  {leg.link && (
+                                    <a
+                                      href={leg.link.href}
+                                      target="_blank"
+                                      rel="noopener noreferrer nofollow"
+                                      className="inline-flex items-center gap-1 text-[10.5px] font-bold text-teal-800 hover:underline pt-0.5"
+                                    >
+                                      {leg.link.official ? (
+                                        <ShieldCheck className="w-3 h-3 text-emerald-700 shrink-0" aria-hidden="true" />
+                                      ) : (
+                                        <ExternalLink className="w-3 h-3 shrink-0" aria-hidden="true" />
+                                      )}
+                                      <span className="truncate">{leg.link.label}</span>
+                                    </a>
+                                  )}
+                                </div>
+                              </div>
+                              {legIdx < plan.legs.length - 1 && (
+                                <div className="w-8 shrink-0 flex items-start pt-3.5 justify-center" aria-hidden="true">
+                                  <div className={`w-full h-0.5 ${accentBar} opacity-35`} />
+                                </div>
+                              )}
+                            </React.Fragment>
+                          ))}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 };
