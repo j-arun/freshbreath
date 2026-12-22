@@ -556,3 +556,142 @@ export async function reanchorTripStayBackground(
     tokensEstimated: Boolean(data.tokensEstimated),
   };
 }
+
+export interface ThreadArchiveFileEntry {
+  fileName: string;
+  fullPath: string;
+  sizeBytes: number;
+  modifiedAt: string;
+}
+
+export async function fetchDefaultThreadArchiveFolder(): Promise<{
+  defaultFolderPath: string;
+  files: ThreadArchiveFileEntry[];
+}> {
+  const res = await fetch('/api/threads-archive/default-folder', {
+    cache: 'no-store',
+  });
+  const data = (await res.json()) as {
+    error?: string;
+    defaultFolderPath?: string;
+    files?: ThreadArchiveFileEntry[];
+  };
+  if (!res.ok || !data.defaultFolderPath) {
+    throw new Error(data.error || 'Could not resolve default export folder.');
+  }
+  return {
+    defaultFolderPath: data.defaultFolderPath,
+    files: Array.isArray(data.files) ? data.files : [],
+  };
+}
+
+export async function listThreadArchiveFiles(folderPath?: string): Promise<{
+  folderPath: string;
+  files: ThreadArchiveFileEntry[];
+}> {
+  const res = await fetch('/api/threads-archive/list', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ folderPath: folderPath?.trim() || undefined }),
+  });
+  const data = (await res.json()) as {
+    error?: string;
+    folderPath?: string;
+    files?: ThreadArchiveFileEntry[];
+  };
+  if (!res.ok || !data.folderPath) {
+    throw new Error(data.error || 'Could not read export folder.');
+  }
+  return {
+    folderPath: data.folderPath,
+    files: Array.isArray(data.files) ? data.files : [],
+  };
+}
+
+export async function exportThreadsArchiveToServerFolder(params: {
+  folderPath?: string;
+  sourceLabel?: string;
+  challenges: unknown[];
+}): Promise<{
+  folderPath: string;
+  fileName: string;
+  fullPath: string;
+  sizeBytes: number;
+  threadCount: number;
+  exportedAt: string;
+  zipBase64: string;
+  files: ThreadArchiveFileEntry[];
+}> {
+  const res = await fetch('/api/threads-archive/export', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      folderPath: params.folderPath?.trim() || undefined,
+      sourceLabel: params.sourceLabel,
+      challenges: params.challenges,
+    }),
+  });
+  const data = (await res.json()) as {
+    error?: string;
+    folderPath?: string;
+    fileName?: string;
+    fullPath?: string;
+    sizeBytes?: number;
+    threadCount?: number;
+    exportedAt?: string;
+    zipBase64?: string;
+    files?: ThreadArchiveFileEntry[];
+  };
+  if (!res.ok || !data.fullPath || !data.zipBase64 || !data.fileName) {
+    throw new Error(data.error || 'Failed to export threads ZIP to folder.');
+  }
+  return {
+    folderPath: data.folderPath || '',
+    fileName: data.fileName,
+    fullPath: data.fullPath,
+    sizeBytes: data.sizeBytes ?? 0,
+    threadCount: data.threadCount ?? params.challenges.length,
+    exportedAt: data.exportedAt ?? new Date().toISOString(),
+    zipBase64: data.zipBase64,
+    files: Array.isArray(data.files) ? data.files : [],
+  };
+}
+
+export async function loadThreadArchiveFromServerFolder(params: {
+  folderPath?: string;
+  fileName?: string;
+}): Promise<{
+  folderPath: string;
+  fileName: string;
+  fullPath: string;
+  sizeBytes: number;
+  zipBase64: string;
+}> {
+  const res = await fetch('/api/threads-archive/import-from-folder', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      folderPath: params.folderPath?.trim() || undefined,
+      fileName: params.fileName?.trim() || undefined,
+    }),
+  });
+  const data = (await res.json()) as {
+    error?: string;
+    folderPath?: string;
+    fileName?: string;
+    fullPath?: string;
+    sizeBytes?: number;
+    zipBase64?: string;
+  };
+  if (!res.ok || !data.zipBase64 || !data.fileName || !data.fullPath) {
+    throw new Error(data.error || 'Failed to load ZIP backup from folder.');
+  }
+  return {
+    folderPath: data.folderPath || '',
+    fileName: data.fileName,
+    fullPath: data.fullPath,
+    sizeBytes: data.sizeBytes ?? 0,
+    zipBase64: data.zipBase64,
+  };
+}
+

@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import QRCode from 'qrcode';
+import JSZip from 'jszip';
 import { resolveOutboundAdapter } from './server/outboundAdapters';
 import {
   buildOtpAuthUri,
@@ -26,7 +27,9 @@ const PORT = Number(process.env.PORT) || 8001;
 const DATA_DIR = path.resolve(__dirname, 'data');
 const VAULT_DIR = path.resolve(DATA_DIR, 'vaults');
 const TEST_SANDBOX_FILE = path.resolve(DATA_DIR, 'test-sandbox.json');
+const DEFAULT_THREAD_EXPORTS_DIR = path.resolve(DATA_DIR, 'thread-exports');
 fs.mkdirSync(VAULT_DIR, { recursive: true });
+fs.mkdirSync(DEFAULT_THREAD_EXPORTS_DIR, { recursive: true });
 
 function writeJsonAtomic(filePath: string, data: unknown): void {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
@@ -135,7 +138,7 @@ function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunctio
 
 async function startServer() {
   const app = express();
-  app.use(express.json({ limit: '25mb' }));
+  app.use(express.json({ limit: '50mb' }));
 
   // Local disk persistence for Test Mode sandbox threads (data/test-sandbox.json)
   app.get('/api/test-sandbox', (_req: Request, res: Response) => {
@@ -988,6 +991,237 @@ async function startServer() {
       });
     } catch {
       res.status(404).json({ error: 'Prompt template file missing on disk.' });
+    }
+  });
+
+  // Portable unlocked Threads ZIP Export & Import (works identically in Test Mode and Dev Mode)
+  function resolveThreadArchiveDir(requestedPath?: unknown): string {
+    const raw = typeof requestedPath === 'string' ? requestedPath.trim() : '';
+    if (!raw) {
+      fs.mkdirSync(DEFAULT_THREAD_EXPORTS_DIR, { recursive: true });
+      return fs.realpathSync(DEFAULT_THREAD_EXPORTS_DIR);
+    }
+    if (raw.includes('\0') || /[\r\n]/.test(raw)) {
+      throw new Error('Invalid folder path.');
+    }
+    const expanded =
+      raw === '~'
+        ? os.homedir()
+        : raw.startsWith('~/') || raw.startsWith('~\\')
+          ? path.join(os.homedir(), raw.slice(2))
+          : raw;
+    const resolved = path.resolve(expanded);
+    fs.mkdirSync(resolved, { recursive: true });
+    const stat = fs.statSync(resolved);
+    if (!stat.isDirectory()) {
+      throw new Error('The specified path is not a folder.');
+    }
+    return fs.realpathSync(resolved);
+  }
+
+  function listZipFilesInDir(dirPath: string): Array<{
+    fileName: string;
+    fullPath: string;
+    sizeBytes: number;
+    modifiedAt: string;
+  }> {
+    try {
+      const entries = fs.readdirSync(dirPath, { withFileTypes: true });
+      return entries
+        .filter((e) => e.isFile() && /\.zip$/i.test(e.name))
+        .map((e) => {
+          const fullPath = path.join(dirPath, e.name);
+          const st = fs.statSync(fullPath);
+          return {
+            fileName: e.name,
+            fullPath,
+            sizeBytes: st.size,
+            modifiedAt: st.mtime.toISOString(),
+          };
+        })
+        .sort((a, b) => Date.parse(b.modifiedAt) - Date.parse(a.modifiedAt))
+        .slice(0, 25);
+    } catch {
+      return [];
+    }
+  }
+
+  function makeThreadArchiveFileName(now = new Date()): string {
+    const pad = (n: number) => String(n).padStart(2, '0');
+    const stamp = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}_${pad(
+      now.getHours(),
+    )}-${pad(now.getMinutes())}-${pad(now.getSeconds())}`;
+    return `threads-backup-${stamp}.zip`;
+  }
+
+  function slugifyArchivePart(input: string): string {
+    const cleaned = input
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 48);
+    return cleaned || 'thread';
+  }
+
+  app.get('/api/threads-archive/default-folder', (_req: Request, res: Response) => {
+    try {
+      const defaultFolderPath = resolveThreadArchiveDir();
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({
+        defaultFolderPath,
+        files: listZipFilesInDir(defaultFolderPath),
+      });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Could not access default export folder.',
+      });
+    }
+  });
+
+  app.post('/api/threads-archive/list', (req: Request, res: Response) => {
+    try {
+      const folderPath = resolveThreadArchiveDir(req.body?.folderPath);
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({
+        folderPath,
+        files: listZipFilesInDir(folderPath),
+      });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Could not read export folder.',
+      });
+    }
+  });
+
+  app.post('/api/threads-archive/export', async (req: Request, res: Response) => {
+    try {
+      const { folderPath: requestedFolder, sourceLabel, challenges } = req.body ?? {};
+      if (!Array.isArray(challenges)) {
+        res.status(400).json({ error: 'Threads list is required for export.' });
+        return;
+      }
+
+      const targetDir = resolveThreadArchiveDir(requestedFolder);
+      const exportedAt = new Date().toISOString();
+      const fileName = makeThreadArchiveFileName();
+      const fullPath = path.join(targetDir, fileName);
+
+      const manifest = {
+        format: 'fresh-breath-threads-archive',
+        version: 1,
+        locked: false,
+        exportedAt,
+        sourceLabel: typeof sourceLabel === 'string' && sourceLabel.trim() ? sourceLabel.trim() : 'workspace',
+        threadCount: challenges.length,
+      };
+
+      const zip = new JSZip();
+      zip.file('manifest.json', JSON.stringify(manifest, null, 2));
+      zip.file('threads.json', JSON.stringify(challenges, null, 2));
+
+      const threadsFolder = zip.folder('threads');
+      if (threadsFolder) {
+        challenges.forEach((ch: Record<string, unknown>, idx: number) => {
+          const prefix = String(idx + 1).padStart(3, '0');
+          const title = typeof ch?.title === 'string' ? ch.title : 'thread';
+          threadsFolder.file(
+            `${prefix}-${slugifyArchivePart(title)}.json`,
+            JSON.stringify(ch, null, 2),
+          );
+        });
+      }
+
+      zip.file(
+        'README.txt',
+        [
+          'Portable Unlocked Threads Archive',
+          `Exported: ${exportedAt}`,
+          `Source: ${manifest.sourceLabel}`,
+          `Threads: ${challenges.length}`,
+          '',
+          'This ZIP is unlocked (no passphrase or user lock).',
+          'Import it inside Settings -> Thread Backup (Export & Import ZIP)',
+          'in Test Mode, any logged-in user, or on another desktop.',
+        ].join('\n'),
+      );
+
+      const zipBuffer = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
+      const tmpPath = `${fullPath}.${process.pid}.${Date.now()}.tmp`;
+      fs.writeFileSync(tmpPath, zipBuffer);
+      fs.renameSync(tmpPath, fullPath);
+
+      res.json({
+        ok: true,
+        folderPath: targetDir,
+        fileName,
+        fullPath,
+        sizeBytes: zipBuffer.length,
+        threadCount: challenges.length,
+        exportedAt,
+        zipBase64: zipBuffer.toString('base64'),
+        files: listZipFilesInDir(targetDir),
+      });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Failed to export threads ZIP to folder.',
+      });
+    }
+  });
+
+  app.post('/api/threads-archive/import-from-folder', (req: Request, res: Response) => {
+    try {
+      const targetDir = resolveThreadArchiveDir(req.body?.folderPath);
+      const requestedName =
+        typeof req.body?.fileName === 'string' ? req.body.fileName.trim() : '';
+
+      let chosenName = requestedName;
+      if (!chosenName) {
+        const files = listZipFilesInDir(targetDir);
+        if (files.length === 0) {
+          res.status(404).json({ error: `No .zip thread backups found in ${targetDir}.` });
+          return;
+        }
+        chosenName = files[0].fileName;
+      }
+
+      const safeName = path.basename(chosenName);
+      if (
+        !safeName ||
+        safeName !== chosenName ||
+        safeName.includes('\0') ||
+        !/\.zip$/i.test(safeName)
+      ) {
+        res.status(400).json({ error: 'Invalid ZIP filename.' });
+        return;
+      }
+
+      const candidatePath = path.resolve(targetDir, safeName);
+      if (!fs.existsSync(candidatePath)) {
+        res.status(404).json({ error: `ZIP file not found: ${safeName}` });
+        return;
+      }
+      const realTarget = fs.realpathSync(candidatePath);
+      if (
+        !realTarget.startsWith(targetDir + path.sep) ||
+        !fs.statSync(realTarget).isFile()
+      ) {
+        res.status(403).json({ error: 'Access denied.' });
+        return;
+      }
+
+      const zipBuffer = fs.readFileSync(realTarget);
+      res.json({
+        ok: true,
+        folderPath: targetDir,
+        fileName: safeName,
+        fullPath: realTarget,
+        sizeBytes: zipBuffer.length,
+        zipBase64: zipBuffer.toString('base64'),
+      });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Failed to load ZIP backup from folder.',
+      });
     }
   });
 

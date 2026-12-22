@@ -295,5 +295,13 @@ export interface EncryptedVaultPayload {
   };
   /** User-selected active filesystem prompt versions per section (e.g. { shopping: 'v2' }) */
   activePromptVersions?: Record<string, string>;
+  /** Portable unlocked ZIP export/import folder preference and last dump summary */
+  threadBackupConfig?: {
+    folderPath?: string;
+    lastExportPath?: string;
+    lastExportFileName?: string;
+    lastExportedAt?: string;
+    lastExportThreadCount?: number;
+  };
   updatedAt: string;
 }

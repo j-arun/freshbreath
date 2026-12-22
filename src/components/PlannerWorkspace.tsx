@@ -68,6 +68,7 @@ import {
 } from './PublicResponseCard';
 import { QuickAnswerCard } from './QuickAnswerCard';
 import { PromptTemplatesSettingsPanel } from './PromptTemplatesSettingsPanel';
+import { ThreadsArchiveSettingsCard } from './ThreadsArchiveSettingsCard';
 import {
   AvatarBadge,
   DEFAULT_AVATAR_PRESET,
@@ -6251,6 +6252,14 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                   />
 
                 </div>
+
+                {/* Settings > Export & Import Threads (Portable Unlocked ZIP) */}
+                <ThreadsArchiveSettingsCard
+                  payload={payload}
+                  username={username}
+                  isTestMode={isTestMode}
+                  onUpdatePayload={onUpdatePayload}
+                />
 
                 {/* Settings > Outbound LLM Settings (Separate Section) */}
                 <form
