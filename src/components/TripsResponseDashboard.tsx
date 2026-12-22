@@ -1897,6 +1897,7 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
     onRegisterExporter(() =>
       exportTripPlanZip({
         title: exportTitle || 'Real-Time Intelligence Trip Plan',
+        provider: record.provider === 'claude' ? 'claude' : 'gemini',
         generatedAt: activeAnchoredCache?.updatedAt || record.createdAt || new Date().toISOString(),
         snapshotNumber: activeSnapshotNumber,
         snapshotLabel: activeSnapshotLabel,
@@ -1914,6 +1915,7 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
   }, [
     onRegisterExporter,
     exportTitle,
+    record.provider,
     record.createdAt,
     costEstimateLine,
     activeAnchoredCache,

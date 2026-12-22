@@ -84,13 +84,19 @@ import {
   getOrderedItinerarySnapshots,
   parseStayAnchorInsight,
   spliceExploreSection,
+  spliceStayAnchoredPlans,
   spliceTargetedPlanUpdate,
   TargetPlanScope,
 } from '../utils/tripsPlanPatch';
-import type {
-  SelectedStayAnchorPayload,
-  TripExploreItem,
+import {
+  parseTripsBlueprint,
+  type SelectedStayAnchorPayload,
+  type TripExploreItem,
 } from './TripsResponseDashboard';
+import {
+  exportTripPlanZip,
+  mapQuickAnswerRecords,
+} from '../utils/exportTripZip';
 import {
   ActionTask,
   AdapterTestResult,
@@ -282,6 +288,14 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
   const [refreshPlanScope, setRefreshPlanScope] = useState<'auto' | TargetPlanScope>('auto');
   const [showOlderPlans, setShowOlderPlans] = useState(false);
   const [selectedShoppingRecordId, setSelectedShoppingRecordId] = useState<string | null>(null);
+  const [activeProviderTab, setActiveProviderTab] = useState<'gemini' | 'claude' | null>(null);
+  const [selectedPlanRecordByProvider, setSelectedPlanRecordByProvider] = useState<{
+    gemini?: string;
+    claude?: string;
+  }>({});
+  const [downloadingBoth, setDownloadingBoth] = useState(false);
+  const [downloadedBothOk, setDownloadedBothOk] = useState(false);
+  const lastAutoSelectedPlanIdRef = useRef<string | null>(null);
   const [reanchoringStay, setReanchoringStay] = useState<{
     recordId: string;
     stayId: string;
@@ -1045,6 +1059,36 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
 
   const activeChallenge =
     payload.challenges.find((c) => c.id === activeChallengeId) ?? null;
+
+  // Auto-select the provider tab matching the latest plan (e.g., auto-choose Claude when generated with Anthropic)
+  useEffect(() => {
+    if (!activeChallenge) {
+      lastAutoSelectedPlanIdRef.current = null;
+      setActiveProviderTab(null);
+      return;
+    }
+    const latestPlan = activeChallenge.escalationHistory.find(
+      (r) =>
+        r.recordKind !== 'qa' &&
+        r.recordKind !== 'stay_anchor' &&
+        r.recordKind !== 'explore_refresh',
+    );
+    if (!latestPlan) {
+      lastAutoSelectedPlanIdRef.current = null;
+      setActiveProviderTab(null);
+      return;
+    }
+    if (lastAutoSelectedPlanIdRef.current !== latestPlan.id) {
+      lastAutoSelectedPlanIdRef.current = latestPlan.id;
+      const prov: 'gemini' | 'claude' =
+        latestPlan.provider === 'claude' ? 'claude' : 'gemini';
+      setActiveProviderTab(prov);
+      setSelectedPlanRecordByProvider((prev) => ({
+        ...prev,
+        [prov]: latestPlan.id,
+      }));
+    }
+  }, [activeChallenge]);
   const isActiveThreadLocked = false;
   const isThreadLive = activeChallenge ? activeChallenge.isLive !== false : true;
   const nonLiveThreadIds = new Set(
@@ -3807,12 +3851,147 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                     recordId: r.id,
                     label: extractShoppingStage2Label(r, idx),
                   }));
+                  const geminiPlanRecords = planRecords.filter((r) => r.provider !== 'claude');
+                  const claudePlanRecords = planRecords.filter((r) => r.provider === 'claude');
+                  const effectiveProviderTab: 'gemini' | 'claude' =
+                    activeProviderTab === 'claude' && claudePlanRecords.length > 0
+                      ? 'claude'
+                      : activeProviderTab === 'gemini' && geminiPlanRecords.length > 0
+                        ? 'gemini'
+                        : latestPlanRecord?.provider === 'claude'
+                          ? 'claude'
+                          : 'gemini';
+                  const activeProviderRecords =
+                    effectiveProviderTab === 'claude' ? claudePlanRecords : geminiPlanRecords;
+                  const selectedGeminiPlan =
+                    geminiPlanRecords.find((r) => r.id === selectedPlanRecordByProvider.gemini) ||
+                    geminiPlanRecords[0];
+                  const selectedClaudePlan =
+                    claudePlanRecords.find((r) => r.id === selectedPlanRecordByProvider.claude) ||
+                    claudePlanRecords[0];
+                  const selectedProviderPlan =
+                    effectiveProviderTab === 'claude' ? selectedClaudePlan : selectedGeminiPlan;
                   const displayedPlanRecord = showBuyerChoiceSwitcher
                     ? planRecords.find((r) => r.id === selectedShoppingRecordId) || latestPlanRecord
-                    : latestPlanRecord;
+                    : selectedProviderPlan || latestPlanRecord;
                   const remainingOlderRecords = showBuyerChoiceSwitcher
                     ? []
-                    : olderPlanRecords;
+                    : activeProviderRecords.length > 0
+                      ? []
+                      : olderPlanRecords;
+                  const otherProvider: 'gemini' | 'claude' =
+                    effectiveProviderTab === 'claude' ? 'gemini' : 'claude';
+                  const otherProviderLabel = formatProviderDisplayName(otherProvider);
+                  const canDownloadBothTrips = Boolean(
+                    selectedGeminiPlan &&
+                      selectedClaudePlan &&
+                      looksLikeTripsDashboard(
+                        selectedGeminiPlan.responseText,
+                        activeChallenge.templateId,
+                      ) &&
+                      looksLikeTripsDashboard(
+                        selectedClaudePlan.responseText,
+                        activeChallenge.templateId,
+                      ),
+                  );
+
+                  const handleSendSamePromptToProvider = (
+                    sourceRecord: EscalationRecord,
+                    targetProvider: 'gemini' | 'claude',
+                  ) => {
+                    if (activeChallenge.isLive === false) {
+                      setError('Live is OFF for this thread. Toggle Live back ON to send to another provider.');
+                      return;
+                    }
+                    const exactPrompt = (
+                      sourceRecord.literalPrompt ||
+                      activeChallenge.initialContext ||
+                      ''
+                    ).trim();
+                    if (!exactPrompt) {
+                      setError('No prompt text found on this plan to resend.');
+                      return;
+                    }
+                    const targetLabel = formatProviderDisplayName(targetProvider);
+                    setError(null);
+                    setPausedNotice(null);
+
+                    if (isTestMode) {
+                      const preparedDraft = buildPreparedDraftForPrompt(exactPrompt, 'direct-retry');
+                      pendingEscalationMetaRef.current = {
+                        recordKind: 'main',
+                        questionNote: `Cross-provider run · ${targetLabel}`,
+                      };
+                      setEscalationModalState({
+                        goalNote: `${activeChallenge.title} · Run exact prompt on ${targetLabel}`,
+                        preparedDraft,
+                        suggestedProvider: targetProvider,
+                        suggestedReason: `Resending the exact same prompt from your current plan to ${targetLabel} without rebuilding from a template.`,
+                        recordKind: 'main',
+                        questionNote: `Cross-provider run · ${targetLabel}`,
+                      });
+                      return;
+                    }
+
+                    pendingEscalationMetaRef.current = null;
+                    void runDirectBackgroundEscalation({
+                      targetThreadId: activeChallenge.id,
+                      exactPrompt,
+                      provider: targetProvider,
+                      label: `${activeChallenge.title} · Run on ${targetLabel}`,
+                      recordKind: 'main',
+                      questionNote: `Cross-provider run · ${targetLabel}`,
+                    });
+                  };
+
+                  const exportSingleTripRecord = async (rec: EscalationRecord) => {
+                    const snapshots = getOrderedItinerarySnapshots(rec);
+                    const matchedSnap = rec.activeSnapshotId
+                      ? snapshots.find((s) => s.snapshotId === rec.activeSnapshotId)
+                      : rec.preferredStayId
+                        ? [...snapshots].reverse().find((s) => s.stayId === rec.preferredStayId)
+                        : undefined;
+                    const effectiveText = matchedSnap?.planSectionsText
+                      ? spliceStayAnchoredPlans(rec.responseText, matchedSnap.planSectionsText)
+                      : rec.responseText;
+                    const parsedTrip = parseTripsBlueprint(effectiveText);
+                    const activeSnapNum = matchedSnap?.snapshotNumber ?? 1;
+                    const activeSnapLabel = matchedSnap?.stayName || 'Default';
+                    const activeStaySummary = matchedSnap
+                      ? [matchedSnap.stayArea, matchedSnap.insight?.timeVerdict]
+                          .filter(Boolean)
+                          .join(' · ')
+                      : undefined;
+                    await exportTripPlanZip({
+                      title: activeChallenge.title || 'Real-Time Intelligence Trip Plan',
+                      provider: rec.provider === 'claude' ? 'claude' : 'gemini',
+                      generatedAt: matchedSnap?.updatedAt || rec.createdAt || new Date().toISOString(),
+                      snapshotNumber: activeSnapNum,
+                      snapshotLabel: activeSnapLabel,
+                      activeStayName: matchedSnap?.stayName,
+                      activeStaySummary: activeStaySummary || undefined,
+                      parsed: parsedTrip,
+                      quickAnswers: mapQuickAnswerRecords(quickAnswers),
+                      rawText: effectiveText,
+                    });
+                  };
+
+                  const handleDownloadBothItineraries = async () => {
+                    if (!selectedGeminiPlan || !selectedClaudePlan || downloadingBoth) return;
+                    setDownloadingBoth(true);
+                    setError(null);
+                    try {
+                      await exportSingleTripRecord(selectedGeminiPlan);
+                      await new Promise((resolve) => window.setTimeout(resolve, 350));
+                      await exportSingleTripRecord(selectedClaudePlan);
+                      setDownloadedBothOk(true);
+                      window.setTimeout(() => setDownloadedBothOk(false), 2400);
+                    } catch {
+                      setError('Could not download both itinerary ZIP files. Please try again.');
+                    } finally {
+                      setDownloadingBoth(false);
+                    }
+                  };
 
                   const handleDigDeepFromVariant = (payload: {
                     title: string;
@@ -4268,6 +4447,174 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                               </button>
                             );
                           })}
+                        </div>
+                      )}
+
+                      {/* Thread-level Gemini / Claude Switcher + Exact-Prompt Cross-Provider Run + Download Both */}
+                      {!showBuyerChoiceSwitcher && displayedPlanRecord && planRecords.length > 0 && (
+                        <div className="glass-panel rounded-2xl p-2.5 sm:p-3 flex flex-col gap-2.5 border-white/85">
+                          <div className="flex flex-wrap items-center justify-between gap-2.5">
+                            <div
+                              role="tablist"
+                              aria-label="Provider plans"
+                              className="inline-flex items-center gap-1 p-1 rounded-xl bg-white/75 border border-slate-200/80"
+                            >
+                              <button
+                                type="button"
+                                role="tab"
+                                aria-selected={effectiveProviderTab === 'gemini'}
+                                onClick={() => {
+                                  if (geminiPlanRecords.length > 0) {
+                                    setActiveProviderTab('gemini');
+                                  } else {
+                                    handleSendSamePromptToProvider(displayedPlanRecord, 'gemini');
+                                  }
+                                }}
+                                className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
+                                  effectiveProviderTab === 'gemini'
+                                    ? 'bg-teal-700 text-white shadow-xs'
+                                    : geminiPlanRecords.length > 0
+                                      ? 'text-slate-700 hover:text-slate-950 hover:bg-white/80'
+                                      : 'text-slate-500 hover:text-teal-800 hover:bg-teal-50/70'
+                                }`}
+                              >
+                                <Zap className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                                <span>Gemini</span>
+                                {geminiPlanRecords.length > 0 ? (
+                                  <span className="text-[10px] font-mono opacity-85">
+                                    ({geminiPlanRecords.length})
+                                  </span>
+                                ) : (
+                                  <span className="text-[10px] font-medium opacity-75">
+                                    · Run
+                                  </span>
+                                )}
+                              </button>
+
+                              <button
+                                type="button"
+                                role="tab"
+                                aria-selected={effectiveProviderTab === 'claude'}
+                                onClick={() => {
+                                  if (claudePlanRecords.length > 0) {
+                                    setActiveProviderTab('claude');
+                                  } else {
+                                    handleSendSamePromptToProvider(displayedPlanRecord, 'claude');
+                                  }
+                                }}
+                                className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
+                                  effectiveProviderTab === 'claude'
+                                    ? 'bg-indigo-700 text-white shadow-xs'
+                                    : claudePlanRecords.length > 0
+                                      ? 'text-slate-700 hover:text-slate-950 hover:bg-white/80'
+                                      : 'text-slate-500 hover:text-indigo-800 hover:bg-indigo-50/70'
+                                }`}
+                              >
+                                <Brain className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                                <span>Claude</span>
+                                {claudePlanRecords.length > 0 ? (
+                                  <span className="text-[10px] font-mono opacity-85">
+                                    ({claudePlanRecords.length})
+                                  </span>
+                                ) : (
+                                  <span className="text-[10px] font-medium opacity-75">
+                                    · Run
+                                  </span>
+                                )}
+                              </button>
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-2 shrink-0">
+                              <button
+                                type="button"
+                                disabled={!isThreadLive || directEscalating !== null}
+                                onClick={() =>
+                                  handleSendSamePromptToProvider(displayedPlanRecord, otherProvider)
+                                }
+                                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors cursor-pointer whitespace-nowrap disabled:opacity-50 ${
+                                  otherProvider === 'claude'
+                                    ? 'bg-indigo-50/85 hover:bg-indigo-100 text-indigo-900 border-indigo-200/90'
+                                    : 'bg-teal-50/85 hover:bg-teal-100 text-teal-900 border-teal-200/90'
+                                }`}
+                              >
+                                {otherProvider === 'claude' ? (
+                                  <Brain className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                                ) : (
+                                  <Zap className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                                )}
+                                <span>
+                                  {(otherProvider === 'claude'
+                                    ? claudePlanRecords.length
+                                    : geminiPlanRecords.length) > 0
+                                    ? `Run again on ${otherProviderLabel === "Anthropic's Claude" ? 'Claude' : 'Gemini'}`
+                                    : `Send same prompt to ${otherProviderLabel === "Anthropic's Claude" ? 'Claude' : 'Gemini'}`}
+                                </span>
+                              </button>
+
+                              {canDownloadBothTrips && (
+                                <button
+                                  type="button"
+                                  disabled={downloadingBoth}
+                                  onClick={() => void handleDownloadBothItineraries()}
+                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-55 text-white text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
+                                >
+                                  {downloadedBothOk ? (
+                                    <>
+                                      <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                                      <span>Downloaded Both</span>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                                      <span>
+                                        {downloadingBoth ? 'Downloading…' : 'Download Both'}
+                                      </span>
+                                    </>
+                                  )}
+                                </button>
+                              )}
+                            </div>
+                          </div>
+
+                          {/* Switchable version strip when this provider has multiple runs */}
+                          {activeProviderRecords.length > 1 && (
+                            <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-white/65">
+                              <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-600 mr-1">
+                                <History className="w-3 h-3" aria-hidden="true" />
+                                <span>
+                                  {effectiveProviderTab === 'claude' ? 'Claude' : 'Gemini'} versions:
+                                </span>
+                              </span>
+                              {[...activeProviderRecords]
+                                .reverse()
+                                .map((rec, idx) => {
+                                  const isSelected = displayedPlanRecord.id === rec.id;
+                                  const shortTime = new Date(rec.createdAt).toLocaleString(
+                                    undefined,
+                                    { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' },
+                                  );
+                                  return (
+                                    <button
+                                      key={rec.id}
+                                      type="button"
+                                      onClick={() =>
+                                        setSelectedPlanRecordByProvider((prev) => ({
+                                          ...prev,
+                                          [effectiveProviderTab]: rec.id,
+                                        }))
+                                      }
+                                      className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap tabular-nums ${
+                                        isSelected
+                                          ? 'bg-slate-900 text-white'
+                                          : 'bg-white/75 hover:bg-white text-slate-700 border border-slate-200/80'
+                                      }`}
+                                    >
+                                      Run {idx + 1} · {shortTime}
+                                    </button>
+                                  );
+                                })}
+                            </div>
+                          )}
                         </div>
                       )}
 

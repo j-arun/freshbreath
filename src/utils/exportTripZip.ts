@@ -12,6 +12,7 @@ import type { EscalationRecord } from '../types/planner';
 
 export interface TripExportSnapshot {
   title: string;
+  provider?: 'gemini' | 'claude';
   generatedAt: string;
   snapshotNumber?: number;
   snapshotLabel?: string;
@@ -60,20 +61,22 @@ function slugifyFilename(
   title: string,
   snapshotNumber?: number,
   snapshotLabel?: string,
+  provider?: 'gemini' | 'claude',
 ): string {
   const cleaned = title
     .replace(/^Real-Time Intelligence Trip Plan:\s*/i, '')
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '')
-    .slice(0, 48);
+    .slice(0, 44);
+  const provPart = provider ? `-${provider}` : '';
   const snapNum = snapshotNumber ?? 1;
   const snapSlug = (snapshotLabel || 'default')
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '')
-    .slice(0, 28);
-  return `${cleaned || 'trip'}-snapshot-${snapNum}-${snapSlug || 'default'}.zip`;
+    .slice(0, 26);
+  return `${cleaned || 'trip'}${provPart}-snapshot-${snapNum}-${snapSlug || 'default'}.zip`;
 }
 
 function formatDateReadable(iso: string): string {
@@ -795,13 +798,19 @@ export function buildStandaloneTripHtml(snapshot: TripExportSnapshot): string {
   const pane2Empty = !stayHtml && !itineraryHtml;
   const pane3Empty = !exploreHtml && !linksHtml;
 
+  const providerLabel =
+    snapshot.provider === 'claude'
+      ? 'Claude'
+      : snapshot.provider === 'gemini'
+        ? 'Gemini'
+        : null;
   return `<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self' data:;" />
-  <title>${escapeHtml(snapshot.title)} — Snapshot ${snapNum} (${escapeHtml(snapLabel)})</title>
+  <title>${escapeHtml(snapshot.title)}${providerLabel ? ` (${providerLabel})` : ''} — Snapshot ${snapNum} (${escapeHtml(snapLabel)})</title>
   <link rel="stylesheet" href="styles.css" />
   <script src="script.js" defer></script>
 </head>
@@ -811,7 +820,7 @@ export function buildStandaloneTripHtml(snapshot: TripExportSnapshot): string {
       <div>
         <h1>${escapeHtml(snapshot.title)}</h1>
         <p class="topbar-meta num">
-          Snapshot ${snapNum} · ${escapeHtml(snapLabel)} · Saved ${escapeHtml(formatDateReadable(snapshot.generatedAt))}${
+          ${providerLabel ? `${providerLabel} · ` : ''}Snapshot ${snapNum} · ${escapeHtml(snapLabel)} · Saved ${escapeHtml(formatDateReadable(snapshot.generatedAt))}${
             snapshot.costEstimateLine ? ` · ${escapeHtml(snapshot.costEstimateLine)}` : ''
           } · Static offline copy (no live remote fetches)
         </p>
@@ -872,6 +881,7 @@ export async function exportTripPlanZip(snapshot: TripExportSnapshot): Promise<s
     JSON.stringify(
       {
         title: snapshot.title,
+        provider: snapshot.provider || null,
         snapshotNumber: snapNum,
         snapshotLabel: snapLabel,
         generatedAt: snapshot.generatedAt,
@@ -888,7 +898,7 @@ export async function exportTripPlanZip(snapshot: TripExportSnapshot): Promise<s
   );
 
   const blob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE' });
-  const filename = slugifyFilename(snapshot.title, snapNum, snapLabel);
+  const filename = slugifyFilename(snapshot.title, snapNum, snapLabel, snapshot.provider);
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement('a');
   anchor.href = url;

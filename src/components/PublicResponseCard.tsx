@@ -1043,7 +1043,11 @@ export const PublicResponseCard: React.FC<PublicResponseCardProps> = ({
               ) : (
                 <>
                   <Download className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>{savingZip ? 'Saving…' : 'Save Itinerary'}</span>
+                  <span>
+                    {savingZip
+                      ? 'Saving…'
+                      : `Save ${isClaude ? 'Claude' : 'Gemini'} Itinerary`}
+                  </span>
                 </>
               )}
             </button>
