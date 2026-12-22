@@ -647,8 +647,8 @@ async function startServer() {
         res.status(400).json({ error: 'A reviewed outbound prompt is required before escalation.' });
         return;
       }
-      if (exactPrompt.length > 12000) {
-        res.status(400).json({ error: 'Outbound prompt exceeds 12,000 character safety limit.' });
+      if (exactPrompt.length > 60000) {
+        res.status(400).json({ error: 'Outbound prompt exceeds 60,000 character safety limit.' });
         return;
       }
 

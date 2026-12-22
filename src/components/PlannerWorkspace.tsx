@@ -400,6 +400,8 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
     suggestedReason?: string;
     recordKind?: 'main' | 'qa' | 'redraw' | 'stay_anchor' | 'explore_refresh';
     questionNote?: string;
+    lockTargetProvider?: boolean;
+    lockExactPrompt?: boolean;
   } | null>(null);
 
   // Local LLM & Secondary Outbound Providers Settings + diagnostics
@@ -1504,8 +1506,12 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
     targetPlanScope?: TargetPlanScope;
     basePlanResponseText?: string;
   }) => {
+    if (params.provider === 'claude' && !normalizedOutbound.claude.enabled) {
+      setError("Anthropic's Claude is disabled in Settings. Enable Claude in Settings to run this request.");
+      return;
+    }
     const chosenProvider: OutboundProviderId =
-      params.provider === 'claude' && normalizedOutbound.claude.enabled ? 'claude' : 'gemini';
+      params.provider === 'claude' ? 'claude' : 'gemini';
     const providerLabel = formatProviderDisplayName(chosenProvider);
     const providerCfg = normalizedOutbound[chosenProvider];
 
@@ -3881,7 +3887,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                       : olderPlanRecords;
                   const otherProvider: 'gemini' | 'claude' =
                     effectiveProviderTab === 'claude' ? 'gemini' : 'claude';
-                  const otherProviderLabel = formatProviderDisplayName(otherProvider);
+                  const otherProviderShortName = otherProvider === 'claude' ? 'Claude' : 'Gemini';
                   const canDownloadBothTrips = Boolean(
                     selectedGeminiPlan &&
                       selectedClaudePlan &&
@@ -3929,6 +3935,8 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                         suggestedReason: `Resending the exact same prompt from your current plan to ${targetLabel} without rebuilding from a template.`,
                         recordKind: 'main',
                         questionNote: `Cross-provider run · ${targetLabel}`,
+                        lockTargetProvider: true,
+                        lockExactPrompt: true,
                       });
                       return;
                     }
@@ -4546,8 +4554,8 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                                   {(otherProvider === 'claude'
                                     ? claudePlanRecords.length
                                     : geminiPlanRecords.length) > 0
-                                    ? `Run again on ${otherProviderLabel === "Anthropic's Claude" ? 'Claude' : 'Gemini'}`
-                                    : `Send same prompt to ${otherProviderLabel === "Anthropic's Claude" ? 'Claude' : 'Gemini'}`}
+                                    ? `Run again on ${otherProviderShortName}`
+                                    : `Send same prompt to ${otherProviderShortName}`}
                                 </span>
                               </button>
 
@@ -7129,6 +7137,8 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
           initialPreparedDraft={escalationModalState.preparedDraft ?? null}
           initialSuggestedProvider={escalationModalState.suggestedProvider}
           initialSuggestedReason={escalationModalState.suggestedReason}
+          lockTargetProvider={escalationModalState.lockTargetProvider}
+          lockExactPrompt={escalationModalState.lockExactPrompt}
           onClose={() => {
             pendingEscalationMetaRef.current = null;
             setEscalationModalState(null);

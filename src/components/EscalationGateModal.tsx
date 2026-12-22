@@ -56,6 +56,8 @@ interface EscalationGateModalProps {
   initialPreparedDraft?: PreparedEscalationDraft | null;
   initialSuggestedProvider?: OutboundProviderId;
   initialSuggestedReason?: string;
+  lockTargetProvider?: boolean;
+  lockExactPrompt?: boolean;
   onClose: () => void;
   onCancelFlow?: () => void;
   onConsolidate: (record: EscalationRecord) => void | Promise<void>;
@@ -156,6 +158,8 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
   initialGoalNote = '',
   initialPreparedDraft = null,
   initialSuggestedProvider,
+  lockTargetProvider = false,
+  lockExactPrompt = false,
   onClose,
   onCancelFlow,
   onConsolidate,
@@ -487,8 +491,11 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
           {step === 'review' && isTestMode && (
             <>
               {/* External Provider Attribution Switcher (works for Gemini OR Claude consumer app) */}
-              <div className="grid grid-cols-2 gap-2.5">
-                {OUTBOUND_PROVIDER_ORDER.map((id) => {
+              <div className={lockTargetProvider ? 'flex flex-col gap-2' : 'grid grid-cols-2 gap-2.5'}>
+                {(lockTargetProvider
+                  ? OUTBOUND_PROVIDER_ORDER.filter((id) => id === selectedProvider)
+                  : OUTBOUND_PROVIDER_ORDER
+                ).map((id) => {
                   const meta = OUTBOUND_PROVIDER_CATALOG[id];
                   const selected = selectedProvider === id;
                   const recommended = initialSuggestedProvider === id;
@@ -496,12 +503,15 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
                     <button
                       key={id}
                       type="button"
-                      disabled={busy}
+                      disabled={busy || lockTargetProvider}
                       onClick={() => {
+                        if (lockTargetProvider) return;
                         setSelectedProvider(id);
                         setError(null);
                       }}
-                      className={`text-left rounded-xl border px-3.5 py-2.5 transition-colors cursor-pointer ${
+                      className={`text-left rounded-xl border px-3.5 py-2.5 transition-colors ${
+                        lockTargetProvider ? 'cursor-default' : 'cursor-pointer'
+                      } ${
                         selected
                           ? 'border-teal-700/80 bg-teal-50/85 text-slate-900'
                           : 'border-white/75 bg-white/55 text-slate-700 hover:bg-white/80'
@@ -512,14 +522,23 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
                           {PROVIDER_ICON_MAP[id]}
                           <span>External {meta.name}</span>
                         </span>
-                        {recommended && (
-                          <span className="text-[10px] font-semibold text-teal-800">
-                            Suggested
+                        {lockTargetProvider ? (
+                          <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-indigo-800">
+                            <Lock className="w-3 h-3" aria-hidden="true" />
+                            <span>Locked</span>
                           </span>
+                        ) : (
+                          recommended && (
+                            <span className="text-[10px] font-semibold text-teal-800">
+                              Suggested
+                            </span>
+                          )
                         )}
                       </div>
                       <div className="text-[11px] text-slate-500 mt-0.5 truncate">
-                        Copy prompt &amp; paste reply from {meta.name} app
+                        {lockTargetProvider
+                          ? `Exact same prompt locked for ${meta.name} — response will be saved under ${meta.name}.`
+                          : `Copy prompt & paste reply from ${meta.name} app`}
                       </div>
                     </button>
                   );
@@ -590,12 +609,23 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
                 <textarea
                   id="literal-outbound-prompt"
                   rows={6}
-                  readOnly={busy}
+                  readOnly={busy || lockExactPrompt}
                   value={literalPrompt}
-                  onChange={(e) => setLiteralPrompt(e.target.value)}
+                  onChange={(e) => {
+                    if (lockExactPrompt) return;
+                    setLiteralPrompt(e.target.value);
+                  }}
                   placeholder={`Generated prompt to copy into ${activeMeta.name}...`}
-                  className="w-full rounded-xl glass-input border-amber-300/80 px-3.5 py-2.5 text-xs font-mono leading-relaxed"
+                  className={`w-full rounded-xl glass-input border-amber-300/80 px-3.5 py-2.5 text-xs font-mono leading-relaxed ${
+                    lockExactPrompt ? 'bg-slate-50/80 text-slate-700 cursor-default' : ''
+                  }`}
                 />
+                {lockExactPrompt && (
+                  <p className="inline-flex items-center gap-1 text-[11px] text-slate-600">
+                    <Lock className="w-3 h-3 shrink-0" aria-hidden="true" />
+                    <span>Exact prompt from the existing plan is locked so both providers receive the identical request.</span>
+                  </p>
+                )}
               </div>
 
               {/* 2. Paste External Response in Same Window */}
@@ -658,8 +688,11 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
           {step === 'review' && !isTestMode && (
             <>
               {/* Provider Switcher */}
-              <div className="grid grid-cols-2 gap-2.5">
-                {OUTBOUND_PROVIDER_ORDER.map((id) => {
+              <div className={lockTargetProvider ? 'flex flex-col gap-2' : 'grid grid-cols-2 gap-2.5'}>
+                {(lockTargetProvider
+                  ? OUTBOUND_PROVIDER_ORDER.filter((id) => id === selectedProvider)
+                  : OUTBOUND_PROVIDER_ORDER
+                ).map((id) => {
                   const meta = OUTBOUND_PROVIDER_CATALOG[id];
                   const cfg = outboundProviders[id];
                   const selected = selectedProvider === id;
@@ -668,11 +701,15 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
                     <button
                       key={id}
                       type="button"
+                      disabled={lockTargetProvider}
                       onClick={() => {
+                        if (lockTargetProvider) return;
                         setSelectedProvider(id);
                         setError(null);
                       }}
-                      className={`text-left rounded-xl border px-3.5 py-2.5 transition-colors cursor-pointer ${
+                      className={`text-left rounded-xl border px-3.5 py-2.5 transition-colors ${
+                        lockTargetProvider ? 'cursor-default' : 'cursor-pointer'
+                      } ${
                         selected
                           ? 'border-teal-700/80 bg-teal-50/85 text-slate-900'
                           : 'border-white/75 bg-white/55 text-slate-700 hover:bg-white/80'
@@ -683,10 +720,17 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
                           {PROVIDER_ICON_MAP[id]}
                           <span>{meta.name}</span>
                         </span>
-                        {recommended && (
-                          <span className="text-[10px] font-semibold text-teal-800">
-                            Suggested
+                        {lockTargetProvider ? (
+                          <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-indigo-800">
+                            <Lock className="w-3 h-3" aria-hidden="true" />
+                            <span>Locked</span>
                           </span>
+                        ) : (
+                          recommended && (
+                            <span className="text-[10px] font-semibold text-teal-800">
+                              Suggested
+                            </span>
+                          )
                         )}
                       </div>
                       <div className="text-[11px] text-slate-500 mt-0.5 truncate">
@@ -771,16 +815,22 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
                 <textarea
                   id="literal-outbound-prompt"
                   rows={8}
+                  readOnly={lockExactPrompt}
                   value={literalPrompt}
                   onChange={(e) => {
+                    if (lockExactPrompt) return;
                     setLiteralPrompt(e.target.value);
                     setMitmApproved(false);
                   }}
                   placeholder={`Type or edit the exact prompt to send to ${activeMeta.name}...`}
-                  className="w-full rounded-xl glass-input border-amber-300/80 px-3.5 py-2.5 text-xs font-mono leading-relaxed"
+                  className={`w-full rounded-xl glass-input border-amber-300/80 px-3.5 py-2.5 text-xs font-mono leading-relaxed ${
+                    lockExactPrompt ? 'bg-slate-50/80 text-slate-700 cursor-default' : ''
+                  }`}
                 />
                 <p className="text-[11px] text-slate-500">
-                  Edit any line above. Strictly the text in this box will be sent.
+                  {lockExactPrompt
+                    ? 'Exact prompt from the existing plan is locked so both providers receive the identical request.'
+                    : 'Edit any line above. Strictly the text in this box will be sent.'}
                 </p>
               </div>
 
