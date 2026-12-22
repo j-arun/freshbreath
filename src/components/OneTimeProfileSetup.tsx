@@ -1,6 +1,5 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
-  BookOpen,
   ChevronLeft,
   ChevronRight,
   Lock,
@@ -35,7 +34,6 @@ import {
   ProfileAvatar,
 } from './ProfileAvatar';
 import { AuthenticatorEnrollmentPanel } from './SensitiveModeUnlockModal';
-import { SetupGuideModal } from './SetupGuide';
 
 interface OneTimeProfileSetupProps {
   token: string;
@@ -79,7 +77,6 @@ export const OneTimeProfileSetup: React.FC<OneTimeProfileSetupProps> = ({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [activeSection, setActiveSection] = useState<ProfileSectionId>('identity');
   const [viewMode, setViewMode] = useState<'section' | 'all'>('section');
-  const [showGuide, setShowGuide] = useState(false);
 
   const [newFactLabel, setNewFactLabel] = useState('');
   const [newFactValue, setNewFactValue] = useState('');
@@ -259,14 +256,6 @@ export const OneTimeProfileSetup: React.FC<OneTimeProfileSetupProps> = ({
           </nav>
 
           <div className="shrink-0 flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setShowGuide(true)}
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-teal-900 glass-subpanel hover:bg-white/85 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Setup Guide</span>
-            </button>
             <button
               type="button"
               disabled={saving}
@@ -586,7 +575,6 @@ export const OneTimeProfileSetup: React.FC<OneTimeProfileSetupProps> = ({
           </div>
         </div>
       </main>
-      <SetupGuideModal open={showGuide} onClose={() => setShowGuide(false)} />
     </div>
   );
 };
