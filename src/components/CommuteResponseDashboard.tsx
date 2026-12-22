@@ -1519,7 +1519,11 @@ export const CommuteResponseDashboard: React.FC<CommuteResponseDashboardProps> =
                     id="commute-timeline-modal-title"
                     className="text-base sm:text-lg font-extrabold tracking-tight text-slate-900 whitespace-nowrap"
                   >
-                    Timeline View
+                    {record.provider === 'claude' ||
+                    record.provider === 'fable' ||
+                    record.provider === 'public-llama'
+                      ? 'Timeline View of Claude'
+                      : 'Timeline View of Gemini'}
                   </h3>
                   <span className="text-xs text-slate-500 font-medium truncate">
                     {parsed.plans.length > 1 && timelineCompareMode === 'all'
