@@ -2655,40 +2655,55 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
 
   return (
     <div className="flex flex-col gap-5 w-full">
-      {/* Three-tab Trip Plan navigation bar */}
-      <div
-        role="tablist"
-        aria-label="Trip plan sections"
-        className="flex flex-wrap items-center gap-1.5 p-1.5 rounded-2xl bg-white/55 backdrop-blur-xl border border-white/80 shadow-[0_10px_28px_-18px_rgba(15,23,42,0.18)] w-full sm:w-fit"
-      >
-        {paneTabs.map((tab) => {
-          const isActive = activePane === tab.key;
-          return (
-            <button
-              key={tab.key}
-              type="button"
-              role="tab"
-              aria-selected={isActive}
-              onClick={() => setActivePane(tab.key)}
-              className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer transition-all whitespace-nowrap shrink-0 ${
-                isActive
-                  ? 'bg-teal-700 text-white shadow-[0_8px_18px_-10px_rgba(15,118,110,0.65)]'
-                  : 'text-slate-700 hover:text-slate-950 hover:bg-white/75'
-              }`}
-            >
-              <span>{tab.label}</span>
-              {tab.meta && (
-                <span
-                  className={`text-[11px] font-medium tabular-nums ${
-                    isActive ? 'text-teal-100' : 'text-slate-500'
-                  }`}
-                >
-                  {tab.meta}
-                </span>
-              )}
-            </button>
-          );
-        })}
+      {/* Three-tab Trip Plan navigation bar + always-visible Live Prompt button */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5 w-full">
+        <div
+          role="tablist"
+          aria-label="Trip plan sections"
+          className="flex flex-wrap items-center gap-1.5 p-1.5 rounded-2xl bg-white/55 backdrop-blur-xl border border-white/80 shadow-[0_10px_28px_-18px_rgba(15,23,42,0.18)] w-full sm:w-fit"
+        >
+          {paneTabs.map((tab) => {
+            const isActive = activePane === tab.key;
+            return (
+              <button
+                key={tab.key}
+                type="button"
+                role="tab"
+                aria-selected={isActive}
+                onClick={() => setActivePane(tab.key)}
+                className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer transition-all whitespace-nowrap shrink-0 ${
+                  isActive
+                    ? 'bg-teal-700 text-white shadow-[0_8px_18px_-10px_rgba(15,118,110,0.65)]'
+                    : 'text-slate-700 hover:text-slate-950 hover:bg-white/75'
+                }`}
+              >
+                <span>{tab.label}</span>
+                {tab.meta && (
+                  <span
+                    className={`text-[11px] font-medium tabular-nums ${
+                      isActive ? 'text-teal-100' : 'text-slate-500'
+                    }`}
+                  >
+                    {tab.meta}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+
+        {parsed.plans.length > 0 && (
+          <button
+            type="button"
+            onClick={() => setTourGuardianPlanIndex(activePlanIndex)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-2xl bg-slate-900 hover:bg-teal-800 text-white text-xs font-bold cursor-pointer transition-colors whitespace-nowrap shadow-[0_10px_24px_-14px_rgba(15,23,42,0.5)] shrink-0"
+          >
+            <Radio className="w-3.5 h-3.5 text-teal-300 shrink-0" aria-hidden="true" />
+            <span>
+              Live Prompt{parsed.plans.length > 1 ? ` (Plan A–${String.fromCharCode(64 + parsed.plans.length)})` : ''}
+            </span>
+          </button>
+        )}
       </div>
 
       {/* PANE 1: Commute (first) → Alerts & Prerequisites (full width below) → Ask Question & Refresh Plan */}
