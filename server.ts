@@ -23,8 +23,17 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT) || 8001;
-const VAULT_DIR = path.resolve(__dirname, 'data', 'vaults');
+const DATA_DIR = path.resolve(__dirname, 'data');
+const VAULT_DIR = path.resolve(DATA_DIR, 'vaults');
+const TEST_SANDBOX_FILE = path.resolve(DATA_DIR, 'test-sandbox.json');
 fs.mkdirSync(VAULT_DIR, { recursive: true });
+
+function writeJsonAtomic(filePath: string, data: unknown): void {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
+  fs.writeFileSync(tmpPath, JSON.stringify(data, null, 2), 'utf8');
+  fs.renameSync(tmpPath, filePath);
+}
 
 interface StoredTotpState {
   enabled: boolean;
@@ -126,7 +135,64 @@ function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunctio
 
 async function startServer() {
   const app = express();
-  app.use(express.json({ limit: '2mb' }));
+  app.use(express.json({ limit: '25mb' }));
+
+  // Local disk persistence for Test Mode sandbox threads (data/test-sandbox.json)
+  app.get('/api/test-sandbox', (_req: Request, res: Response) => {
+    try {
+      if (!fs.existsSync(TEST_SANDBOX_FILE)) {
+        res.json({ exists: false, payload: null });
+        return;
+      }
+      const raw = fs.readFileSync(TEST_SANDBOX_FILE, 'utf8');
+      const parsed = JSON.parse(raw) as { payload?: unknown; updatedAt?: string } | null;
+      const payload =
+        parsed && typeof parsed === 'object' && 'payload' in parsed ? parsed.payload : parsed;
+      res.json({
+        exists: Boolean(payload && typeof payload === 'object'),
+        payload: payload ?? null,
+        updatedAt:
+          parsed && typeof parsed === 'object' && typeof parsed.updatedAt === 'string'
+            ? parsed.updatedAt
+            : undefined,
+      });
+    } catch {
+      res.status(500).json({ error: 'Failed to read Test Mode data from disk.' });
+    }
+  });
+
+  app.put('/api/test-sandbox', (req: Request, res: Response) => {
+    try {
+      const { payload } = req.body ?? {};
+      if (
+        !payload ||
+        typeof payload !== 'object' ||
+        !Array.isArray((payload as { challenges?: unknown }).challenges)
+      ) {
+        res.status(400).json({ error: 'Valid Test Mode payload with challenges array is required.' });
+        return;
+      }
+      const updatedAt = new Date().toISOString();
+      writeJsonAtomic(TEST_SANDBOX_FILE, {
+        payload,
+        updatedAt,
+      });
+      res.json({ ok: true, updatedAt });
+    } catch {
+      res.status(500).json({ error: 'Failed to save Test Mode threads to disk.' });
+    }
+  });
+
+  app.delete('/api/test-sandbox', (_req: Request, res: Response) => {
+    try {
+      if (fs.existsSync(TEST_SANDBOX_FILE)) {
+        fs.unlinkSync(TEST_SANDBOX_FILE);
+      }
+      res.json({ deleted: true });
+    } catch {
+      res.status(500).json({ error: 'Failed to clear Test Mode file from disk.' });
+    }
+  });
 
   // Check whether any vault exists or a specific username exists
   app.get('/api/vault/status', (req: Request, res: Response) => {
@@ -272,7 +338,7 @@ async function startServer() {
       record.vaultBlob = vaultBlob;
       record.updatedAt = new Date().toISOString();
 
-      fs.writeFileSync(filePath, JSON.stringify(record, null, 2), 'utf8');
+      writeJsonAtomic(filePath, record);
       res.json({ ok: true, updatedAt: record.updatedAt });
     } catch {
       res.status(500).json({ error: 'Failed to save encrypted vault file.' });
@@ -287,51 +353,15 @@ async function startServer() {
   });
 
   // Verify 6-digit Authenticator (TOTP) code before in-app transactions (view profile, edit profile, unlock thread)
-  app.post('/api/vault/verify-totp', requireAuth, (req: AuthenticatedRequest, res: Response) => {
-    try {
-      const username = req.authUsername;
-      const { code, clientNowMs } = req.body ?? {};
-      if (!username) {
-        res.status(401).json({ error: 'Authentication required.' });
-        return;
-      }
-
-      const filePath = resolveVaultFile(username);
-      if (!fs.existsSync(filePath)) {
-        res.status(404).json({ error: 'Encrypted vault file not found.' });
-        return;
-      }
-
-      const raw = fs.readFileSync(filePath, 'utf8');
-      const record = JSON.parse(raw) as StoredVaultRecord;
-
-      if (!record.totp?.enabled || !record.totp?.secret) {
-        res.status(403).json({
-          error: 'Bind an Authenticator app first to verify in-app actions.',
-          needsTotpSetup: true,
-        });
-        return;
-      }
-      if (typeof code !== 'string' || !code.trim()) {
-        res.status(400).json({ error: 'Enter your 6-digit Authenticator code.' });
-        return;
-      }
-      if (!verifyTotpCode(record.totp.secret, code)) {
-        res.status(401).json({ error: buildTotpMismatchMessage(clientNowMs) });
-        return;
-      }
-
-      res.json({ verified: true });
-    } catch {
-      res.status(500).json({ error: 'Failed to verify Authenticator code.' });
-    }
+  // Authenticator OTP protection disabled: verify immediately for authenticated session
+  app.post('/api/vault/verify-totp', requireAuth, (_req: AuthenticatedRequest, res: Response) => {
+    res.json({ verified: true });
   });
 
-  // Permanently delete the user's profile and encrypted vault file after verifying Authenticator OTP
+  // Permanently delete the user's profile and encrypted vault file (no Authenticator OTP required)
   app.delete('/api/vault', requireAuth, (req: AuthenticatedRequest, res: Response) => {
     try {
       const username = req.authUsername;
-      const { code, clientNowMs } = req.body ?? {};
       if (!username) {
         res.status(401).json({ error: 'Authentication required.' });
         return;
@@ -340,25 +370,6 @@ async function startServer() {
       const filePath = resolveVaultFile(username);
       if (!fs.existsSync(filePath)) {
         res.status(404).json({ error: 'Encrypted vault file not found.' });
-        return;
-      }
-
-      const raw = fs.readFileSync(filePath, 'utf8');
-      const record = JSON.parse(raw) as StoredVaultRecord;
-
-      if (!record.totp?.enabled || !record.totp?.secret) {
-        res.status(403).json({
-          error: 'Bind an Authenticator app before permanently deleting your profile and vault.',
-          needsTotpSetup: true,
-        });
-        return;
-      }
-      if (typeof code !== 'string' || !code.trim()) {
-        res.status(400).json({ error: 'Enter your 6-digit Authenticator code to confirm permanent deletion.' });
-        return;
-      }
-      if (!verifyTotpCode(record.totp.secret, code)) {
-        res.status(401).json({ error: buildTotpMismatchMessage(clientNowMs) });
         return;
       }
 
@@ -496,43 +507,9 @@ async function startServer() {
     }
   });
 
-  // Unlock Sensitive Mode using ONLY the 6-digit Authenticator (TOTP) code
-  app.post('/api/vault/sensitive-unlock', requireAuth, (req: AuthenticatedRequest, res: Response) => {
-    try {
-      const username = req.authUsername;
-      const { code, clientNowMs } = req.body ?? {};
-      if (!username) {
-        res.status(401).json({ error: 'Authentication required.' });
-        return;
-      }
-      const filePath = resolveVaultFile(username);
-      if (!fs.existsSync(filePath)) {
-        res.status(404).json({ error: 'Encrypted vault file not found.' });
-        return;
-      }
-      const record = JSON.parse(fs.readFileSync(filePath, 'utf8')) as StoredVaultRecord;
-
-      if (!record.totp?.enabled || !record.totp?.secret) {
-        res.status(403).json({
-          error: 'Bind an Authenticator app before unlocking Sensitive Mode.',
-          needsTotpSetup: true,
-        });
-        return;
-      }
-      if (typeof code !== 'string' || !code.trim()) {
-        res.status(400).json({ error: 'Your 6-digit Authenticator code is required.' });
-        return;
-      }
-
-      if (!verifyTotpCode(record.totp.secret, code)) {
-        res.status(401).json({ error: buildTotpMismatchMessage(clientNowMs) });
-        return;
-      }
-
-      res.json({ unlocked: true, verifiedAt: new Date().toISOString() });
-    } catch {
-      res.status(500).json({ error: 'Failed to verify Sensitive Mode Authenticator code.' });
-    }
+  // Authenticator OTP protection disabled: unlock immediately for authenticated session
+  app.post('/api/vault/sensitive-unlock', requireAuth, (_req: AuthenticatedRequest, res: Response) => {
+    res.json({ unlocked: true, verifiedAt: new Date().toISOString() });
   });
 
   // Encrypted pending-inference queue file endpoints (stores AES-GCM ciphertext only, never plaintext)
@@ -657,34 +634,11 @@ async function startServer() {
       }
 
       const isDirectSend = directSend === true;
-      if (!isDirectSend) {
-        if (mitmApproved !== true) {
-          res.status(400).json({
-            error: 'Man-in-the-Middle prompt review approval is required before escalating.',
-          });
-          return;
-        }
-
-        const rawVault = fs.readFileSync(filePath, 'utf8');
-        const record = JSON.parse(rawVault) as StoredVaultRecord;
-
-        if (!record.totp?.enabled || !record.totp?.secret) {
-          res.status(403).json({
-            error: 'Bind an Authenticator app before authorizing any outbound escalation. No data was sent.',
-            needsTotpSetup: true,
-          });
-          return;
-        }
-        if (typeof code !== 'string' || !code.trim()) {
-          res.status(401).json({
-            error: 'Your 6-digit Authenticator code is required to authorize any outbound escalation. No data was sent.',
-          });
-          return;
-        }
-        if (!verifyTotpCode(record.totp.secret, code)) {
-          res.status(401).json({ error: buildTotpMismatchMessage(clientNowMs) });
-          return;
-        }
+      if (!isDirectSend && mitmApproved !== true) {
+        res.status(400).json({
+          error: 'Prompt review confirmation is required before escalating.',
+        });
+        return;
       }
 
       const adapter = resolveOutboundAdapter(provider);

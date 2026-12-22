@@ -128,6 +128,10 @@ export interface StayAnchorInsight {
 }
 
 export interface StayAnchoredPlanCache {
+  /** Unique permanent ID for this generated snapshot (so re-running the same stay keeps both versions) */
+  snapshotId?: string;
+  /** Sequential permanent snapshot number (Snapshot 1 is always Default; generated stay snapshots start at 2) */
+  snapshotNumber?: number;
   stayId: string;
   stayName: string;
   stayArea?: string;
@@ -161,14 +165,18 @@ export interface EscalationRecord {
   privateJudgmentQuestion?: string;
   privateJudgmentAt?: string;
   privateJudgmentDurationSeconds?: number;
-  /** Distinguishes main plans, minimizable Quick Answers, full plan redraws, and stay-anchored itinerary audit logs */
-  recordKind?: 'main' | 'qa' | 'redraw' | 'stay_anchor';
+  /** Distinguishes main plans, minimizable Quick Answers, full plan redraws, stay-anchored itinerary audit logs, and Explore refreshes */
+  recordKind?: 'main' | 'qa' | 'redraw' | 'stay_anchor' | 'explore_refresh';
   /** Short user question or stay-anchor label displayed on audit logs / minimizable headers */
   questionNote?: string;
   /** Active preferred stay selected on a trip card (undefined = original standard itinerary) */
   preferredStayId?: string;
   /** Per-stay cached itinerary rebuilds so switching hotels or reverting to standard is instant */
   stayAnchoredPlans?: Record<string, StayAnchoredPlanCache>;
+  /** Currently selected permanent Tab 2 snapshot ID (undefined = Snapshot 1 · Default) */
+  activeSnapshotId?: string;
+  /** Append-only permanent list of all generated Stay & Itinerary snapshots (never deleted) */
+  itinerarySnapshots?: StayAnchoredPlanCache[];
   createdAt: string;
 }
 

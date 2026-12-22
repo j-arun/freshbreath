@@ -1135,8 +1135,8 @@ STOP: <Date e.g. 22/6/2026> | <Exact clock range e.g. 8:00 AM – 10:00 AM> | <L
 STOP: <Date e.g. 22/6/2026> | <Exact clock range e.g. 8:00 AM – 10:00 AM> | <Location / Stop name> | <Duration> | <Weather> | <What to do> | <Local food to try> | <Watch out for / tip> | <Optional verified HTTPS image URL or blank> | <Optional verified HTTPS link URL or blank> | <Commute to next stop: Mode · Duration · km e.g. Cab · 25 min · 9 km / Walk · 8 min · 0.6 km / End of day — Cab · 20 min · 7 km back to stay>
 
 === EXPLORE ===
-(List 6 to 10 concrete, FUN, destination-signature experiences — NO flat generic blurbs! Directly match every requested explore vibe and comma-separated idea. Include what the destination is genuinely famous for — e.g. offshore floating casino ships / night party cruises / yacht parties where applicable, specific party clubs, beaches/seashores, heritage forts/churches, and adventure/water sports with real venue or activity names. Do NOT include food, restaurants, cafes, or dining spots unless explicitly requested in the user's explore choices.)
-ITEM: <Specific catchy title & venue/activity name> | <Exact area / location> | <Category matching user vibe> | <1-2 punchy lines on why it's uniquely fun or must-do> | <Approx cost & best time / duration> | <blank> | <Verified official HTTPS URL or blank>
+(List 6 to 10 concrete, FUN, destination-signature experiences — NO flat generic blurbs! Directly match every requested explore vibe and comma-separated idea. Include what the destination is genuinely famous for — e.g. offshore floating casino ships / night party cruises / yacht parties where applicable, specific party clubs, beaches/seashores, heritage forts/churches, and adventure/water sports with real venue or activity names. Do NOT include food, restaurants, cafes, or dining spots unless explicitly requested in the user's explore choices. Include BOTH a verified official/booking HTTPS URL in field 7 AND a public enquiry/booking phone or WhatsApp number with country code in field 8 whenever verified.)
+ITEM: <Specific catchy title & venue/activity name> | <Exact area / location> | <Category matching user vibe> | <1-2 punchy lines on why it's uniquely fun or must-do> | <Approx cost & best time / duration> | <blank> | <Verified official HTTPS URL or blank> | <Public phone / WhatsApp number if verified, otherwise blank>
 
 === CONTACTS & LINKS ===
 LINK: <Label> | <Verified official HTTPS URL>
@@ -1233,7 +1233,7 @@ STOP: <Day> | <Time> | <Location> | <Duration> | <Weather> | <What to do> | <Foo
 STOP: <Day> | <Time> | <Location> | <Duration> | <Weather> | <What to do> | <Food to try> | <Watch out> | <Optional HTTPS image> | <Optional HTTPS link>
 
 === EXPLORE ===
-ITEM: <Title> | <Location> | <Category> | <Why not to miss> | <Cost & time> | <Optional HTTPS image> | <Optional HTTPS link>
+ITEM: <Title> | <Location> | <Category> | <Why not to miss> | <Cost & time> | <Optional HTTPS image> | <Optional HTTPS link> | <Public phone / WhatsApp if verified, otherwise blank>
 
 === CONTACTS & LINKS ===
 LINK: <Label> | <Verified official HTTPS URL>
@@ -1328,7 +1328,7 @@ STOP: <Day> | <Time> | <Location> | <Duration> | <Weather> | <What to do> | <Foo
 STOP: <Day> | <Time> | <Location> | <Duration> | <Weather> | <What to do> | <Food to try> | <Watch out> | <Optional HTTPS image> | <Optional HTTPS link>
 
 === EXPLORE ===
-ITEM: <Title> | <Location> | <Category> | <Why not to miss> | <Cost & time> | <Optional HTTPS image> | <Optional HTTPS link>
+ITEM: <Title> | <Location> | <Category> | <Why not to miss> | <Cost & time> | <Optional HTTPS image> | <Optional HTTPS link> | <Public phone / WhatsApp if verified, otherwise blank>
 
 === CONTACTS & LINKS ===
 LINK: <Label> | <Verified official HTTPS URL>
@@ -1787,7 +1787,7 @@ STOP: <Date e.g. 22/6/2026> | <Exact clock range e.g. 8:00 AM – 10:00 AM> | <L
 STOP: <Date e.g. 22/6/2026> | <Exact clock range e.g. 8:00 AM – 10:00 AM> | <Location> | <Duration> | <Weather> | <What to do> | <Food to try> | <Watch out> | <Optional HTTPS image> | <Optional HTTPS link> | <Commute to next stop: Mode · Duration · km e.g. Cab · 25 min · 9 km / Walk · 8 min · 0.6 km / End of day — Cab · 20 min · 7 km back to stay>
 
 === EXPLORE ===
-ITEM: <Title> | <Location> | <Category> | <Why not to miss> | <Cost & time> | <Optional HTTPS image> | <Optional HTTPS link>
+ITEM: <Title> | <Location> | <Category> | <Why not to miss> | <Cost & time> | <Optional HTTPS image> | <Optional HTTPS link> | <Public phone / WhatsApp if verified, otherwise blank>
 
 === CONTACTS & LINKS ===
 LINK: <Label> | <Verified official HTTPS URL>

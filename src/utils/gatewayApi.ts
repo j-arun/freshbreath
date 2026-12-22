@@ -113,6 +113,51 @@ export async function logoutVaultOnServer(token: string): Promise<void> {
   }).catch(() => {});
 }
 
+export async function fetchTestSandboxFromServer(): Promise<{
+  exists: boolean;
+  payload: unknown | null;
+  updatedAt?: string;
+}> {
+  const res = await fetch('/api/test-sandbox', { cache: 'no-store' });
+  const data = (await res.json()) as {
+    error?: string;
+    exists?: boolean;
+    payload?: unknown;
+    updatedAt?: string;
+  };
+  if (!res.ok) {
+    throw new Error(data.error || 'Could not load saved Test Mode threads from disk.');
+  }
+  return {
+    exists: Boolean(data.exists),
+    payload: data.payload ?? null,
+    updatedAt: data.updatedAt,
+  };
+}
+
+export async function saveTestSandboxToServer(
+  payload: unknown,
+): Promise<{ updatedAt: string }> {
+  const res = await fetch('/api/test-sandbox', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ payload }),
+  });
+  const data = (await res.json()) as { error?: string; updatedAt?: string };
+  if (!res.ok) {
+    throw new Error(data.error || 'Failed to save Test Mode threads to disk.');
+  }
+  return { updatedAt: data.updatedAt ?? new Date().toISOString() };
+}
+
+export async function deleteTestSandboxOnServer(): Promise<void> {
+  const res = await fetch('/api/test-sandbox', { method: 'DELETE' });
+  if (!res.ok) {
+    const data = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(data.error || 'Failed to clear Test Mode file from disk.');
+  }
+}
+
 export class SensitiveUnlockError extends Error {
   needsTotpSetup?: boolean;
   constructor(message: string, needsTotpSetup?: boolean) {

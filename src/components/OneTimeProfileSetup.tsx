@@ -417,7 +417,7 @@ export const OneTimeProfileSetup: React.FC<OneTimeProfileSetupProps> = ({
                 Create your encrypted Standard Profile
               </h1>
               <p className="text-sm text-slate-600 leading-relaxed max-w-2xl">
-                Answer whatever feels helpful, import a backed-up <code className="font-mono text-xs">.fbprofile.json</code> file, or pair your Authenticator app below. Your Standard Profile grows only from your intentional manual upgrades—never from silent background learning.
+                Answer whatever feels helpful or import a backed-up <code className="font-mono text-xs">.fbprofile.json</code> file. Your Standard Profile grows only from your intentional manual upgrades—never from silent background learning.
               </p>
 
               {importNotice && (
@@ -437,28 +437,6 @@ export const OneTimeProfileSetup: React.FC<OneTimeProfileSetupProps> = ({
                   {error}
                 </div>
               )}
-            </div>
-
-            {/* Authenticator (for Sensitive Mode & In-App Actions) Onboarding Card */}
-            <div className="glass-panel rounded-2xl p-5 flex flex-col gap-3">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <ShieldCheck className="w-4 h-4 text-teal-800 shrink-0" aria-hidden="true" />
-                  <div>
-                    <h2 className="text-sm font-bold text-slate-900">
-                      Authenticator App
-                    </h2>
-                    <p className="text-xs text-slate-600">
-                      Optional during onboarding (you can also pair later in Settings).
-                    </p>
-                  </div>
-                </div>
-              </div>
-              <AuthenticatorEnrollmentPanel
-                token={token}
-                totpEnabled={totpEnabled}
-                onEnrolled={onTotpEnrolled}
-              />
             </div>
 
             {visibleSections.map((section) => {

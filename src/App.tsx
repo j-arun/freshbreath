@@ -9,7 +9,13 @@ import {
   InferredWeeklyVersion,
   ProfileDraftState,
 } from './types/profile';
-import { deleteVaultOnServer, logoutVaultOnServer, saveVaultToServer } from './utils/gatewayApi';
+import {
+  deleteTestSandboxOnServer,
+  deleteVaultOnServer,
+  logoutVaultOnServer,
+  saveTestSandboxToServer,
+  saveVaultToServer,
+} from './utils/gatewayApi';
 import { reencryptVaultBlobWithMasterKey, WrappedVaultBlob } from './utils/vaultCrypto';
 
 interface ActiveSession {
@@ -95,6 +101,7 @@ export default function App() {
 
   const writeQueueRef = useRef<Promise<void>>(Promise.resolve());
   const [savingVault, setSavingVault] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [setupError, setSetupError] = useState<string | null>(null);
 
   const handleChangeAppMode = (nextMode: AppRunMode) => {
@@ -164,6 +171,7 @@ export default function App() {
       const current = sessionRef.current;
       if (!current) return;
       setSavingVault(true);
+      setSaveError(null);
       try {
         const nextPayload =
           typeof nextOrUpdater === 'function' ? nextOrUpdater(current.payload) : nextOrUpdater;
@@ -173,10 +181,11 @@ export default function App() {
           nextPayload,
         );
         if (current.isTestSandbox) {
+          await saveTestSandboxToServer(nextPayload);
           try {
             localStorage.setItem(TEST_SANDBOX_STORAGE_KEY, JSON.stringify(nextPayload));
           } catch {
-            // Ignore storage quota issues in sandbox
+            // Browser localStorage is only a secondary mirror; disk save already succeeded
           }
         } else {
           await saveVaultToServer(current.token, nextBlob);
@@ -188,6 +197,13 @@ export default function App() {
         };
         sessionRef.current = updatedSession;
         setSession(updatedSession);
+      } catch (err) {
+        const msg =
+          err instanceof Error
+            ? err.message
+            : 'Could not save your latest changes to local disk.';
+        setSaveError(msg);
+        throw err;
       } finally {
         setSavingVault(false);
       }
@@ -244,6 +260,7 @@ export default function App() {
     const current = sessionRef.current;
     if (!current) return;
     if (current.isTestSandbox) {
+      await deleteTestSandboxOnServer();
       try {
         localStorage.removeItem(TEST_SANDBOX_STORAGE_KEY);
       } catch {
@@ -252,6 +269,7 @@ export default function App() {
       sessionRef.current = null;
       setSession(null);
       setSetupError(null);
+      setSaveError(null);
       return;
     }
     await deleteVaultOnServer(current.token, code);
@@ -274,6 +292,23 @@ export default function App() {
         customImageOpacity={backgroundPref.opacity}
       />
       <div className="relative z-10 min-h-screen flex flex-col">
+        {saveError && (
+          <div
+            role="alert"
+            className="mx-4 mt-3 rounded-xl bg-red-50/90 border border-red-200 px-4 py-2.5 text-xs text-red-900 flex items-center justify-between gap-3 shadow-xs"
+          >
+            <span>
+              <strong className="font-semibold">Save failed:</strong> {saveError}
+            </span>
+            <button
+              type="button"
+              onClick={() => setSaveError(null)}
+              className="text-red-800 hover:text-red-950 font-semibold cursor-pointer"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
         {!session ? (
           <AuthVaultScreen
             appMode={appMode}

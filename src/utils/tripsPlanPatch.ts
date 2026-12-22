@@ -390,3 +390,154 @@ export function buildZeroPiiStayAnchorPrompt(input: ZeroPiiStayAnchorInput): str
     '(Include === PLAN: Plan B — ... === as well if Plan B is present in the standard itinerary above.)',
   ].join('\n');
 }
+
+/**
+ * Returns the permanent ordered list of stay-anchored itinerary snapshots (Snapshot 2, 3, ...),
+ * seamlessly synthesizing entries from legacy stayAnchoredPlans for existing trips.
+ */
+export function getOrderedItinerarySnapshots(record: {
+  itinerarySnapshots?: Array<{
+    snapshotId?: string;
+    snapshotNumber?: number;
+    stayId: string;
+    stayName: string;
+    stayArea?: string;
+    stayPrice?: string;
+    stayTierLabel?: string;
+    planSectionsText: string;
+    insight?: StayAnchorInsight;
+    escalationRecordId: string;
+    updatedAt: string;
+  }>;
+  stayAnchoredPlans?: Record<
+    string,
+    {
+      snapshotId?: string;
+      snapshotNumber?: number;
+      stayId: string;
+      stayName: string;
+      stayArea?: string;
+      stayPrice?: string;
+      stayTierLabel?: string;
+      planSectionsText: string;
+      insight?: StayAnchorInsight;
+      escalationRecordId: string;
+      updatedAt: string;
+    }
+  >;
+}): Array<{
+  snapshotId: string;
+  snapshotNumber: number;
+  stayId: string;
+  stayName: string;
+  stayArea?: string;
+  stayPrice?: string;
+  stayTierLabel?: string;
+  planSectionsText: string;
+  insight?: StayAnchorInsight;
+  escalationRecordId: string;
+  updatedAt: string;
+}> {
+  if (record.itinerarySnapshots && record.itinerarySnapshots.length > 0) {
+    return [...record.itinerarySnapshots]
+      .map((snap, idx) => ({
+        ...snap,
+        snapshotId: snap.snapshotId || `legacy-${snap.stayId}-${idx}`,
+        snapshotNumber: snap.snapshotNumber ?? idx + 2,
+      }))
+      .sort((a, b) => a.snapshotNumber - b.snapshotNumber);
+  }
+
+  const legacyValues = Object.values(record.stayAnchoredPlans || {});
+  if (legacyValues.length === 0) return [];
+  return [...legacyValues]
+    .sort((a, b) => new Date(a.updatedAt).getTime() - new Date(b.updatedAt).getTime())
+    .map((snap, idx) => ({
+      ...snap,
+      snapshotId: snap.snapshotId || `legacy-${snap.stayId}-${idx}`,
+      snapshotNumber: snap.snapshotNumber ?? idx + 2,
+    }));
+}
+
+/**
+ * Extracts strictly the === EXPLORE === section from an incoming model response.
+ */
+export function extractExploreSectionOnly(rawText: string): string {
+  const sections = splitTopLevelSections(rawText);
+  const block = sections.find((s) => /^===\s*EXPLORE\b/i.test(s.split('\n')[0] || ''));
+  return block ? block.trim() : '';
+}
+
+/**
+ * Replaces ONLY the === EXPLORE === section inside originalPlanText, preserving Tabs 1 & 2
+ * (ALERTS, TRANSIT, STAY, PLAN) and CONTACTS & LINKS byte-for-byte.
+ */
+export function spliceExploreSection(
+  originalPlanText: string,
+  incomingText: string,
+): string {
+  const origSections = splitTopLevelSections(originalPlanText);
+  const newExploreBlock = extractExploreSectionOnly(incomingText);
+  if (origSections.length === 0 || !newExploreBlock) {
+    return originalPlanText;
+  }
+
+  const exploreIdx = origSections.findIndex((s) => /^===\s*EXPLORE\b/i.test(s.split('\n')[0] || ''));
+  if (exploreIdx >= 0) {
+    return [
+      ...origSections.slice(0, exploreIdx),
+      newExploreBlock,
+      ...origSections.slice(exploreIdx + 1),
+    ].join('\n\n');
+  }
+
+  const contactsIdx = origSections.findIndex((s) =>
+    /^===\s*CONTACTS\s*&\s*LINKS/i.test(s.split('\n')[0] || ''),
+  );
+  if (contactsIdx >= 0) {
+    return [
+      ...origSections.slice(0, contactsIdx),
+      newExploreBlock,
+      ...origSections.slice(contactsIdx),
+    ].join('\n\n');
+  }
+
+  return [...origSections, newExploreBlock].join('\n\n');
+}
+
+/**
+ * Minimal zero-PII prompt to fetch verified official HTTPS links and public phone/WhatsApp contacts
+ * strictly for the What to Explore items in Tab 3 without altering Tabs 1 or 2.
+ */
+export function buildZeroPiiExploreRefreshPrompt(input: {
+  destination: string;
+  items: Array<{ title: string; location?: string; category?: string; why?: string; cost?: string }>;
+}): string {
+  const listed = input.items
+    .map(
+      (item, idx) =>
+        `${idx + 1}. ${item.title}${item.location ? ` (${item.location})` : ''}${
+          item.category ? ` [${item.category}]` : ''
+        }${item.cost ? ` — ${item.cost}` : ''}${item.why ? ` · ${item.why}` : ''}`,
+    )
+    .join('\n');
+
+  return [
+    'REFRESH "WHAT TO EXPLORE" WITH VERIFIED OFFICIAL LINKS & PUBLIC CONTACT NUMBERS (ZERO PERSONAL DATA)',
+    '',
+    `DESTINATION: ${input.destination || 'Trip destination'}`,
+    '',
+    'EXISTING EXPLORE HIGHLIGHTS TO ENRICH (KEEP EVERY ITEM, ADD LINK + PUBLIC CONTACT):',
+    listed || '(None listed — provide 6 to 8 destination-signature attractions with verified official links and public contact numbers.)',
+    '',
+    'STRICT OUTPUT FORMAT — RETURN ONLY === EXPLORE === (NO OTHER SECTIONS):',
+    '=== EXPLORE ===',
+    'ITEM: <Title> | <Area / location> | <Category> | <1-2 punchy lines on why must-do> | <Approx cost & best time / duration> | <blank> | <Verified official HTTPS URL or blank> | <Public phone / WhatsApp number with country code if verified, otherwise blank>',
+    '',
+    'RULES:',
+    '- Do NOT include ALERTS, TRANSIT, STAY, PLAN, or CONTACTS & LINKS sections.',
+    '- Include official booking/tourism/venue HTTPS URLs whenever verified (never shorteners, http://, affiliates, or fabricated URLs).',
+    '- Include real public enquiry/booking/office phone or WhatsApp numbers when publicly listed; leave the 8th field blank if unknown rather than guessing.',
+  ].join('\n');
+}
+

@@ -1,11 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import { Lock, KeyRound, Copy, Check, RefreshCw, ShieldCheck, ArrowRight, BookOpen, FlaskConical } from 'lucide-react';
-import { SetupGuideModal } from './SetupGuide';
+import { Lock, KeyRound, Copy, Check, RefreshCw, ShieldCheck, ArrowRight, FlaskConical } from 'lucide-react';
 import { DEFAULT_AVATAR_PRESET } from './ProfileAvatarPicker';
 import { EMPTY_INFERRED_PROFILE } from '../utils/inferredProfile';
 import { EMPTY_PROFILE_DRAFT } from '../utils/profileDefaults';
 import { createDefaultOutboundProviders } from '../utils/outboundProviders';
-import { EncryptedVaultPayload } from '../types/planner';
+import { EncryptedVaultPayload, OutboundProvidersConfig } from '../types/planner';
 import {
   createEncryptedVaultBlob,
   createEphemeralTestVaultBlob,
@@ -15,8 +14,10 @@ import {
 } from '../utils/vaultCrypto';
 import {
   createVaultOnServer,
+  fetchTestSandboxFromServer,
   fetchVaultStatus,
   loginVaultOnServer,
+  saveTestSandboxToServer,
 } from '../utils/gatewayApi';
 
 import { TEST_SANDBOX_STORAGE_KEY, type AppRunMode } from '../App';
@@ -59,7 +60,6 @@ export const AuthVaultScreen: React.FC<AuthVaultScreenProps> = ({
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [showGuide, setShowGuide] = useState(false);
 
   useEffect(() => {
     fetchVaultStatus()
@@ -213,42 +213,82 @@ export const AuthVaultScreen: React.FC<AuthVaultScreenProps> = ({
     setError(null);
     setLoading(true);
     try {
+      const normalizeSandboxPayload = (
+        rawObj: Partial<EncryptedVaultPayload> | null,
+      ): EncryptedVaultPayload | null => {
+        if (!rawObj || !Array.isArray(rawObj.challenges) || !rawObj.profile) {
+          return null;
+        }
+        const hasValidOutbound =
+          rawObj.outboundProviders &&
+          typeof rawObj.outboundProviders === 'object' &&
+          !Array.isArray(rawObj.outboundProviders);
+        return {
+          version: 1,
+          username: 'test_sandbox',
+          profileCompleted: true,
+          avatarPreset:
+            typeof rawObj.avatarPreset === 'string'
+              ? rawObj.avatarPreset
+              : DEFAULT_AVATAR_PRESET,
+          avatarDataUrl:
+            typeof rawObj.avatarDataUrl === 'string'
+              ? rawObj.avatarDataUrl
+              : undefined,
+          profile: rawObj.profile,
+          inferredProfile: rawObj.inferredProfile ?? EMPTY_INFERRED_PROFILE(),
+          inferredWeeklyVersions: Array.isArray(rawObj.inferredWeeklyVersions)
+            ? rawObj.inferredWeeklyVersions
+            : [],
+          challenges: rawObj.challenges,
+          privateCoachNotes: Array.isArray(rawObj.privateCoachNotes)
+            ? rawObj.privateCoachNotes
+            : [],
+          localLlmConfig: rawObj.localLlmConfig ?? {
+            providerType: 'ollama',
+            baseUrl: 'http://localhost:11434',
+            model: 'llama3.2',
+          },
+          outboundProviders: hasValidOutbound
+            ? (rawObj.outboundProviders as OutboundProvidersConfig)
+            : createDefaultOutboundProviders(),
+          updatedAt:
+            typeof rawObj.updatedAt === 'string'
+              ? rawObj.updatedAt
+              : new Date().toISOString(),
+        };
+      };
+
       let sandboxPayload: EncryptedVaultPayload | null = null;
+      let loadedFromDisk = false;
+
+      // 1. Always load persisted Test Mode threads from local disk first
       try {
-        const raw = localStorage.getItem(TEST_SANDBOX_STORAGE_KEY);
-        if (raw) {
-          const parsed = JSON.parse(raw) as Partial<EncryptedVaultPayload>;
-          if (parsed && Array.isArray(parsed.challenges) && parsed.profile) {
-            sandboxPayload = {
-              version: 1,
-              username: 'test_sandbox',
-              profileCompleted: true,
-              avatarPreset: typeof parsed.avatarPreset === 'string' ? parsed.avatarPreset : DEFAULT_AVATAR_PRESET,
-              avatarDataUrl: typeof parsed.avatarDataUrl === 'string' ? parsed.avatarDataUrl : undefined,
-              profile: parsed.profile,
-              inferredProfile: parsed.inferredProfile ?? EMPTY_INFERRED_PROFILE(),
-              inferredWeeklyVersions: Array.isArray(parsed.inferredWeeklyVersions)
-                ? parsed.inferredWeeklyVersions
-                : [],
-              challenges: parsed.challenges,
-              privateCoachNotes: Array.isArray(parsed.privateCoachNotes)
-                ? parsed.privateCoachNotes
-                : [],
-              localLlmConfig: parsed.localLlmConfig ?? {
-                providerType: 'ollama',
-                baseUrl: 'http://localhost:11434',
-                model: 'llama3.2',
-              },
-              outboundProviders:
-                Array.isArray(parsed.outboundProviders) && parsed.outboundProviders.length > 0
-                  ? parsed.outboundProviders
-                  : createDefaultOutboundProviders(),
-              updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : new Date().toISOString(),
-            };
-          }
+        const disk = await fetchTestSandboxFromServer();
+        if (disk.exists && disk.payload && typeof disk.payload === 'object') {
+          sandboxPayload = normalizeSandboxPayload(
+            disk.payload as Partial<EncryptedVaultPayload>,
+          );
+          if (sandboxPayload) loadedFromDisk = true;
         }
       } catch {
-        sandboxPayload = null;
+        // Fall through to browser cache fallback only if server read fails
+      }
+
+      // 2. One-time migration: if disk file doesn't exist yet, migrate any existing browser sandbox threads onto disk
+      if (!sandboxPayload) {
+        try {
+          const raw = localStorage.getItem(TEST_SANDBOX_STORAGE_KEY);
+          if (raw) {
+            const parsed = JSON.parse(raw) as Partial<EncryptedVaultPayload>;
+            sandboxPayload = normalizeSandboxPayload(parsed);
+            if (sandboxPayload && !loadedFromDisk) {
+              await saveTestSandboxToServer(sandboxPayload).catch(() => {});
+            }
+          }
+        } catch {
+          sandboxPayload = null;
+        }
       }
 
       if (!sandboxPayload) {
@@ -332,8 +372,8 @@ export const AuthVaultScreen: React.FC<AuthVaultScreenProps> = ({
       </div>
       <p className="text-[11px] text-slate-600 leading-relaxed">
         {appMode === 'test'
-          ? 'Test Mode skips the passphrase and opens a local copy-paste sandbox (no cloud API calls).'
-          : 'Dev Mode unlocks your encrypted vault with your passphrase and sends OTP-approved prompts to Gemini or Claude.'}
+          ? 'Test Mode skips the passphrase and saves your threads directly to local disk (no cloud API calls).'
+          : 'Dev Mode unlocks your encrypted vault stored on local disk and connects directly to Gemini or Claude.'}
       </p>
     </div>
   );
@@ -379,14 +419,6 @@ export const AuthVaultScreen: React.FC<AuthVaultScreenProps> = ({
                 </button>
               </div>
             )}
-            <button
-              type="button"
-              onClick={() => setShowGuide(true)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-teal-900 glass-subpanel hover:bg-white/85 rounded-xl transition-colors whitespace-nowrap cursor-pointer"
-            >
-              <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Setup Guide</span>
-            </button>
           </div>
         </div>
       </header>
@@ -404,7 +436,7 @@ export const AuthVaultScreen: React.FC<AuthVaultScreenProps> = ({
                   Enter Test Mode sandbox
                 </h1>
                 <p className="text-sm text-slate-600 mt-1.5 leading-relaxed">
-                  Jump straight into Fresh Breath to test templates, copy-paste escalation prompts, and quick-read cards. Everything stays in your browser&apos;s local sandbox and never touches your encrypted Dev vaults.
+                  Jump straight into Fresh Breath to test templates, copy-paste escalation prompts, and quick-read cards. All threads are saved to local disk so they reappear every time you return to Test Mode.
                 </p>
               </div>
 
@@ -674,7 +706,6 @@ export const AuthVaultScreen: React.FC<AuthVaultScreenProps> = ({
           )}
         </div>
       </main>
-      <SetupGuideModal open={showGuide} onClose={() => setShowGuide(false)} />
     </div>
   );
 };

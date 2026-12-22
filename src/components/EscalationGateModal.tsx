@@ -313,8 +313,7 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
       return;
     }
     setMitmApproved(true);
-    setTotpCode('');
-    setStep('otp');
+    void handleSubmitLiteralPrompt(true);
   };
 
   const handleScrubDetectedLeaks = () => {
@@ -324,23 +323,15 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
     setMitmApproved(false);
   };
 
-  const handleSubmitLiteralPrompt = async () => {
+  const handleSubmitLiteralPrompt = async (approvedNow = false) => {
     if (!isProviderReady) {
       setError(
         `${activeMeta.name} is disabled or missing an endpoint URL. Configure it in Settings first.`,
       );
       return;
     }
-    if (!mitmApproved) {
+    if (!mitmApproved && !approvedNow) {
       setStep('review');
-      return;
-    }
-    if (!totpEnabled || needsTotpSetup) {
-      setError('Bind your Authenticator app first to send this prompt.');
-      return;
-    }
-    if (totpCode.trim().length !== 6) {
-      setError(`Enter your 6-digit Authenticator code to send to ${activeMeta.name}.`);
       return;
     }
     if (!literalPrompt.trim()) {
@@ -353,7 +344,6 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
     try {
       const result = await escalateToSuperiorThought(token, {
         provider: selectedProvider,
-        totpCode: totpCode.trim(),
         exactPrompt: literalPrompt,
         mitmApproved: true,
         providerConfig: activeConfig,
@@ -428,7 +418,7 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
               <p className="text-xs text-amber-900">
                 {isTestMode
                   ? 'Copy the generated prompt, run it outside in Gemini or Claude, paste the reply below, and apply directly.'
-                  : 'Review what will be sent, confirm it looks okay, then unlock with your Authenticator code.'}
+                  : 'Review or edit the prompt below, then click Send.'}
               </p>
             </div>
           </div>
@@ -457,23 +447,11 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
           ) : (
             <div className="flex flex-wrap items-center gap-2">
               <span className={step === 'review' ? 'text-amber-950 font-bold' : 'text-teal-800 font-semibold'}>
-                {step === 'preparing' ? '1. Preparing Prompt' : '1. Review & Confirm Prompt'}
-              </span>
-              <span aria-hidden="true">→</span>
-              <span
-                className={
-                  step === 'otp'
-                    ? 'text-amber-950 font-bold'
-                    : step === 'response'
-                      ? 'text-teal-800 font-semibold'
-                      : ''
-                }
-              >
-                2. Authenticator OTP
+                {step === 'preparing' ? '1. Preparing Prompt' : '1. Review & Send Prompt'}
               </span>
               <span aria-hidden="true">→</span>
               <span className={step === 'response' ? 'text-teal-800 font-bold' : ''}>
-                3. Apply to Focused Path
+                2. Apply Response
               </span>
             </div>
           )}
@@ -494,7 +472,7 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
               <p className="text-xs text-slate-500 max-w-md">
                 {isTestMode
                   ? 'Building your sanitized prompt so you can copy it to your external Gemini or Claude app.'
-                  : 'Nothing leaves your device unless you review, confirm, and enter your 6-digit OTP.'}
+                  : 'Building your sanitized prompt for review before sending.'}
               </p>
               <button
                 type="button"
@@ -822,133 +800,54 @@ export const EscalationGateModal: React.FC<EscalationGateModalProps> = ({
                 </button>
                 <button
                   type="button"
-                  disabled={!isProviderReady || !literalPrompt.trim()}
+                  disabled={busy || !isProviderReady || !literalPrompt.trim()}
                   onClick={handleConfirmPrompt}
                   className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-50 disabled:cursor-not-allowed rounded-lg transition-colors cursor-pointer whitespace-nowrap"
                 >
-                  <span>Confirm Prompt &amp; Continue</span>
-                  <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+                  <Send className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span className="tabular-nums">
+                    {busy
+                      ? `Sending to ${activeMeta.name}... (${formattedThinkingTime})`
+                      : `Send to ${activeMeta.name}`}
+                  </span>
                 </button>
               </div>
             </>
           )}
 
           {step === 'otp' && (
-            <>
-              <div className="rounded-xl glass-subpanel p-3.5 flex flex-col gap-2">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-semibold text-slate-900 flex items-center gap-1.5">
-                    {PROVIDER_ICON_MAP[selectedProvider]}
-                    <span>Confirmed Prompt for {activeMeta.name}</span>
-                  </span>
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => {
-                      setMitmApproved(false);
-                      setError(null);
-                      setStep('review');
-                    }}
-                    className="text-xs font-semibold text-teal-800 hover:underline cursor-pointer"
-                  >
-                    Edit Prompt
-                  </button>
-                </div>
-                <div className="rounded-lg bg-white/70 border border-white/85 px-3 py-2.5 text-xs font-mono text-slate-800 whitespace-pre-wrap max-h-44 overflow-y-auto leading-relaxed">
-                  {literalPrompt}
-                </div>
+            <div className="flex flex-col gap-3">
+              <div className="rounded-xl bg-teal-50/75 border border-teal-200 px-3.5 py-2.5 text-xs text-teal-900">
+                Authenticator verification is disabled. Click below to send your confirmed prompt directly to {activeMeta.name}.
               </div>
-
-              <div className="rounded-xl border border-amber-300/80 bg-amber-50/70 p-4 flex flex-col gap-2.5">
-                {!totpEnabled || needsTotpSetup ? (
-                  <>
-                    <div className="text-xs font-semibold text-slate-900 flex items-center gap-1.5">
-                      <Smartphone className="w-3.5 h-3.5 text-amber-800 shrink-0" aria-hidden="true" />
-                      <span>Bind Authenticator App to Send to {activeMeta.name}</span>
-                    </div>
-                    <AuthenticatorEnrollmentPanel
-                      token={token}
-                      totpEnabled={totpEnabled}
-                      onEnrolled={() => {
-                        onTotpEnrolled();
-                        setNeedsTotpSetup(false);
-                      }}
-                    />
-                  </>
-                ) : (
-                  <>
-                    <label
-                      htmlFor="escalation-totp"
-                      className="text-xs font-semibold text-slate-900 flex items-center gap-1.5"
-                    >
-                      <Lock className="w-3.5 h-3.5 text-amber-800 shrink-0" aria-hidden="true" />
-                      <span>Enter 6-Digit Authenticator OTP to Send to {activeMeta.name}</span>
-                    </label>
-                    <input
-                      id="escalation-totp"
-                      type="text"
-                      autoFocus
-                      inputMode="numeric"
-                      autoComplete="one-time-code"
-                      maxLength={6}
-                      value={totpCode}
-                      onChange={(e) => setTotpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                      placeholder="123456"
-                      className="w-full rounded-xl glass-input px-3.5 py-2.5 text-sm font-mono tracking-widest"
-                    />
-                  </>
-                )}
-              </div>
-
               {error && (
                 <div className="rounded-xl bg-red-50/75 backdrop-blur-md border border-red-200/80 px-3.5 py-2.5 text-xs text-red-800">
                   {error}
                 </div>
               )}
-
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={handleCancelEscalation}
-                    className="px-3 py-2 text-xs font-semibold text-slate-600 hover:text-slate-900 cursor-pointer"
-                  >
-                    Cancel Escalation
-                  </button>
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => {
-                      setMitmApproved(false);
-                      setError(null);
-                      setStep('review');
-                    }}
-                    className="px-3 py-2 text-xs font-medium text-teal-800 hover:underline cursor-pointer"
-                  >
-                    Back to Edit
-                  </button>
-                </div>
+              <div className="flex items-center justify-end gap-2.5">
                 <button
                   type="button"
-                  disabled={
-                    busy ||
-                    !totpEnabled ||
-                    needsTotpSetup ||
-                    totpCode.length !== 6
-                  }
-                  onClick={handleSubmitLiteralPrompt}
-                  className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold text-white bg-amber-700 hover:bg-amber-800 disabled:opacity-50 disabled:cursor-not-allowed rounded-lg transition-colors cursor-pointer"
+                  disabled={busy}
+                  onClick={() => {
+                    setError(null);
+                    setStep('review');
+                  }}
+                  className="px-3 py-2 text-xs font-medium text-teal-800 hover:underline cursor-pointer"
+                >
+                  Back to Edit
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void handleSubmitLiteralPrompt(true)}
+                  className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-50 rounded-lg cursor-pointer"
                 >
                   <Send className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span className="tabular-nums">
-                    {busy
-                      ? `Sending to ${activeMeta.name}... (${formattedThinkingTime})`
-                      : `Verify OTP & Send to ${activeMeta.name}`}
-                  </span>
+                  <span>{busy ? `Sending...` : `Send to ${activeMeta.name}`}</span>
                 </button>
               </div>
-            </>
+            </div>
           )}
 
           {step === 'response' && (

@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   BookOpen,
@@ -7,6 +7,7 @@ import {
   Clock,
   CloudSun,
   Copy,
+  Download,
   ExternalLink,
   Home,
   MapPin,
@@ -24,6 +25,7 @@ import { formatProviderDisplayName } from '../utils/outboundProviders';
 import { evaluateUrlTrust } from '../utils/urlTrust';
 import {
   SelectedStayAnchorPayload,
+  TripExploreItem,
   TripsResponseDashboard,
 } from './TripsResponseDashboard';
 import { CommuteResponseDashboard } from './CommuteResponseDashboard';
@@ -724,6 +726,43 @@ const TiltCard3D: React.FC<TiltCard3DProps> = ({
   );
 };
 
+function normalizeMarkerText(responseText: string): string {
+  const cleaned = responseText
+    .replace(/^\uFEFF/, '')
+    .replace(/[\u200B-\u200D]/g, '')
+    .replace(/\r\n/g, '\n')
+    .trim()
+    .replace(/^```[a-zA-Z]*\n([\s\S]*?)\n```$/m, '$1');
+  return cleaned.replace(
+    /^[ \t]*(?:#{1,4}\s*|\*{1,2})?(===\s*[^=\n]+?)(?:\s*=+)?(?:\*{1,2})?[ \t]*$/gm,
+    '$1 ===',
+  );
+}
+
+export function looksLikeTripsDashboard(
+  responseText: string,
+  templateId?: LifeProjectTemplateId,
+): boolean {
+  const normalized = normalizeMarkerText(responseText);
+  const hasTripsMarkers = /^===\s*(?:ALERTS|TRANSIT|STAY:|PLAN:|EXPLORE|CONTACTS\s*&\s*LINKS)/im.test(
+    normalized,
+  );
+  const looksLikeTripsBlueprint =
+    /^===\s*STAY:/im.test(normalized) ||
+    /^===\s*EXPLORE\b/im.test(normalized) ||
+    (/\b(?:OUTBOUND_OPT|RETURN_OPT|MATCHED_PERKS|BOOK_LINKS)\s*:/i.test(normalized) &&
+      /^===\s*(?:ALERTS|TRANSIT|PLAN:)/im.test(normalized)) ||
+    (/^===\s*ALERTS\b/im.test(normalized) &&
+      /^===\s*TRANSIT\b/im.test(normalized) &&
+      /^===\s*PLAN:/im.test(normalized)) ||
+    (/^===\s*PLAN:\s*Plan\s*[A-Z]\b/im.test(normalized) &&
+      /^\s*(?:[-*•]\s+)?STOP:\s+/im.test(normalized));
+  return (
+    (templateId === 'trips' && hasTripsMarkers) ||
+    (templateId !== 'commute' && templateId !== 'shopping' && looksLikeTripsBlueprint)
+  );
+}
+
 interface PublicResponseCardProps {
   record: EscalationRecord;
   templateId?: LifeProjectTemplateId;
@@ -740,9 +779,15 @@ interface PublicResponseCardProps {
   onSelectPreferredStay?: (recordId: string, stay: SelectedStayAnchorPayload) => void;
   onResetPreferredStay?: (recordId: string) => void;
   onRebuildPreferredStay?: (recordId: string, stay: SelectedStayAnchorPayload) => void;
+  onSelectSnapshot?: (recordId: string, snapshotId: string | undefined) => void;
+  onRefreshExplore?: (recordId: string, items: TripExploreItem[], destination: string) => void;
+  refreshingExplore?: boolean;
+  refreshExploreError?: string | null;
   reanchoringStayId?: string | null;
   reanchoringSeconds?: number;
   reanchorError?: string | null;
+  claritySlot?: React.ReactNode;
+  quickAnswers?: EscalationRecord[];
 }
 
 export const PublicResponseCard: React.FC<PublicResponseCardProps> = ({
@@ -756,11 +801,24 @@ export const PublicResponseCard: React.FC<PublicResponseCardProps> = ({
   onSelectPreferredStay,
   onResetPreferredStay,
   onRebuildPreferredStay,
+  onSelectSnapshot,
+  onRefreshExplore,
+  refreshingExplore,
+  refreshExploreError,
   reanchoringStayId,
   reanchoringSeconds,
   reanchorError,
+  claritySlot,
+  quickAnswers,
 }) => {
   const [copiedPrompt, setCopiedPrompt] = useState(false);
+  const [savingZip, setSavingZip] = useState(false);
+  const [savedZip, setSavedZip] = useState(false);
+  const [saveZipError, setSaveZipError] = useState<string | null>(null);
+  const tripExporterRef = useRef<(() => Promise<string>) | null>(null);
+  const handleRegisterExporter = useCallback((fn: (() => Promise<string>) | null) => {
+    tripExporterRef.current = fn;
+  }, []);
 
   const normalizedMarkerText = useMemo(() => {
     const cleaned = record.responseText
@@ -869,6 +927,36 @@ export const PublicResponseCard: React.FC<PublicResponseCardProps> = ({
 
   const activePromptText = promptText?.trim() || record.responseText;
 
+  const costEstimateLine = useMemo(() => {
+    const promptForCost = record.literalPrompt || activePromptText;
+    const liteEstimate = estimateRunCostInr({
+      promptText: promptForCost,
+      responseText: record.responseText,
+      recordedInputTokens: record.inputTokens,
+      recordedOutputTokens: record.outputTokens,
+      tokensEstimated: record.tokensEstimated,
+      modelId: 'gemini-3.5-flash-lite',
+      provider: 'gemini',
+      useSearchGrounding: false,
+      templateId: useTripsDashboard ? 'trips' : useCommuteDashboard ? 'commute' : templateId,
+    });
+    const receivedTextTokens = estimateTokensFromText(record.responseText);
+    const tokenDetail = liteEstimate.outputTokensExact
+      ? `sent ${liteEstimate.inputTokens.toLocaleString('en-IN')} + received & thinking ${liteEstimate.outputTokensLow.toLocaleString('en-IN')} tokens`
+      : `sent ~${liteEstimate.inputTokens.toLocaleString('en-IN')} + received ~${receivedTextTokens.toLocaleString('en-IN')} + thinking ~${liteEstimate.thinkingTokensLow.toLocaleString('en-IN')}–${liteEstimate.thinkingTokensHigh.toLocaleString('en-IN')} tokens`;
+    return `Est. ${formatInrRange(liteEstimate.tokenOnlyInrLow, liteEstimate.tokenOnlyInrHigh)} / request (${tokenDetail} · Light model)`;
+  }, [
+    activePromptText,
+    record.inputTokens,
+    record.literalPrompt,
+    record.outputTokens,
+    record.responseText,
+    record.tokensEstimated,
+    templateId,
+    useCommuteDashboard,
+    useTripsDashboard,
+  ]);
+
   const handleCopyPrompt = async () => {
     try {
       await navigator.clipboard.writeText(activePromptText);
@@ -876,6 +964,21 @@ export const PublicResponseCard: React.FC<PublicResponseCardProps> = ({
       setTimeout(() => setCopiedPrompt(false), 1800);
     } catch {
       // Ignore clipboard restrictions
+    }
+  };
+
+  const handleSaveItinerary = async () => {
+    if (!tripExporterRef.current || savingZip) return;
+    setSavingZip(true);
+    setSaveZipError(null);
+    try {
+      await tripExporterRef.current();
+      setSavedZip(true);
+      window.setTimeout(() => setSavedZip(false), 2200);
+    } catch {
+      setSaveZipError('Could not bundle itinerary ZIP. Please try again.');
+    } finally {
+      setSavingZip(false);
     }
   };
 
@@ -918,50 +1021,59 @@ export const PublicResponseCard: React.FC<PublicResponseCardProps> = ({
                 {new Date(record.createdAt).toLocaleString()}
               </span>
             </div>
-            {(() => {
-              const promptForCost = record.literalPrompt || activePromptText;
-              const liteEstimate = estimateRunCostInr({
-                promptText: promptForCost,
-                responseText: record.responseText,
-                recordedInputTokens: record.inputTokens,
-                recordedOutputTokens: record.outputTokens,
-                tokensEstimated: record.tokensEstimated,
-                modelId: 'gemini-3.5-flash-lite',
-                provider: 'gemini',
-                useSearchGrounding: false,
-                templateId: useTripsDashboard ? 'trips' : useCommuteDashboard ? 'commute' : templateId,
-              });
-              const receivedTextTokens = estimateTokensFromText(record.responseText);
-              const tokenDetail = liteEstimate.outputTokensExact
-                ? `sent ${liteEstimate.inputTokens.toLocaleString('en-IN')} + received & thinking ${liteEstimate.outputTokensLow.toLocaleString('en-IN')} tokens`
-                : `sent ~${liteEstimate.inputTokens.toLocaleString('en-IN')} + received ~${receivedTextTokens.toLocaleString('en-IN')} + thinking ~${liteEstimate.thinkingTokensLow.toLocaleString('en-IN')}–${liteEstimate.thinkingTokensHigh.toLocaleString('en-IN')} tokens`;
-              return (
-                <p className="text-[11px] font-medium text-slate-600 tabular-nums leading-snug mt-0.5">
-                  Est. {formatInrRange(liteEstimate.tokenOnlyInrLow, liteEstimate.tokenOnlyInrHigh)} / request ({tokenDetail} · Light model)
-                </p>
-              );
-            })()}
+            <p className="text-[11px] font-medium text-slate-600 tabular-nums leading-snug mt-0.5">
+              {costEstimateLine}
+            </p>
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={() => void handleCopyPrompt()}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/80 hover:bg-white border border-slate-200/85 text-xs font-semibold text-slate-800 cursor-pointer transition-colors whitespace-nowrap shrink-0"
-        >
-          {copiedPrompt ? (
-            <>
-              <Check className="w-3.5 h-3.5 text-teal-700" aria-hidden="true" />
-              <span>Copied</span>
-            </>
-          ) : (
-            <>
-              <Copy className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Copy prompt</span>
-            </>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {useTripsDashboard && (
+            <button
+              type="button"
+              onClick={() => void handleSaveItinerary()}
+              disabled={savingZip}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:opacity-60 border border-teal-800 text-xs font-semibold text-white cursor-pointer transition-colors whitespace-nowrap shrink-0"
+            >
+              {savedZip ? (
+                <>
+                  <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Saved ZIP</span>
+                </>
+              ) : (
+                <>
+                  <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>{savingZip ? 'Saving…' : 'Save Itinerary'}</span>
+                </>
+              )}
+            </button>
           )}
-        </button>
+
+          <button
+            type="button"
+            onClick={() => void handleCopyPrompt()}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/80 hover:bg-white border border-slate-200/85 text-xs font-semibold text-slate-800 cursor-pointer transition-colors whitespace-nowrap shrink-0"
+          >
+            {copiedPrompt ? (
+              <>
+                <Check className="w-3.5 h-3.5 text-teal-700" aria-hidden="true" />
+                <span>Copied</span>
+              </>
+            ) : (
+              <>
+                <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Copy prompt</span>
+              </>
+            )}
+          </button>
+        </div>
       </div>
+
+      {saveZipError && (
+        <p className="text-xs text-rose-700 bg-rose-50/90 border border-rose-200 rounded-xl px-3 py-2">
+          {saveZipError}
+        </p>
+      )}
 
       {/* Quick-Read Card Dashboard OR Dedicated Trips / Commute / Buyer's Choice Blueprint */}
       {useTripsDashboard ? (
@@ -976,9 +1088,24 @@ export const PublicResponseCard: React.FC<PublicResponseCardProps> = ({
           onRebuildPreferredStay={
             onRebuildPreferredStay ? (stay) => onRebuildPreferredStay(record.id, stay) : undefined
           }
+          onSelectSnapshot={
+            onSelectSnapshot ? (snapshotId) => onSelectSnapshot(record.id, snapshotId) : undefined
+          }
+          onRefreshExplore={
+            onRefreshExplore
+              ? (items, destination) => onRefreshExplore(record.id, items, destination)
+              : undefined
+          }
+          refreshingExplore={refreshingExplore}
+          refreshExploreError={refreshExploreError}
           reanchoringStayId={reanchoringStayId}
           reanchoringSeconds={reanchoringSeconds}
           reanchorError={reanchorError}
+          claritySlot={claritySlot}
+          quickAnswers={quickAnswers}
+          exportTitle={displayTitle}
+          costEstimateLine={costEstimateLine}
+          onRegisterExporter={handleRegisterExporter}
         />
       ) : useCommuteDashboard ? (
         <CommuteResponseDashboard record={record} />

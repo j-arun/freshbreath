@@ -62,7 +62,10 @@ import {
 import { CommuteNarrativeBuilder } from './builders/CommuteNarrativeBuilder';
 import { LifeProjectNarrativeBuilder } from './builders/LifeProjectNarrativeBuilder';
 import { PrivateCoachView } from './PrivateCoachView';
-import { PublicResponseCard } from './PublicResponseCard';
+import {
+  looksLikeTripsDashboard,
+  PublicResponseCard,
+} from './PublicResponseCard';
 import { QuickAnswerCard } from './QuickAnswerCard';
 import { PromptTemplatesSettingsPanel } from './PromptTemplatesSettingsPanel';
 import {
@@ -72,15 +75,22 @@ import {
 } from './ProfileAvatarPicker';
 import { TRIPS_BLUEPRINT_REDRAW_SUFFIX } from '../data/lifeProjectBuilders';
 import {
+  buildZeroPiiExploreRefreshPrompt,
   buildZeroPiiStayAnchorPrompt,
   detectAffectedPlanScope,
+  extractExploreSectionOnly,
   extractPlanSectionsOnly,
   formatPlanScopeLabel,
+  getOrderedItinerarySnapshots,
   parseStayAnchorInsight,
+  spliceExploreSection,
   spliceTargetedPlanUpdate,
   TargetPlanScope,
 } from '../utils/tripsPlanPatch';
-import type { SelectedStayAnchorPayload } from './TripsResponseDashboard';
+import type {
+  SelectedStayAnchorPayload,
+  TripExploreItem,
+} from './TripsResponseDashboard';
 import {
   ActionTask,
   AdapterTestResult,
@@ -261,10 +271,8 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
   const [inferringProfile, setInferringProfile] = useState(false);
   const [inferenceNotice, setInferenceNotice] = useState<string | null>(null);
 
-  // Pre-existing/stored threads start locked behind Authenticator OTP in Dev Mode; Test sandbox opens unlocked
-  const [lockedThreadIds, setLockedThreadIds] = useState<string[]>(() =>
-    isTestMode && token === 'test-sandbox' ? [] : payload.challenges.map((c) => c.id),
-  );
+  // Authenticator protection disabled: all saved threads open directly in both Dev Mode and Test Mode
+  const [lockedThreadIds, setLockedThreadIds] = useState<string[]>([]);
   // Always open on creating a new thread (separate from viewing existing/resolved threads)
   const [activeChallengeId, setActiveChallengeId] = useState<string | null>(null);
   const [expandedPromptThreadId, setExpandedPromptThreadId] = useState<string | null>(null);
@@ -282,6 +290,9 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
   const [reanchorError, setReanchorError] = useState<string | null>(null);
   const reanchoringSeconds = useElapsedSeconds(reanchoringStay !== null);
   const reanchorAbortRef = useRef<AbortController | null>(null);
+  const [refreshingExploreRecordId, setRefreshingExploreRecordId] = useState<string | null>(null);
+  const [refreshExploreError, setRefreshExploreError] = useState<string | null>(null);
+  const refreshExploreAbortRef = useRef<AbortController | null>(null);
   const [directEscalating, setDirectEscalating] = useState<{
     targetThreadId: string;
     label: string;
@@ -292,7 +303,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
   const directEscalationAbortRef = useRef<AbortController | null>(null);
   const moreClarityRef = useRef<HTMLDivElement | null>(null);
   const pendingEscalationMetaRef = useRef<{
-    recordKind?: 'main' | 'qa' | 'redraw' | 'stay_anchor';
+    recordKind?: 'main' | 'qa' | 'redraw' | 'stay_anchor' | 'explore_refresh';
     questionNote?: string;
     targetPlanScope?: TargetPlanScope;
     basePlanResponseText?: string;
@@ -373,7 +384,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
     preparedDraft?: PreparedEscalationDraft | null;
     suggestedProvider?: OutboundProviderId;
     suggestedReason?: string;
-    recordKind?: 'main' | 'qa' | 'redraw' | 'stay_anchor';
+    recordKind?: 'main' | 'qa' | 'redraw' | 'stay_anchor' | 'explore_refresh';
     questionNote?: string;
   } | null>(null);
 
@@ -1034,9 +1045,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
 
   const activeChallenge =
     payload.challenges.find((c) => c.id === activeChallengeId) ?? null;
-  const isActiveThreadLocked = activeChallenge
-    ? lockedThreadIds.includes(activeChallenge.id)
-    : false;
+  const isActiveThreadLocked = false;
   const isThreadLive = activeChallenge ? activeChallenge.isLive !== false : true;
   const nonLiveThreadIds = new Set(
     payload.challenges.filter((c) => c.isLive === false).map((c) => c.id),
@@ -1569,7 +1578,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
     const pendingMeta = pendingEscalationMetaRef.current;
     pendingEscalationMetaRef.current = null;
 
-    // Special path: Test Mode copy-paste stay-anchor rebuild — log in Escalations Audit Log AND cache under targetRecord
+    // Special path: Test Mode copy-paste stay-anchor rebuild — log in Escalations Audit Log AND append permanent snapshot under targetRecord
     if (
       pendingMeta?.recordKind === 'stay_anchor' &&
       pendingMeta.basePlanRecordId &&
@@ -1596,22 +1605,32 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
               auditRecord,
               ...c.escalationHistory.map((r) => {
                 if (r.id !== baseRecId) return r;
+                const existingSnapshots = getOrderedItinerarySnapshots(r);
+                const maxSnapshotNumber = existingSnapshots.reduce(
+                  (max, snap) => Math.max(max, snap.snapshotNumber),
+                  1,
+                );
+                const newSnapshot = {
+                  snapshotId: `snap-${Date.now()}-${stay.stayId}`,
+                  snapshotNumber: maxSnapshotNumber + 1,
+                  stayId: stay.stayId,
+                  stayName: stay.name,
+                  stayArea: stay.area || undefined,
+                  stayPrice: stay.price || undefined,
+                  stayTierLabel: stay.tierLabel || undefined,
+                  planSectionsText: plansOnly || record.responseText,
+                  insight,
+                  escalationRecordId: auditRecord.id,
+                  updatedAt,
+                };
                 return {
                   ...r,
                   preferredStayId: stay.stayId,
+                  activeSnapshotId: newSnapshot.snapshotId,
+                  itinerarySnapshots: [...existingSnapshots, newSnapshot],
                   stayAnchoredPlans: {
                     ...(r.stayAnchoredPlans || {}),
-                    [stay.stayId]: {
-                      stayId: stay.stayId,
-                      stayName: stay.name,
-                      stayArea: stay.area || undefined,
-                      stayPrice: stay.price || undefined,
-                      stayTierLabel: stay.tierLabel || undefined,
-                      planSectionsText: plansOnly || record.responseText,
-                      insight,
-                      escalationRecordId: auditRecord.id,
-                      updatedAt,
-                    },
+                    [stay.stayId]: newSnapshot,
                   },
                 };
               }),
@@ -1623,7 +1642,54 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
       }));
 
       setReanchorError(null);
-      setBackgroundReadyTitle(`Itinerary tailored to ${stay.name} (logged in Escalations)`);
+      setBackgroundReadyTitle(`Itinerary tailored to ${stay.name} (saved as new snapshot)`);
+      return;
+    }
+
+    // Special path: Test Mode copy-paste Explore refresh — splice ONLY === EXPLORE === without altering Tabs 1, 2, or saved snapshots
+    if (
+      pendingMeta?.recordKind === 'explore_refresh' &&
+      pendingMeta.basePlanRecordId
+    ) {
+      const baseRecId = pendingMeta.basePlanRecordId;
+      const newExploreBlock = extractExploreSectionOnly(record.responseText);
+      if (!newExploreBlock) {
+        setRefreshExploreError(
+          'Response did not include a === EXPLORE === section. Existing highlights kept.',
+        );
+        return;
+      }
+      const auditRecord: EscalationRecord = {
+        ...record,
+        recordKind: 'explore_refresh',
+        questionNote: pendingMeta.questionNote || 'Explore Links & Contacts',
+      };
+      const updatedAt = new Date().toISOString();
+
+      await onUpdatePayload((prev) => ({
+        ...prev,
+        challenges: prev.challenges.map((c) => {
+          if (c.id !== targetId) return c;
+          return {
+            ...c,
+            escalationHistory: [
+              auditRecord,
+              ...c.escalationHistory.map((r) => {
+                if (r.id !== baseRecId) return r;
+                return {
+                  ...r,
+                  responseText: spliceExploreSection(r.responseText, record.responseText),
+                };
+              }),
+            ],
+            updatedAt,
+          };
+        }),
+        updatedAt,
+      }));
+
+      setRefreshExploreError(null);
+      setBackgroundReadyTitle('What to Explore updated with links and contact numbers');
       return;
     }
 
@@ -1684,8 +1750,45 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
         return {
           ...c,
           escalationHistory: c.escalationHistory.map((r) =>
-            r.id === recordId ? { ...r, preferredStayId: undefined } : r,
+            r.id === recordId
+              ? { ...r, preferredStayId: undefined, activeSnapshotId: undefined }
+              : r,
           ),
+          updatedAt: new Date().toISOString(),
+        };
+      }),
+      updatedAt: new Date().toISOString(),
+    }));
+  };
+
+  const handleSelectSnapshot = async (
+    recordId: string,
+    snapshotId: string | undefined,
+  ) => {
+    const targetChallenge = activeChallenge;
+    if (!targetChallenge) return;
+    const targetId = targetChallenge.id;
+    setReanchorError(null);
+    await onUpdatePayload((prev) => ({
+      ...prev,
+      challenges: prev.challenges.map((c) => {
+        if (c.id !== targetId) return c;
+        return {
+          ...c,
+          escalationHistory: c.escalationHistory.map((r) => {
+            if (r.id !== recordId) return r;
+            if (!snapshotId) {
+              return { ...r, preferredStayId: undefined, activeSnapshotId: undefined };
+            }
+            const snapshots = getOrderedItinerarySnapshots(r);
+            const matched = snapshots.find((s) => s.snapshotId === snapshotId);
+            if (!matched) return r;
+            return {
+              ...r,
+              preferredStayId: matched.stayId,
+              activeSnapshotId: matched.snapshotId,
+            };
+          }),
           updatedAt: new Date().toISOString(),
         };
       }),
@@ -1706,8 +1809,12 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
 
     setReanchorError(null);
 
-    // 1. If already built & cached for this stay (and not force-rebuilding), switch instantly!
-    if (!forceRebuild && baseRecord.stayAnchoredPlans?.[stay.stayId]) {
+    // 1. If already built & saved as a snapshot for this stay (and not force-rebuilding), jump to its newest snapshot!
+    const existingSnapshots = getOrderedItinerarySnapshots(baseRecord);
+    const latestMatchForStay = [...existingSnapshots]
+      .reverse()
+      .find((snap) => snap.stayId === stay.stayId);
+    if (!forceRebuild && (latestMatchForStay || baseRecord.stayAnchoredPlans?.[stay.stayId])) {
       await onUpdatePayload((prev) => ({
         ...prev,
         challenges: prev.challenges.map((c) => {
@@ -1715,7 +1822,13 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
           return {
             ...c,
             escalationHistory: c.escalationHistory.map((r) =>
-              r.id === recordId ? { ...r, preferredStayId: stay.stayId } : r,
+              r.id === recordId
+                ? {
+                    ...r,
+                    preferredStayId: stay.stayId,
+                    activeSnapshotId: latestMatchForStay?.snapshotId,
+                  }
+                : r,
             ),
             updatedAt: new Date().toISOString(),
           };
@@ -1848,22 +1961,32 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
               auditRecord,
               ...c.escalationHistory.map((r) => {
                 if (r.id !== recordId) return r;
+                const currentSnapshots = getOrderedItinerarySnapshots(r);
+                const maxSnapshotNumber = currentSnapshots.reduce(
+                  (max, snap) => Math.max(max, snap.snapshotNumber),
+                  1,
+                );
+                const newSnapshot = {
+                  snapshotId: `snap-${Date.now()}-${stay.stayId}`,
+                  snapshotNumber: maxSnapshotNumber + 1,
+                  stayId: stay.stayId,
+                  stayName: stay.name,
+                  stayArea: stay.area || undefined,
+                  stayPrice: stay.price || undefined,
+                  stayTierLabel: stay.tierLabel || undefined,
+                  planSectionsText: rebuiltPlansOnly,
+                  insight,
+                  escalationRecordId: auditRecord.id,
+                  updatedAt,
+                };
                 return {
                   ...r,
                   preferredStayId: stay.stayId,
+                  activeSnapshotId: newSnapshot.snapshotId,
+                  itinerarySnapshots: [...currentSnapshots, newSnapshot],
                   stayAnchoredPlans: {
                     ...(r.stayAnchoredPlans || {}),
-                    [stay.stayId]: {
-                      stayId: stay.stayId,
-                      stayName: stay.name,
-                      stayArea: stay.area || undefined,
-                      stayPrice: stay.price || undefined,
-                      stayTierLabel: stay.tierLabel || undefined,
-                      planSectionsText: rebuiltPlansOnly,
-                      insight,
-                      escalationRecordId: auditRecord.id,
-                      updatedAt,
-                    },
+                    [stay.stayId]: newSnapshot,
                   },
                 };
               }),
@@ -1874,7 +1997,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
         updatedAt,
       }));
 
-      setBackgroundReadyTitle(`Itinerary tailored to ${stay.name} (logged in Escalations)`);
+      setBackgroundReadyTitle(`Itinerary tailored to ${stay.name} (saved as new snapshot)`);
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') return;
       setReanchorError(
@@ -1887,6 +2010,150 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
         reanchorAbortRef.current = null;
       }
       setReanchoringStay((prev) => (prev?.stayId === stay.stayId ? null : prev));
+    }
+  };
+
+  const handleRefreshExplore = async (
+    recordId: string,
+    items: TripExploreItem[],
+    destination: string,
+  ) => {
+    const targetChallenge = activeChallenge;
+    if (!targetChallenge) return;
+    const baseRecord = targetChallenge.escalationHistory.find((r) => r.id === recordId);
+    if (!baseRecord) return;
+    const targetId = targetChallenge.id;
+
+    setRefreshExploreError(null);
+
+    const destinationHint =
+      destination.trim() ||
+      targetChallenge.title.replace(/^trip\s*[:·-]\s*/i, '').trim() ||
+      'Trip destination';
+    const literalPrompt = buildZeroPiiExploreRefreshPrompt({
+      destination: destinationHint,
+      items: items.map((item) => ({
+        title: item.title,
+        location: item.location || undefined,
+        category: item.category || undefined,
+        why: item.why || undefined,
+        cost: item.cost || undefined,
+      })),
+    });
+
+    if (isTestMode) {
+      const preparedDraft = buildPreparedDraftForPrompt(literalPrompt, 'direct-retry');
+      pendingEscalationMetaRef.current = {
+        recordKind: 'explore_refresh',
+        questionNote: `Explore Links & Contacts · ${destinationHint}`,
+        basePlanRecordId: recordId,
+        basePlanResponseText: baseRecord.responseText,
+      };
+      setEscalationModalState({
+        goalNote: `${targetChallenge.title} · Refresh Explore Links & Contacts`,
+        preparedDraft,
+        suggestedProvider:
+          baseRecord.provider === 'gemini' || baseRecord.provider === 'claude'
+            ? baseRecord.provider
+            : 'gemini',
+        suggestedReason:
+          'Zero-PII refresh to add official HTTPS links and public phone/WhatsApp contacts to What to Explore without altering Tabs 1 or 2.',
+        recordKind: 'explore_refresh',
+        questionNote: `Explore Links & Contacts · ${destinationHint}`,
+      });
+      return;
+    }
+
+    const chosenProvider: OutboundProviderId =
+      baseRecord.provider === 'claude' && normalizedOutbound.claude.enabled
+        ? 'claude'
+        : 'gemini';
+    const providerCfg = normalizedOutbound[chosenProvider];
+
+    if (refreshExploreAbortRef.current) {
+      refreshExploreAbortRef.current.abort();
+    }
+    const controller = new AbortController();
+    refreshExploreAbortRef.current = controller;
+    setRefreshingExploreRecordId(recordId);
+
+    try {
+      const result = await escalateToSuperiorThought(
+        token,
+        {
+          provider: chosenProvider,
+          directSend: true,
+          exactPrompt: literalPrompt,
+          providerConfig: providerCfg,
+          apiKey:
+            chosenProvider === 'gemini'
+              ? undefined
+              : sessionProviderKeys[chosenProvider]?.trim() || undefined,
+        },
+        controller.signal,
+      );
+
+      const newExploreBlock = extractExploreSectionOnly(result.text);
+      if (!newExploreBlock) {
+        throw new Error(
+          'Response did not include a === EXPLORE === section. Existing highlights kept.',
+        );
+      }
+
+      const updatedAt = new Date().toISOString();
+      const auditRecord: EscalationRecord = {
+        id: `esc-explore-${Date.now()}`,
+        provider: result.provider,
+        model: result.model,
+        adapter: result.adapter,
+        literalPrompt,
+        responseText: result.text,
+        groundingLinks: result.groundingLinks,
+        latencyMs: result.latencyMs,
+        inputTokens: result.inputTokens,
+        outputTokens: result.outputTokens,
+        totalTokens: result.totalTokens,
+        tokensEstimated: result.tokensEstimated,
+        recordKind: 'explore_refresh',
+        questionNote: `Explore Links & Contacts · ${destinationHint}`,
+        createdAt: updatedAt,
+      };
+
+      await onUpdatePayload((prev) => ({
+        ...prev,
+        challenges: prev.challenges.map((c) => {
+          if (c.id !== targetId) return c;
+          return {
+            ...c,
+            escalationHistory: [
+              auditRecord,
+              ...c.escalationHistory.map((r) => {
+                if (r.id !== recordId) return r;
+                return {
+                  ...r,
+                  responseText: spliceExploreSection(r.responseText, result.text),
+                };
+              }),
+            ],
+            updatedAt,
+          };
+        }),
+        updatedAt,
+      }));
+
+      setBackgroundReadyTitle('What to Explore updated with verified links and contacts');
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return;
+      setRefreshExploreError(
+        err instanceof Error
+          ? err.message
+          : 'Could not refresh What to Explore links and contacts. Existing items kept.',
+      );
+    } finally {
+      if (refreshExploreAbortRef.current === controller) {
+        refreshExploreAbortRef.current = null;
+      }
+      setRefreshingExploreRecordId((prev) => (prev === recordId ? null : prev));
     }
   };
 
@@ -2356,32 +2623,9 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
 
   const handleUnlockThread = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (threadUnlockCode.trim().length !== 6) {
-      setThreadUnlockError('Enter your 6-digit Authenticator code to unlock your encrypted threads for this session.');
-      return;
-    }
     setThreadUnlockError(null);
-    setUnlockingThread(true);
-    if (token === 'test-sandbox') {
-      setLockedThreadIds([]);
-      setThreadUnlockCode('');
-      setUnlockingThread(false);
-      return;
-    }
-    try {
-      await verifyTotpOnServer(token, threadUnlockCode.trim());
-      setLockedThreadIds([]);
-      setThreadUnlockCode('');
-    } catch (err) {
-      if (err instanceof SensitiveUnlockError && err.needsTotpSetup) {
-        setThreadNeedsTotpSetup(true);
-      }
-      setThreadUnlockError(
-        err instanceof Error ? err.message : 'Invalid 6-digit Authenticator code.',
-      );
-    } finally {
-      setUnlockingThread(false);
-    }
+    setLockedThreadIds([]);
+    setThreadUnlockCode('');
   };
 
   const handleToggleThreadLive = async () => {
@@ -2408,26 +2652,9 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
 
   const handleUnlockEscalationsAudit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (escalationsTotpCode.trim().length !== 6) {
-      setEscalationsUnlockError('Enter your 6-digit Authenticator code to open Escalations for this visit.');
-      return;
-    }
     setEscalationsUnlockError(null);
-    setVerifyingEscalations(true);
-    try {
-      await verifyTotpOnServer(token, escalationsTotpCode.trim());
-      setEscalationsAuditUnlocked(true);
-      setEscalationsTotpCode('');
-    } catch (err) {
-      if (err instanceof SensitiveUnlockError && err.needsTotpSetup) {
-        setEscalationsNeedsTotpSetup(true);
-      }
-      setEscalationsUnlockError(
-        err instanceof Error ? err.message : 'Invalid 6-digit Authenticator code.',
-      );
-    } finally {
-      setVerifyingEscalations(false);
-    }
+    setEscalationsAuditUnlocked(true);
+    setEscalationsTotpCode('');
   };
 
   const handleGenerateThreadSummary = async () => {
@@ -3071,24 +3298,10 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                       Saved &amp; Resolved Threads ({payload.challenges.length})
                     </h1>
                     <p className="text-xs text-slate-600 mt-1">
-                      All stored threads stay encrypted until unlocked with your Authenticator code.
+                      All saved threads are stored locally on disk and visible directly.
                     </p>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
-                    {payload.challenges.some((c) => !lockedThreadIds.includes(c.id)) && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setLockedThreadIds(payload.challenges.map((c) => c.id));
-                          setThreadUnlockCode('');
-                          setThreadUnlockError(null);
-                        }}
-                        className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 glass-subpanel hover:bg-white/85 rounded-lg cursor-pointer"
-                      >
-                        <Lock className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>Lock all</span>
-                      </button>
-                    )}
                     <button
                       type="button"
                       onClick={() => {
@@ -3531,7 +3744,10 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                     (r) => r.recordKind === 'qa',
                   );
                   const planRecords = activeChallenge.escalationHistory.filter(
-                    (r) => r.recordKind !== 'qa' && r.recordKind !== 'stay_anchor',
+                    (r) =>
+                      r.recordKind !== 'qa' &&
+                      r.recordKind !== 'stay_anchor' &&
+                      r.recordKind !== 'explore_refresh',
                   );
                   const latestPlanRecord = planRecords[0];
                   const olderPlanRecords = planRecords.slice(1);
@@ -3640,6 +3856,369 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                     }
                   };
 
+                  const isTripsDashboardActive = Boolean(
+                    displayedPlanRecord &&
+                      looksLikeTripsDashboard(
+                        displayedPlanRecord.responseText,
+                        activeChallenge.templateId,
+                      ),
+                  );
+                  const clarityTargetRecord =
+                    latestPlanRecord || activeChallenge.escalationHistory[0];
+
+                  const quickAnswersNode =
+                    quickAnswers.length > 0 ? (
+                      <div className="flex flex-col gap-2.5 pt-1">
+                        {quickAnswers.map((qaRec, idx) => {
+                          const detectedScope =
+                            isTripsTemplate && latestPlanRecord
+                              ? detectAffectedPlanScope(
+                                  `${qaRec.questionNote || ''} ${qaRec.responseText}`,
+                                  latestPlanRecord.responseText,
+                                )
+                              : undefined;
+                          return (
+                            <QuickAnswerCard
+                              key={qaRec.id}
+                              record={qaRec}
+                              providerLabel={formatProviderDisplayName(qaRec.provider || routed.provider)}
+                              defaultCollapsed={idx > 0}
+                              detectedScopeLabel={
+                                detectedScope && detectedScope !== 'both'
+                                  ? formatPlanScopeLabel(detectedScope)
+                                  : undefined
+                              }
+                              onDelete={
+                                isThreadLive ? (id) => void handleDeleteEscalationRecord(id) : undefined
+                              }
+                              onRefreshPlan={
+                                activeChallenge.kind === 'project' && isThreadLive
+                                  ? handleRefreshFromQuickAnswer
+                                  : undefined
+                              }
+                            />
+                          );
+                        })}
+                      </div>
+                    ) : null;
+
+                  const moreClarityNode =
+                    activeChallenge.kind === 'project' && clarityTargetRecord
+                      ? (() => {
+                          const providerLabel = formatProviderDisplayName(
+                            clarityTargetRecord.provider || routed.provider,
+                          );
+                          const autoDetectedScope: TargetPlanScope = isTripsTemplate
+                            ? detectAffectedPlanScope(
+                                moreClarityNote,
+                                clarityTargetRecord.responseText,
+                              )
+                            : 'both';
+                          const effectiveScope: TargetPlanScope =
+                            refreshPlanScope === 'auto' ? autoDetectedScope : refreshPlanScope;
+
+                          const handleSubmitMoreClarity = (e: React.FormEvent) => {
+                            e.preventDefault();
+                            const note = moreClarityNote.trim();
+                            if (!note) return;
+
+                            const cleanOriginal = activeChallenge.initialContext
+                              .split(/OUTPUT FORMAT\s*[—-]\s*(?:QUICK-READ SUMMARY CARDS|STRUCTURED TRIPS BLUEPRINT)/i)[0]
+                              .trim();
+                            const priorResponse = clarityTargetRecord.responseText.trim();
+                            const targetScopeForSubmit: TargetPlanScope =
+                              moreClarityMode === 'redraw' && isTripsTemplate
+                                ? refreshPlanScope === 'auto'
+                                  ? detectAffectedPlanScope(note, priorResponse)
+                                  : refreshPlanScope
+                                : 'both';
+
+                            let bundledPrompt: string;
+                            if (moreClarityMode === 'qa') {
+                              bundledPrompt = [
+                                'SPECIFIC FOLLOW-UP QUESTION — QUICK ANSWER ONLY (DO NOT REDRAW THE FULL PLAN)',
+                                '',
+                                'CONTEXT (MY ORIGINAL TRIP / PROJECT):',
+                                cleanOriginal || activeChallenge.title,
+                                '',
+                                `REFERENCE (${providerLabel.toUpperCase()}'S CURRENT PLAN):`,
+                                priorResponse,
+                                '',
+                                'MY SPECIFIC QUESTION:',
+                                note,
+                                '',
+                                'INSTRUCTIONS:',
+                                '- Answer ONLY my specific question directly, practically, and concisely (short bullets allowed).',
+                                '- Check real-time/seasonal conditions (e.g., water flow, closures, hours, weather, better nearby substitute) if relevant.',
+                                '- If the original spot is NOT worth visiting right now, say so clearly and name 1–2 better nearby alternatives.',
+                                '- Mention explicitly whether this affects Plan A, Plan B, or both.',
+                                '- Do NOT regenerate the full itinerary or output === PLAN === / === STAY === / === CARD === markers.',
+                                '- Include ONLY verified official/trusted HTTPS URLs (no shorteners, http://, or guessed links).',
+                              ].join('\n');
+                            } else if (isTripsTemplate && targetScopeForSubmit !== 'both') {
+                              const targetLabel = targetScopeForSubmit === 'planA' ? 'Plan A' : 'Plan B';
+                              const otherLabel = targetScopeForSubmit === 'planA' ? 'Plan B' : 'Plan A';
+                              bundledPrompt = [
+                                `TARGETED REFRESH — UPDATE ONLY ${targetLabel.toUpperCase()} (DO NOT TOUCH ${otherLabel.toUpperCase()} OR OTHER SECTIONS)`,
+                                '',
+                                '1) ORIGINAL TRIP CONTEXT:',
+                                cleanOriginal || activeChallenge.title,
+                                '',
+                                `2) ${providerLabel.toUpperCase()}'S CURRENT PLAN:`,
+                                priorResponse,
+                                '',
+                                '3) WHAT NEEDS TO BE REPLACED / UPDATED:',
+                                note,
+                                '',
+                                `STRICT INSTRUCTIONS:`,
+                                `- ONLY update the specific affected stop(s) inside ${targetLabel}.`,
+                                `- Do NOT change ${otherLabel}, Alerts, Transit, Stays, Explore, or Contacts & Links.`,
+                                `- Return the updated === PLAN: ${targetLabel} — <Name> === section with all its STOP: lines in the exact pipe-separated format:`,
+                                '  STOP: <Date e.g. 22/6/2026> | <Exact clock range e.g. 8:00 AM – 10:00 AM (never vague Morning/Afternoon/Evening)> | <Location> | <Duration> | <Weather> | <What to do> | <Food to try> | <Watch out> | <Optional HTTPS image> | <Optional HTTPS link> | <Commute to next stop: Mode · Duration · km e.g. Cab · 25 min · 9 km / Walk · 8 min · 0.6 km / End of day — Cab · 20 min · 7 km back to stay>',
+                                '- Include ONLY verified official/trusted HTTPS URLs (no shorteners, http://, or guessed links).',
+                              ].join('\n');
+                            } else {
+                              const redrawBase = [
+                                'FOLLOW-UP REFRESH — UPDATE MY EXISTING PLAN IN THE EXACT SAME TEMPLATE',
+                                '',
+                                '1) WHAT I ORIGINALLY ASKED:',
+                                cleanOriginal || activeChallenge.title,
+                                '',
+                                `2) ${providerLabel.toUpperCase()}'S CURRENT PLAN:`,
+                                priorResponse,
+                                '',
+                                '3) WHAT TO CHANGE / IMPROVE:',
+                                note,
+                                '',
+                                'Synthesize all three parts into an updated, sharper plan. Preserve unchanged sections and update only what needs changing.',
+                              ].join('\n');
+                              bundledPrompt = isTripsTemplate
+                                ? `${redrawBase}\n\n${TRIPS_BLUEPRINT_REDRAW_SUFFIX}`
+                                : appendQuickReadFormat(redrawBase);
+                            }
+
+                            const preparedDraft = buildPreparedDraftForPrompt(
+                              bundledPrompt,
+                              'direct-retry',
+                            );
+                            const chosenKind = moreClarityMode;
+                            const shortQuestion = note.replace(/\s+/g, ' ').slice(0, 120);
+                            pendingEscalationMetaRef.current = {
+                              recordKind: chosenKind,
+                              questionNote: chosenKind === 'qa' ? shortQuestion : undefined,
+                              targetPlanScope: chosenKind === 'redraw' ? targetScopeForSubmit : undefined,
+                              basePlanResponseText: chosenKind === 'redraw' ? priorResponse : undefined,
+                            };
+                            const suggestedProvider: OutboundProviderId =
+                              clarityTargetRecord.provider === 'gemini' ||
+                              clarityTargetRecord.provider === 'claude'
+                                ? clarityTargetRecord.provider
+                                : routed.provider;
+                            const goalLabel =
+                              chosenKind === 'qa'
+                                ? `${activeChallenge.title} · Quick Question`
+                                : `${activeChallenge.title} · Refresh ${
+                                    isTripsTemplate ? formatPlanScopeLabel(targetScopeForSubmit) : 'Plan'
+                                  }`;
+                            setMoreClarityOpen(false);
+                            setMoreClarityNote('');
+                            setRefreshPlanScope('auto');
+                            if (isTestMode) {
+                              setEscalationModalState({
+                                goalNote: goalLabel,
+                                preparedDraft,
+                                suggestedProvider,
+                                suggestedReason:
+                                  chosenKind === 'qa'
+                                    ? `Adds a minimizable answer without touching your plan.`
+                                    : isTripsTemplate && targetScopeForSubmit !== 'both'
+                                      ? `Updates ONLY ${formatPlanScopeLabel(targetScopeForSubmit)} — everything else stays untouched.`
+                                      : `Refreshes the same ${isTripsTemplate ? 'Trips' : 'structured'} layout with your requested changes.`,
+                                recordKind: chosenKind,
+                                questionNote: chosenKind === 'qa' ? shortQuestion : undefined,
+                              });
+                            } else {
+                              pendingEscalationMetaRef.current = null;
+                              void runDirectBackgroundEscalation({
+                                targetThreadId: activeChallenge.id,
+                                exactPrompt: bundledPrompt,
+                                provider: suggestedProvider,
+                                label: goalLabel,
+                                recordKind: chosenKind,
+                                questionNote: chosenKind === 'qa' ? shortQuestion : undefined,
+                                targetPlanScope: chosenKind === 'redraw' ? targetScopeForSubmit : undefined,
+                                basePlanResponseText: chosenKind === 'redraw' ? priorResponse : undefined,
+                              });
+                            }
+                          };
+
+                          return (
+                            <div
+                              ref={moreClarityRef}
+                              className="rounded-2xl bg-white/58 backdrop-blur-xl border border-white/80 p-5 shadow-[0_14px_32px_-20px_rgba(15,23,42,0.22),inset_0_1px_0_rgba(255,255,255,0.9)]"
+                            >
+                              {!moreClarityOpen ? (
+                                <div className="flex flex-wrap items-center justify-between gap-3">
+                                  <div className="min-w-0 flex-1">
+                                    <h3 className="text-sm font-bold text-slate-900">Need more clarity or changes?</h3>
+                                    <p className="text-xs text-slate-600 mt-0.5">
+                                      Ask a specific question to keep your plan untouched — then delete it or refresh only the affected Plan A or Plan B.
+                                    </p>
+                                  </div>
+                                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                                    <button
+                                      type="button"
+                                      disabled={!isThreadLive}
+                                      onClick={() => {
+                                        setMoreClarityMode('qa');
+                                        setMoreClarityOpen(true);
+                                      }}
+                                      className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-gradient-to-b from-teal-600 to-teal-800 hover:from-teal-700 hover:to-teal-900 disabled:opacity-45 disabled:cursor-not-allowed rounded-xl shadow-[0_6px_14px_-6px_rgba(15,118,110,0.5),inset_0_1px_0_rgba(255,255,255,0.28)] cursor-pointer transition-all"
+                                    >
+                                      <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+                                      <span>Ask Question</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={!isThreadLive}
+                                      onClick={() => {
+                                        setMoreClarityMode('redraw');
+                                        setMoreClarityOpen(true);
+                                      }}
+                                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-800 bg-white/80 hover:bg-white border border-slate-300/80 disabled:opacity-45 disabled:cursor-not-allowed rounded-xl cursor-pointer transition-all"
+                                    >
+                                      <RefreshCw className="w-3.5 h-3.5 text-teal-800" aria-hidden="true" />
+                                      <span>Refresh Plan</span>
+                                    </button>
+                                  </div>
+                                </div>
+                              ) : (
+                                <form onSubmit={handleSubmitMoreClarity} className="flex flex-col gap-3.5">
+                                  <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-white/75 border border-slate-200/80">
+                                      <button
+                                        type="button"
+                                        aria-pressed={moreClarityMode === 'qa'}
+                                        onClick={() => setMoreClarityMode('qa')}
+                                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-colors ${
+                                          moreClarityMode === 'qa'
+                                            ? 'bg-teal-700 text-white'
+                                            : 'text-slate-700 hover:text-slate-950'
+                                        }`}
+                                      >
+                                        <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+                                        <span>Ask Question (Keep Layout)</span>
+                                      </button>
+                                      <button
+                                        type="button"
+                                        aria-pressed={moreClarityMode === 'redraw'}
+                                        onClick={() => setMoreClarityMode('redraw')}
+                                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-colors ${
+                                          moreClarityMode === 'redraw'
+                                            ? 'bg-slate-900 text-white'
+                                            : 'text-slate-700 hover:text-slate-950'
+                                        }`}
+                                      >
+                                        <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+                                        <span>Refresh Plan</span>
+                                      </button>
+                                    </div>
+                                    <span className="text-[11px] font-medium text-slate-500">
+                                      {moreClarityMode === 'qa'
+                                        ? 'Adds a minimizable answer right here — current cards stay untouched'
+                                        : isTripsTemplate
+                                          ? `Updates: ${formatPlanScopeLabel(effectiveScope)} (other sections stay untouched)`
+                                          : 'Refreshes the same card layout with your updates'}
+                                    </span>
+                                  </div>
+
+                                  {moreClarityMode === 'redraw' && isTripsTemplate && (
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                      <span className="text-[11px] font-semibold text-slate-700 mr-1">
+                                        Target to refresh:
+                                      </span>
+                                      {(
+                                        [
+                                          {
+                                            id: 'auto',
+                                            label: `Auto (${formatPlanScopeLabel(autoDetectedScope)})`,
+                                          },
+                                          { id: 'planA', label: 'Plan A only' },
+                                          { id: 'planB', label: 'Plan B only' },
+                                          { id: 'both', label: 'Entire trip plan' },
+                                        ] as Array<{ id: 'auto' | TargetPlanScope; label: string }>
+                                      ).map((opt) => (
+                                        <button
+                                          key={opt.id}
+                                          type="button"
+                                          aria-pressed={refreshPlanScope === opt.id}
+                                          onClick={() => setRefreshPlanScope(opt.id)}
+                                          className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border cursor-pointer transition-colors ${
+                                            refreshPlanScope === opt.id
+                                              ? 'bg-teal-700 text-white border-teal-800'
+                                              : 'bg-white/75 text-slate-700 border-slate-200/90 hover:bg-white'
+                                          }`}
+                                        >
+                                          {opt.label}
+                                        </button>
+                                      ))}
+                                    </div>
+                                  )}
+
+                                  <textarea
+                                    rows={3}
+                                    autoFocus
+                                    value={moreClarityNote}
+                                    onChange={(e) => setMoreClarityNote(e.target.value)}
+                                    placeholder={
+                                      moreClarityMode === 'qa'
+                                        ? 'Ask a specific question (e.g., does Abbey Falls have enough water at this time of day, or is there a better option nearby?)...'
+                                        : 'Describe what to replace inside Plan A or Plan B (e.g., replace Abbey Falls with a better waterfall/sunset spot)...'
+                                    }
+                                    className="w-full rounded-xl glass-input px-3.5 py-2.5 text-sm leading-relaxed"
+                                  />
+
+                                  <div className="flex flex-wrap items-center justify-end gap-2">
+                                    <button
+                                      type="button"
+                                      onClick={() => setMoreClarityOpen(false)}
+                                      className="px-3.5 py-2 text-xs font-semibold text-slate-600 hover:text-slate-900 glass-subpanel hover:bg-white/80 rounded-lg cursor-pointer"
+                                    >
+                                      Cancel
+                                    </button>
+                                    <button
+                                      type="submit"
+                                      disabled={!moreClarityNote.trim() || !isThreadLive}
+                                      className={`inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white disabled:opacity-45 disabled:cursor-not-allowed rounded-lg cursor-pointer ${
+                                        moreClarityMode === 'qa'
+                                          ? 'bg-teal-700 hover:bg-teal-800'
+                                          : 'bg-slate-900 hover:bg-slate-800'
+                                      }`}
+                                    >
+                                      <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
+                                      <span>
+                                        {moreClarityMode === 'qa'
+                                          ? isTestMode
+                                            ? 'Ask in Test Mode (Copy & Paste)'
+                                            : 'Ask Question (Keep Layout)'
+                                          : isTripsTemplate
+                                            ? isTestMode
+                                              ? `Refresh ${formatPlanScopeLabel(effectiveScope)} (Copy & Paste)`
+                                              : `Refresh ${formatPlanScopeLabel(effectiveScope)}`
+                                            : isTestMode
+                                              ? 'Refresh Plan (Copy & Paste)'
+                                              : 'Refresh Plan'}
+                                      </span>
+                                      <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+                                    </button>
+                                  </div>
+                                </form>
+                              )}
+                            </div>
+                          );
+                        })()
+                      : null;
+
                   return (
                     <div className="flex flex-col gap-4">
                       {/* Persistent 2-Stage Buyer's Choice Switcher so Stage 1 variants are never buried */}
@@ -3723,6 +4302,21 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                               ? (recId, stay) => void handleSelectPreferredStay(recId, stay, true)
                               : undefined
                           }
+                          onSelectSnapshot={
+                            isTripsTemplate
+                              ? (recId, snapshotId) => void handleSelectSnapshot(recId, snapshotId)
+                              : undefined
+                          }
+                          onRefreshExplore={
+                            isTripsTemplate
+                              ? (recId, items, destination) =>
+                                  void handleRefreshExplore(recId, items, destination)
+                              : undefined
+                          }
+                          refreshingExplore={
+                            refreshingExploreRecordId === displayedPlanRecord.id
+                          }
+                          refreshExploreError={refreshExploreError}
                           reanchoringStayId={
                             reanchoringStay?.recordId === displayedPlanRecord.id
                               ? reanchoringStay.stayId
@@ -3730,6 +4324,15 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                           }
                           reanchoringSeconds={reanchoringSeconds}
                           reanchorError={reanchorError}
+                          claritySlot={
+                            isTripsDashboardActive ? (
+                              <>
+                                {quickAnswersNode}
+                                {moreClarityNode}
+                              </>
+                            ) : undefined
+                          }
+                          quickAnswers={isTripsDashboardActive ? quickAnswers : undefined}
                         />
                       )}
 
@@ -3772,6 +4375,19 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                                     ? (recId, stay) => void handleSelectPreferredStay(recId, stay, true)
                                     : undefined
                                 }
+                                onSelectSnapshot={
+                                  isTripsTemplate
+                                    ? (recId, snapshotId) => void handleSelectSnapshot(recId, snapshotId)
+                                    : undefined
+                                }
+                                onRefreshExplore={
+                                  isTripsTemplate
+                                    ? (recId, items, destination) =>
+                                        void handleRefreshExplore(recId, items, destination)
+                                    : undefined
+                                }
+                                refreshingExplore={refreshingExploreRecordId === escRecord.id}
+                                refreshExploreError={refreshExploreError}
                                 reanchoringStayId={
                                   reanchoringStay?.recordId === escRecord.id
                                     ? reanchoringStay.stayId
@@ -3784,356 +4400,9 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                         </div>
                       )}
 
-                      {/* Minimizable Questions & Quick Answers sit at the BOTTOM of the page */}
-                      {quickAnswers.length > 0 && (
-                        <div className="flex flex-col gap-2.5 pt-1">
-                          {quickAnswers.map((qaRec, idx) => {
-                            const detectedScope =
-                              isTripsTemplate && latestPlanRecord
-                                ? detectAffectedPlanScope(
-                                    `${qaRec.questionNote || ''} ${qaRec.responseText}`,
-                                    latestPlanRecord.responseText,
-                                  )
-                                : undefined;
-                            return (
-                              <QuickAnswerCard
-                                key={qaRec.id}
-                                record={qaRec}
-                                providerLabel={formatProviderDisplayName(qaRec.provider || routed.provider)}
-                                defaultCollapsed={idx > 0}
-                                detectedScopeLabel={
-                                  detectedScope && detectedScope !== 'both'
-                                    ? formatPlanScopeLabel(detectedScope)
-                                    : undefined
-                                }
-                                onDelete={
-                                  isThreadLive ? (id) => void handleDeleteEscalationRecord(id) : undefined
-                                }
-                                onRefreshPlan={
-                                  activeChallenge.kind === 'project' && isThreadLive
-                                    ? handleRefreshFromQuickAnswer
-                                    : undefined
-                                }
-                              />
-                            );
-                          })}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })()}
-
-                {/* Two-Path More Clarity Flow at the BOTTOM: (1) Ask Question (keep layout) OR (2) Refresh Plan (targeted Plan A / Plan B) */}
-                {activeChallenge.kind === 'project' && activeChallenge.escalationHistory.length > 0 && (() => {
-                  const latestPlanRecord =
-                    activeChallenge.escalationHistory.find(
-                      (r) => r.recordKind !== 'qa' && r.recordKind !== 'stay_anchor',
-                    ) || activeChallenge.escalationHistory[0];
-                  const routed = getRecommendedProviderForScenario(activeChallenge.templateId);
-                  const providerLabel = formatProviderDisplayName(latestPlanRecord.provider || routed.provider);
-                  const isTripsTemplate = activeChallenge.templateId === 'trips';
-                  const autoDetectedScope: TargetPlanScope = isTripsTemplate
-                    ? detectAffectedPlanScope(moreClarityNote, latestPlanRecord.responseText)
-                    : 'both';
-                  const effectiveScope: TargetPlanScope =
-                    refreshPlanScope === 'auto' ? autoDetectedScope : refreshPlanScope;
-
-                  const handleSubmitMoreClarity = (e: React.FormEvent) => {
-                    e.preventDefault();
-                    const note = moreClarityNote.trim();
-                    if (!note) return;
-
-                    const cleanOriginal = activeChallenge.initialContext
-                      .split(/OUTPUT FORMAT\s*[—-]\s*(?:QUICK-READ SUMMARY CARDS|STRUCTURED TRIPS BLUEPRINT)/i)[0]
-                      .trim();
-                    const priorResponse = latestPlanRecord.responseText.trim();
-                    const targetScopeForSubmit: TargetPlanScope =
-                      moreClarityMode === 'redraw' && isTripsTemplate
-                        ? refreshPlanScope === 'auto'
-                          ? detectAffectedPlanScope(note, priorResponse)
-                          : refreshPlanScope
-                        : 'both';
-
-                    let bundledPrompt: string;
-                    if (moreClarityMode === 'qa') {
-                      bundledPrompt = [
-                        'SPECIFIC FOLLOW-UP QUESTION — QUICK ANSWER ONLY (DO NOT REDRAW THE FULL PLAN)',
-                        '',
-                        'CONTEXT (MY ORIGINAL TRIP / PROJECT):',
-                        cleanOriginal || activeChallenge.title,
-                        '',
-                        `REFERENCE (${providerLabel.toUpperCase()}'S CURRENT PLAN):`,
-                        priorResponse,
-                        '',
-                        'MY SPECIFIC QUESTION:',
-                        note,
-                        '',
-                        'INSTRUCTIONS:',
-                        '- Answer ONLY my specific question directly, practically, and concisely (short bullets allowed).',
-                        '- Check real-time/seasonal conditions (e.g., water flow, closures, hours, weather, better nearby substitute) if relevant.',
-                        '- If the original spot is NOT worth visiting right now, say so clearly and name 1–2 better nearby alternatives.',
-                        '- Mention explicitly whether this affects Plan A, Plan B, or both.',
-                        '- Do NOT regenerate the full itinerary or output === PLAN === / === STAY === / === CARD === markers.',
-                        '- Include ONLY verified official/trusted HTTPS URLs (no shorteners, http://, or guessed links).',
-                      ].join('\n');
-                    } else if (isTripsTemplate && targetScopeForSubmit !== 'both') {
-                      const targetLabel = targetScopeForSubmit === 'planA' ? 'Plan A' : 'Plan B';
-                      const otherLabel = targetScopeForSubmit === 'planA' ? 'Plan B' : 'Plan A';
-                      bundledPrompt = [
-                        `TARGETED REFRESH — UPDATE ONLY ${targetLabel.toUpperCase()} (DO NOT TOUCH ${otherLabel.toUpperCase()} OR OTHER SECTIONS)`,
-                        '',
-                        '1) ORIGINAL TRIP CONTEXT:',
-                        cleanOriginal || activeChallenge.title,
-                        '',
-                        `2) ${providerLabel.toUpperCase()}'S CURRENT PLAN:`,
-                        priorResponse,
-                        '',
-                        '3) WHAT NEEDS TO BE REPLACED / UPDATED:',
-                        note,
-                        '',
-                        `STRICT INSTRUCTIONS:`,
-                        `- ONLY update the specific affected stop(s) inside ${targetLabel}.`,
-                        `- Do NOT change ${otherLabel}, Alerts, Transit, Stays, Explore, or Contacts & Links.`,
-                        `- Return the updated === PLAN: ${targetLabel} — <Name> === section with all its STOP: lines in the exact pipe-separated format:`,
-                        '  STOP: <Date e.g. 22/6/2026> | <Exact clock range e.g. 8:00 AM – 10:00 AM (never vague Morning/Afternoon/Evening)> | <Location> | <Duration> | <Weather> | <What to do> | <Food to try> | <Watch out> | <Optional HTTPS image> | <Optional HTTPS link> | <Commute to next stop: Mode · Duration · km e.g. Cab · 25 min · 9 km / Walk · 8 min · 0.6 km / End of day — Cab · 20 min · 7 km back to stay>',
-                        '- Include ONLY verified official/trusted HTTPS URLs (no shorteners, http://, or guessed links).',
-                      ].join('\n');
-                    } else {
-                      const redrawBase = [
-                        'FOLLOW-UP REFRESH — UPDATE MY EXISTING PLAN IN THE EXACT SAME TEMPLATE',
-                        '',
-                        '1) WHAT I ORIGINALLY ASKED:',
-                        cleanOriginal || activeChallenge.title,
-                        '',
-                        `2) ${providerLabel.toUpperCase()}'S CURRENT PLAN:`,
-                        priorResponse,
-                        '',
-                        '3) WHAT TO CHANGE / IMPROVE:',
-                        note,
-                        '',
-                        'Synthesize all three parts into an updated, sharper plan. Preserve unchanged sections and update only what needs changing.',
-                      ].join('\n');
-                      bundledPrompt = isTripsTemplate
-                        ? `${redrawBase}\n\n${TRIPS_BLUEPRINT_REDRAW_SUFFIX}`
-                        : appendQuickReadFormat(redrawBase);
-                    }
-
-                    const preparedDraft = buildPreparedDraftForPrompt(
-                      bundledPrompt,
-                      'direct-retry',
-                    );
-                    const chosenKind = moreClarityMode;
-                    const shortQuestion = note.replace(/\s+/g, ' ').slice(0, 120);
-                    pendingEscalationMetaRef.current = {
-                      recordKind: chosenKind,
-                      questionNote: chosenKind === 'qa' ? shortQuestion : undefined,
-                      targetPlanScope: chosenKind === 'redraw' ? targetScopeForSubmit : undefined,
-                      basePlanResponseText: chosenKind === 'redraw' ? priorResponse : undefined,
-                    };
-                    const suggestedProvider: OutboundProviderId =
-                      latestPlanRecord.provider === 'gemini' || latestPlanRecord.provider === 'claude'
-                        ? latestPlanRecord.provider
-                        : routed.provider;
-                    const goalLabel =
-                      chosenKind === 'qa'
-                        ? `${activeChallenge.title} · Quick Question`
-                        : `${activeChallenge.title} · Refresh ${
-                            isTripsTemplate ? formatPlanScopeLabel(targetScopeForSubmit) : 'Plan'
-                          }`;
-                    setMoreClarityOpen(false);
-                    setMoreClarityNote('');
-                    setRefreshPlanScope('auto');
-                    if (isTestMode) {
-                      setEscalationModalState({
-                        goalNote: goalLabel,
-                        preparedDraft,
-                        suggestedProvider,
-                        suggestedReason:
-                          chosenKind === 'qa'
-                            ? `Adds a minimizable answer at the bottom without touching your plan.`
-                            : isTripsTemplate && targetScopeForSubmit !== 'both'
-                              ? `Updates ONLY ${formatPlanScopeLabel(targetScopeForSubmit)} — everything else stays untouched.`
-                              : `Refreshes the same ${isTripsTemplate ? 'Trips' : 'structured'} layout with your requested changes.`,
-                        recordKind: chosenKind,
-                        questionNote: chosenKind === 'qa' ? shortQuestion : undefined,
-                      });
-                    } else {
-                      pendingEscalationMetaRef.current = null;
-                      void runDirectBackgroundEscalation({
-                        targetThreadId: activeChallenge.id,
-                        exactPrompt: bundledPrompt,
-                        provider: suggestedProvider,
-                        label: goalLabel,
-                        recordKind: chosenKind,
-                        questionNote: chosenKind === 'qa' ? shortQuestion : undefined,
-                        targetPlanScope: chosenKind === 'redraw' ? targetScopeForSubmit : undefined,
-                        basePlanResponseText: chosenKind === 'redraw' ? priorResponse : undefined,
-                      });
-                    }
-                  };
-
-                  return (
-                    <div
-                      ref={moreClarityRef}
-                      className="rounded-2xl bg-white/58 backdrop-blur-xl border border-white/80 p-5 shadow-[0_14px_32px_-20px_rgba(15,23,42,0.22),inset_0_1px_0_rgba(255,255,255,0.9)]"
-                    >
-                      {!moreClarityOpen ? (
-                        <div className="flex flex-wrap items-center justify-between gap-3">
-                          <div className="min-w-0 flex-1">
-                            <h3 className="text-sm font-bold text-slate-900">Need more clarity or changes?</h3>
-                            <p className="text-xs text-slate-600 mt-0.5">
-                              Ask a specific question to keep your plan untouched — then delete it or refresh only the affected Plan A or Plan B.
-                            </p>
-                          </div>
-                          <div className="flex flex-wrap items-center gap-2 shrink-0">
-                            <button
-                              type="button"
-                              disabled={!isThreadLive}
-                              onClick={() => {
-                                setMoreClarityMode('qa');
-                                setMoreClarityOpen(true);
-                              }}
-                              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-gradient-to-b from-teal-600 to-teal-800 hover:from-teal-700 hover:to-teal-900 disabled:opacity-45 disabled:cursor-not-allowed rounded-xl shadow-[0_6px_14px_-6px_rgba(15,118,110,0.5),inset_0_1px_0_rgba(255,255,255,0.28)] cursor-pointer transition-all"
-                            >
-                              <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
-                              <span>Ask Question</span>
-                            </button>
-                            <button
-                              type="button"
-                              disabled={!isThreadLive}
-                              onClick={() => {
-                                setMoreClarityMode('redraw');
-                                setMoreClarityOpen(true);
-                              }}
-                              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-800 bg-white/80 hover:bg-white border border-slate-300/80 disabled:opacity-45 disabled:cursor-not-allowed rounded-xl cursor-pointer transition-all"
-                            >
-                              <RefreshCw className="w-3.5 h-3.5 text-teal-800" aria-hidden="true" />
-                              <span>Refresh Plan</span>
-                            </button>
-                          </div>
-                        </div>
-                      ) : (
-                        <form onSubmit={handleSubmitMoreClarity} className="flex flex-col gap-3.5">
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-white/75 border border-slate-200/80">
-                              <button
-                                type="button"
-                                aria-pressed={moreClarityMode === 'qa'}
-                                onClick={() => setMoreClarityMode('qa')}
-                                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-colors ${
-                                  moreClarityMode === 'qa'
-                                    ? 'bg-teal-700 text-white'
-                                    : 'text-slate-700 hover:text-slate-950'
-                                }`}
-                              >
-                                <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
-                                <span>Ask Question (Keep Layout)</span>
-                              </button>
-                              <button
-                                type="button"
-                                aria-pressed={moreClarityMode === 'redraw'}
-                                onClick={() => setMoreClarityMode('redraw')}
-                                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-colors ${
-                                  moreClarityMode === 'redraw'
-                                    ? 'bg-slate-900 text-white'
-                                    : 'text-slate-700 hover:text-slate-950'
-                                }`}
-                              >
-                                <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
-                                <span>Refresh Plan</span>
-                              </button>
-                            </div>
-                            <span className="text-[11px] font-medium text-slate-500">
-                              {moreClarityMode === 'qa'
-                                ? 'Adds a minimizable answer here at the bottom — current cards stay untouched'
-                                : isTripsTemplate
-                                  ? `Updates: ${formatPlanScopeLabel(effectiveScope)} (other sections stay untouched)`
-                                  : 'Refreshes the same card layout with your updates'}
-                            </span>
-                          </div>
-
-                          {moreClarityMode === 'redraw' && isTripsTemplate && (
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <span className="text-[11px] font-semibold text-slate-700 mr-1">
-                                Target to refresh:
-                              </span>
-                              {(
-                                [
-                                  {
-                                    id: 'auto',
-                                    label: `Auto (${formatPlanScopeLabel(autoDetectedScope)})`,
-                                  },
-                                  { id: 'planA', label: 'Plan A only' },
-                                  { id: 'planB', label: 'Plan B only' },
-                                  { id: 'both', label: 'Entire trip plan' },
-                                ] as Array<{ id: 'auto' | TargetPlanScope; label: string }>
-                              ).map((opt) => (
-                                <button
-                                  key={opt.id}
-                                  type="button"
-                                  aria-pressed={refreshPlanScope === opt.id}
-                                  onClick={() => setRefreshPlanScope(opt.id)}
-                                  className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border cursor-pointer transition-colors ${
-                                    refreshPlanScope === opt.id
-                                      ? 'bg-teal-700 text-white border-teal-800'
-                                      : 'bg-white/75 text-slate-700 border-slate-200/90 hover:bg-white'
-                                  }`}
-                                >
-                                  {opt.label}
-                                </button>
-                              ))}
-                            </div>
-                          )}
-
-                          <textarea
-                            rows={3}
-                            autoFocus
-                            value={moreClarityNote}
-                            onChange={(e) => setMoreClarityNote(e.target.value)}
-                            placeholder={
-                              moreClarityMode === 'qa'
-                                ? 'Ask a specific question (e.g., does Abbey Falls have enough water at this time of day, or is there a better option nearby?)...'
-                                : 'Describe what to replace inside Plan A or Plan B (e.g., replace Abbey Falls with a better waterfall/sunset spot)...'
-                            }
-                            className="w-full rounded-xl glass-input px-3.5 py-2.5 text-sm leading-relaxed"
-                          />
-
-                          <div className="flex flex-wrap items-center justify-end gap-2">
-                            <button
-                              type="button"
-                              onClick={() => setMoreClarityOpen(false)}
-                              className="px-3.5 py-2 text-xs font-semibold text-slate-600 hover:text-slate-900 glass-subpanel hover:bg-white/80 rounded-lg cursor-pointer"
-                            >
-                              Cancel
-                            </button>
-                            <button
-                              type="submit"
-                              disabled={!moreClarityNote.trim() || !isThreadLive}
-                              className={`inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white disabled:opacity-45 disabled:cursor-not-allowed rounded-lg cursor-pointer ${
-                                moreClarityMode === 'qa'
-                                  ? 'bg-teal-700 hover:bg-teal-800'
-                                  : 'bg-slate-900 hover:bg-slate-800'
-                              }`}
-                            >
-                              <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
-                              <span>
-                                {moreClarityMode === 'qa'
-                                  ? isTestMode
-                                    ? 'Ask in Test Mode (Copy & Paste)'
-                                    : 'Ask Question (Keep Layout)'
-                                  : isTripsTemplate
-                                    ? isTestMode
-                                      ? `Refresh ${formatPlanScopeLabel(effectiveScope)} (Copy & Paste)`
-                                      : `Refresh ${formatPlanScopeLabel(effectiveScope)}`
-                                    : isTestMode
-                                      ? 'Refresh Plan (Copy & Paste)'
-                                      : 'Refresh Plan'}
-                              </span>
-                              <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
-                            </button>
-                          </div>
-                        </form>
-                      )}
+                      {/* Non-Trips templates keep Quick Answers & More Clarity at the bottom */}
+                      {!isTripsDashboardActive && quickAnswersNode}
+                      {!isTripsDashboardActive && moreClarityNode}
                     </div>
                   );
                 })()}
@@ -5626,40 +5895,6 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                     }}
                   />
 
-                  <div className="pt-3 border-t border-white/60 flex flex-col gap-3">
-                    <div className="flex flex-wrap items-center justify-between gap-3">
-                      <div className="flex items-center gap-2 text-xs">
-                        <Smartphone className="w-4 h-4 text-slate-600 shrink-0" aria-hidden="true" />
-                        <span className="font-semibold text-slate-900">Authenticator App:</span>
-                        <span
-                          className={`font-semibold ${
-                            totpEnabled ? 'text-teal-800' : 'text-amber-800'
-                          }`}
-                        >
-                          {totpEnabled ? 'Paired' : 'Not paired'}
-                        </span>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => setShowAuthenticatorSetupInSettings((prev) => !prev)}
-                        className="px-3 py-1.5 text-xs font-medium text-slate-700 glass-subpanel hover:bg-white/80 rounded-lg cursor-pointer"
-                      >
-                        {showAuthenticatorSetupInSettings
-                          ? 'Hide'
-                          : totpEnabled
-                            ? 'Re-pair'
-                            : 'Pair Authenticator'}
-                      </button>
-                    </div>
-
-                    {showAuthenticatorSetupInSettings && (
-                      <AuthenticatorEnrollmentPanel
-                        token={token}
-                        totpEnabled={totpEnabled}
-                        onEnrolled={onTotpEnrolled}
-                      />
-                    )}
-                  </div>
                 </div>
 
                 {/* Settings > Outbound LLM Settings (Separate Section) */}
@@ -6625,27 +6860,11 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                     Active &amp; Resolved Threads ({payload.challenges.length})
                   </h2>
                   <p className="text-xs text-slate-600 truncate">
-                    {payload.challenges.length > 0 && lockedThreadIds.length > 0
-                      ? 'Unlock once with your Authenticator code to reveal all threads.'
-                      : 'All threads unlocked for this session.'}
+                    Saved locally on disk · visible directly.
                   </p>
                 </div>
               </div>
               <div className="flex items-center gap-2 shrink-0">
-                {payload.challenges.some((c) => !lockedThreadIds.includes(c.id)) && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setLockedThreadIds(payload.challenges.map((c) => c.id));
-                      setThreadUnlockCode('');
-                      setThreadUnlockError(null);
-                    }}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 glass-subpanel hover:bg-white/85 rounded-lg cursor-pointer"
-                  >
-                    <Lock className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>Lock all</span>
-                  </button>
-                )}
                 <button
                   type="button"
                   onClick={() => {
@@ -7062,6 +7281,11 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                                     {record.recordKind === 'stay_anchor' && (
                                       <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-amber-50 border border-amber-200 text-amber-900">
                                         {record.questionNote || 'Stay Anchor'}
+                                      </span>
+                                    )}
+                                    {record.recordKind === 'explore_refresh' && (
+                                      <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-900">
+                                        {record.questionNote || 'Explore Refresh'}
                                       </span>
                                     )}
                                     <span className="text-[11px] text-slate-500">

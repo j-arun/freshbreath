@@ -25,11 +25,12 @@ import {
   Moon,
   Mountain,
   Navigation,
-  PanelRight,
   Pause,
   Phone,
+  History,
   Plane,
   Play,
+  RefreshCw,
   RotateCcw,
   Search,
   ShieldAlert,
@@ -51,6 +52,7 @@ import {
 import { EscalationRecord } from '../types/planner';
 import {
   buildStayId,
+  getOrderedItinerarySnapshots,
   spliceStayAnchoredPlans,
 } from '../utils/tripsPlanPatch';
 import { formatElapsedDuration } from '../utils/useElapsedTimer';
@@ -63,6 +65,10 @@ import {
   fetchPlaceThumbnail,
   getCachedPlaceThumbnail,
 } from '../utils/placeThumbnails';
+import {
+  exportTripPlanZip,
+  mapQuickAnswerRecords,
+} from '../utils/exportTripZip';
 
 export interface TripAlertItem {
   category: string;
@@ -166,6 +172,9 @@ export interface TripExploreItem {
   cost: string;
   imageUrl?: string;
   link?: { label: string; href: string; official: boolean };
+  contact?: string;
+  phoneHref?: string | null;
+  waHref?: string | null;
 }
 
 export interface TripContactLink {
@@ -716,6 +725,11 @@ export function parseTripsBlueprint(
           const safeLink = rawLinkMatch ? validateSafeUrl(rawLinkMatch[0]) : null;
           if (rawLinkMatch && !safeLink) result.blockedLinkCount += 1;
           if (safeLink) pushSafeLink(p[0] || 'Explore', safeLink.href);
+          const rawContact = (p[7] || '').trim();
+          const cleanContact =
+            rawContact && !/^(blank|none|n\/a|omit|-)$/i.test(rawContact) ? rawContact : '';
+          const phoneHref = cleanContact ? sanitizePhoneHref(cleanContact) : null;
+          const waHref = cleanContact ? sanitizeWhatsAppHref(cleanContact) : null;
 
           result.explore.push({
             title: p[0] || 'Must-See Highlight',
@@ -727,6 +741,9 @@ export function parseTripsBlueprint(
             link: safeLink
               ? { label: safeLink.hostname, href: safeLink.href, official: safeLink.official }
               : undefined,
+            contact: cleanContact || undefined,
+            phoneHref,
+            waHref,
           });
         }
       } else if (/^===\s*CONTACTS\s*&\s*LINKS/i.test(header)) {
@@ -1793,9 +1810,18 @@ interface TripsResponseDashboardProps {
   onSelectPreferredStay?: (stay: SelectedStayAnchorPayload) => void;
   onResetPreferredStay?: () => void;
   onRebuildPreferredStay?: (stay: SelectedStayAnchorPayload) => void;
+  onSelectSnapshot?: (snapshotId: string | undefined) => void;
+  onRefreshExplore?: (items: TripExploreItem[], destination: string) => void;
+  refreshingExplore?: boolean;
+  refreshExploreError?: string | null;
   reanchoringStayId?: string | null;
   reanchoringSeconds?: number;
   reanchorError?: string | null;
+  claritySlot?: React.ReactNode;
+  quickAnswers?: EscalationRecord[];
+  exportTitle?: string;
+  costEstimateLine?: string;
+  onRegisterExporter?: (fn: (() => Promise<string>) | null) => void;
 }
 
 export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
@@ -1803,13 +1829,39 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
   onSelectPreferredStay,
   onResetPreferredStay,
   onRebuildPreferredStay,
+  onSelectSnapshot,
+  onRefreshExplore,
+  refreshingExplore = false,
+  refreshExploreError = null,
   reanchoringStayId = null,
   reanchoringSeconds = 0,
   reanchorError = null,
+  claritySlot,
+  quickAnswers,
+  exportTitle,
+  costEstimateLine,
+  onRegisterExporter,
 }) => {
-  const activeAnchoredCache = record.preferredStayId
-    ? record.stayAnchoredPlans?.[record.preferredStayId]
-    : undefined;
+  const orderedSnapshots = useMemo(
+    () => getOrderedItinerarySnapshots(record),
+    [record.itinerarySnapshots, record.stayAnchoredPlans],
+  );
+
+  const activeAnchoredCache = useMemo(() => {
+    if (record.activeSnapshotId) {
+      return orderedSnapshots.find((s) => s.snapshotId === record.activeSnapshotId);
+    }
+    if (record.preferredStayId) {
+      const matches = orderedSnapshots.filter((s) => s.stayId === record.preferredStayId);
+      if (matches.length > 0) return matches[matches.length - 1];
+      return record.stayAnchoredPlans?.[record.preferredStayId];
+    }
+    return undefined;
+  }, [orderedSnapshots, record.activeSnapshotId, record.preferredStayId, record.stayAnchoredPlans]);
+
+  const activeSnapshotNumber = activeAnchoredCache?.snapshotNumber ?? 1;
+  const activeSnapshotLabel = activeAnchoredCache?.stayName || 'Default';
+  const activeStayIdForHighlight = activeAnchoredCache?.stayId;
 
   const effectiveResponseText = useMemo(() => {
     if (!activeAnchoredCache?.planSectionsText) return record.responseText;
@@ -1830,6 +1882,47 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
     () => extractTripDestinationHint(record.literalPrompt),
     [record.literalPrompt],
   );
+
+  // Top-level 3-tab Trip Plan layout: Commute & Alerts | Stay & Itinerary | Explore & Links
+  const [activePane, setActivePane] = useState<'commute' | 'stay' | 'explore'>('commute');
+
+  // Register static point-in-time offline ZIP exporter against the active snapshot
+  useEffect(() => {
+    if (!onRegisterExporter) return;
+    const activeStaySummary = activeAnchoredCache
+      ? [activeAnchoredCache.stayArea, activeAnchoredCache.insight?.timeVerdict]
+          .filter(Boolean)
+          .join(' · ')
+      : undefined;
+    onRegisterExporter(() =>
+      exportTripPlanZip({
+        title: exportTitle || 'Real-Time Intelligence Trip Plan',
+        generatedAt: activeAnchoredCache?.updatedAt || record.createdAt || new Date().toISOString(),
+        snapshotNumber: activeSnapshotNumber,
+        snapshotLabel: activeSnapshotLabel,
+        costEstimateLine,
+        activeStayName: activeAnchoredCache?.stayName,
+        activeStaySummary: activeStaySummary || undefined,
+        parsed,
+        quickAnswers: mapQuickAnswerRecords(quickAnswers),
+        rawText: effectiveResponseText,
+      }),
+    );
+    return () => {
+      onRegisterExporter(null);
+    };
+  }, [
+    onRegisterExporter,
+    exportTitle,
+    record.createdAt,
+    costEstimateLine,
+    activeAnchoredCache,
+    activeSnapshotNumber,
+    activeSnapshotLabel,
+    parsed,
+    quickAnswers,
+    effectiveResponseText,
+  ]);
 
   // Active tab index inside the single unnamed transit pane (Cab / Bus / Train / Flight)
   const [activeTransitIndex, setActiveTransitIndex] = useState(0);
@@ -1894,6 +1987,8 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
       (pl, i) => getPlanShortLabel(pl, i).toLowerCase() === label.toLowerCase(),
     );
     if (idx >= 0) {
+      setActivePane('stay');
+      setOpenSections((prev) => ({ ...prev, itinerary: true }));
       setActivePlanIndex(idx);
       window.setTimeout(() => {
         tourSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -1922,8 +2017,10 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
     const style = getStayTierStyle(stay.tierKey);
     const stayId = buildStayId(stay.tierKey, stay.name);
     const stayKey = `${stayId}-${idx}`;
-    const isStarred = record.preferredStayId === stayId;
-    const isCached = Boolean(record.stayAnchoredPlans?.[stayId]);
+    const isStarred = activeStayIdForHighlight === stayId;
+    const isCached = Boolean(
+      orderedSnapshots.some((s) => s.stayId === stayId) || record.stayAnchoredPlans?.[stayId],
+    );
     const isReanchoringThis = reanchoringStayId === stayId;
     const phoneHref = stay.contact ? sanitizePhoneHref(stay.contact) : null;
     const quickLinks = [
@@ -2450,53 +2547,151 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
         </div>
       </div>
 
-      <div className="mt-auto pt-1.5 border-t border-slate-900/10 flex items-start justify-between gap-1.5 text-[9.5px] leading-snug">
+      {item.contact && (
+        <div className="text-[9.5px] font-mono text-slate-600 leading-snug truncate">
+          {item.contact}
+        </div>
+      )}
+
+      <div className="mt-auto pt-1.5 border-t border-slate-900/10 flex flex-wrap items-center justify-between gap-1.5 text-[9.5px] leading-snug">
         <span className="text-slate-600 font-medium inline-flex items-start gap-1">
           <Ticket className="w-2.5 h-2.5 text-amber-700 shrink-0 mt-0.5" aria-hidden="true" />
           <span>{item.cost || 'Check local fee'}</span>
         </span>
-        {item.link && !duplicate && (
-          <a
-            href={item.link.href}
-            target="_blank"
-            rel="noopener noreferrer nofollow"
-            className="inline-flex items-center gap-1 font-bold text-teal-800 hover:underline shrink-0"
-          >
-            {item.link.official ? (
-              <ShieldCheck className="w-2.5 h-2.5 text-emerald-700" aria-hidden="true" />
-            ) : (
-              <ExternalLink className="w-2.5 h-2.5" aria-hidden="true" />
+        {!duplicate && (item.phoneHref || item.waHref || item.link) && (
+          <div className="inline-flex items-center gap-2 shrink-0">
+            {item.phoneHref && (
+              <a
+                href={item.phoneHref}
+                className="inline-flex items-center gap-0.5 font-bold text-slate-800 hover:text-teal-800 hover:underline"
+              >
+                <Phone className="w-2.5 h-2.5 shrink-0" aria-hidden="true" />
+                <span>Call</span>
+              </a>
             )}
-            <span>Open</span>
-          </a>
+            {item.waHref && (
+              <a
+                href={item.waHref}
+                target="_blank"
+                rel="noopener noreferrer nofollow"
+                className="inline-flex items-center gap-0.5 font-bold text-emerald-700 hover:underline"
+              >
+                <MessageCircle className="w-2.5 h-2.5 shrink-0" aria-hidden="true" />
+                <span>WA</span>
+              </a>
+            )}
+            {item.link && (
+              <a
+                href={item.link.href}
+                target="_blank"
+                rel="noopener noreferrer nofollow"
+                className="inline-flex items-center gap-1 font-bold text-teal-800 hover:underline"
+              >
+                {item.link.official ? (
+                  <ShieldCheck className="w-2.5 h-2.5 text-emerald-700" aria-hidden="true" />
+                ) : (
+                  <ExternalLink className="w-2.5 h-2.5" aria-hidden="true" />
+                )}
+                <span>Open</span>
+              </a>
+            )}
+          </div>
         )}
       </div>
     </article>
   );
 
-  return (
-    <div className="flex flex-col gap-6 w-full">
-      {/* Main Trip Layout + Attached White Right-Side Alerts & Prerequisites Panel */}
-      <div className="flex flex-col lg:flex-row items-start gap-5 w-full">
-        {/* Main Trip Column */}
-        <div className="flex-1 min-w-0 flex flex-col gap-6 w-full">
-          {parsed.alerts.length > 0 && !openSections.alerts && (
-            <div className="flex justify-end">
-              <button
-                type="button"
-                onClick={() => toggleSection('alerts')}
-                aria-expanded={false}
-                title="Show Alerts & Prerequisites sidebar"
-                className="inline-flex items-center gap-2 px-3 py-2 rounded-xl bg-white/95 hover:bg-white border border-slate-200/90 text-slate-800 shadow-sm cursor-pointer transition-colors"
-              >
-                <PanelRight className="w-4 h-4 text-slate-700 shrink-0" aria-hidden="true" />
-                <span className="text-xs font-semibold whitespace-nowrap">
-                  Alerts &amp; Prerequisites ({parsed.alerts.length})
-                </span>
-              </button>
-            </div>
-          )}
+  const paneTabs: Array<{
+    key: 'commute' | 'stay' | 'explore';
+    label: string;
+    meta: string;
+  }> = [
+    {
+      key: 'commute',
+      label: 'Commute & Alerts',
+      meta: [
+        parsed.transit.length > 0
+          ? `${parsed.transit.length} mode${parsed.transit.length === 1 ? '' : 's'}`
+          : null,
+        parsed.alerts.length > 0
+          ? `${parsed.alerts.length} alert${parsed.alerts.length === 1 ? '' : 's'}`
+          : null,
+      ]
+        .filter(Boolean)
+        .join(' · '),
+    },
+    {
+      key: 'stay',
+      label: 'Stay & Itinerary',
+      meta: [
+        parsed.stays.length > 0
+          ? `${parsed.stays.length} stay${parsed.stays.length === 1 ? '' : 's'}`
+          : null,
+        parsed.plans.length > 0
+          ? `${parsed.plans.length} plan${parsed.plans.length === 1 ? '' : 's'}`
+          : null,
+      ]
+        .filter(Boolean)
+        .join(' · '),
+    },
+    {
+      key: 'explore',
+      label: 'Explore & Links',
+      meta: [
+        parsed.explore.length > 0 ? `${parsed.explore.length} places` : null,
+        parsed.links.length + parsed.phones.length > 0
+          ? `${parsed.links.length + parsed.phones.length} resources`
+          : null,
+      ]
+        .filter(Boolean)
+        .join(' · '),
+    },
+  ];
 
+  return (
+    <div className="flex flex-col gap-5 w-full">
+      {/* Three-tab Trip Plan navigation bar */}
+      <div
+        role="tablist"
+        aria-label="Trip plan sections"
+        className="flex flex-wrap items-center gap-1.5 p-1.5 rounded-2xl bg-white/55 backdrop-blur-xl border border-white/80 shadow-[0_10px_28px_-18px_rgba(15,23,42,0.18)] w-full sm:w-fit"
+      >
+        {paneTabs.map((tab) => {
+          const isActive = activePane === tab.key;
+          return (
+            <button
+              key={tab.key}
+              type="button"
+              role="tab"
+              aria-selected={isActive}
+              onClick={() => setActivePane(tab.key)}
+              className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer transition-all whitespace-nowrap shrink-0 ${
+                isActive
+                  ? 'bg-teal-700 text-white shadow-[0_8px_18px_-10px_rgba(15,118,110,0.65)]'
+                  : 'text-slate-700 hover:text-slate-950 hover:bg-white/75'
+              }`}
+            >
+              <span>{tab.label}</span>
+              {tab.meta && (
+                <span
+                  className={`text-[11px] font-medium tabular-nums ${
+                    isActive ? 'text-teal-100' : 'text-slate-500'
+                  }`}
+                >
+                  {tab.meta}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* PANE 1: Commute (first) → Alerts & Prerequisites (full width below) → Ask Question & Refresh Plan */}
+      <div
+        role="tabpanel"
+        aria-label="Commute and Alerts"
+        className={activePane === 'commute' ? 'flex flex-col gap-6 w-full' : 'hidden'}
+      >
           {/* Commute section (Cab / Bus / Train / Flight) — collapsible */}
       {parsed.transit.length > 0 && (() => {
         const safeIdx = Math.min(activeTransitIndex, parsed.transit.length - 1);
@@ -2734,6 +2929,180 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
           </section>
         );
       })()}
+
+      {/* Alerts & Prerequisites — full-width directly below Commute inside Pane 1 */}
+      {parsed.alerts.length > 0 && (
+        <section
+          ref={alertsSectionRef}
+          aria-label="Alerts, Precautions and Prerequisites"
+          className="glass-panel rounded-3xl p-4 sm:p-5 flex flex-col gap-4 scroll-mt-20"
+        >
+          <button
+            type="button"
+            aria-expanded={openSections.alerts}
+            onClick={() => toggleSection('alerts')}
+            className="w-full flex items-center justify-between gap-3 text-left cursor-pointer"
+          >
+            <div className="flex items-start gap-2.5 min-w-0">
+              <ShieldAlert className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" aria-hidden="true" />
+              <div className="min-w-0">
+                <h3 className="text-base font-bold text-slate-900 leading-snug">
+                  Alerts &amp; Prerequisites
+                </h3>
+                <p className="text-xs text-slate-600">
+                  {parsed.alerts.length} item{parsed.alerts.length === 1 ? '' : 's'} flagged
+                </p>
+              </div>
+            </div>
+            <span className="w-8 h-8 rounded-full bg-white/75 hover:bg-white border border-slate-200/80 flex items-center justify-center text-slate-700 shrink-0">
+              {openSections.alerts ? (
+                <ChevronUp className="w-4 h-4" aria-hidden="true" />
+              ) : (
+                <ChevronDown className="w-4 h-4" aria-hidden="true" />
+              )}
+            </span>
+          </button>
+
+          {openSections.alerts && (
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+              {parsed.alerts.map((alert, idx) => {
+                const tone = getAlertTone(alert.category);
+                return (
+                  <article
+                    key={`${alert.title}-${idx}`}
+                    className={`w-full rounded-2xl border px-3.5 py-3 flex flex-col gap-1.5 ${tone.card}`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span
+                          className={`w-2.5 h-2.5 rounded-full shrink-0 ${tone.dot}`}
+                          aria-hidden="true"
+                        />
+                        <span className={`text-[11.5px] font-bold truncate ${tone.badge}`}>
+                          {alert.category}
+                        </span>
+                      </div>
+                      {alert.window && (
+                        <span
+                          className={`text-[10.5px] font-mono font-semibold tabular-nums shrink-0 ${tone.date}`}
+                        >
+                          {alert.window}
+                        </span>
+                      )}
+                    </div>
+
+                    {alert.title && (
+                      <h4 className="text-xs font-bold text-slate-900 leading-snug">
+                        {alert.title}
+                      </h4>
+                    )}
+                    <p className="text-[11.5px] text-slate-700 leading-relaxed">
+                      {alert.detail}
+                    </p>
+
+                    {alert.link && (
+                      <a
+                        href={alert.link.href}
+                        target="_blank"
+                        rel="noopener noreferrer nofollow"
+                        className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-teal-800 hover:text-teal-950 underline underline-offset-2 pt-0.5 w-fit"
+                      >
+                        {alert.link.official ? (
+                          <ShieldCheck
+                            className="w-3 h-3 text-emerald-700 shrink-0"
+                            aria-hidden="true"
+                          />
+                        ) : (
+                          <ExternalLink className="w-3 h-3 shrink-0" aria-hidden="true" />
+                        )}
+                        <span className="truncate">{alert.link.label}</span>
+                      </a>
+                    )}
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* Ask Question / Refresh Plan & Quick Answers live directly inside Pane 1 */}
+      {claritySlot}
+
+      {parsed.transit.length === 0 && parsed.alerts.length === 0 && !claritySlot && (
+        <div className="glass-panel rounded-3xl p-8 text-center text-sm text-slate-600">
+          No commute options or alerts were included in this trip plan.
+        </div>
+      )}
+      </div>
+
+      {/* PANE 2: Permanent Snapshot Switcher + Full-width Stay (top half) & Itinerary (bottom half) */}
+      <div
+        role="tabpanel"
+        aria-label="Stay and Itinerary"
+        className={activePane === 'stay' ? 'flex flex-col gap-5 w-full' : 'hidden'}
+      >
+      {/* Permanent Append-Only Stay & Itinerary Snapshot Strip (no delete — revisit any generated iteration anytime) */}
+      <div className="glass-panel rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex items-center gap-2 min-w-0">
+          <History className="w-4 h-4 text-teal-800 shrink-0" aria-hidden="true" />
+          <span className="text-xs font-bold text-slate-900 whitespace-nowrap">
+            Snapshots ({orderedSnapshots.length + 1})
+          </span>
+          <span className="hidden sm:inline text-[11px] text-slate-500">
+            · Tabs 1 &amp; 3 stay fixed · Switch anytime without re-running
+          </span>
+        </div>
+
+        <div
+          role="tablist"
+          aria-label="Saved Stay and Itinerary snapshots"
+          className="flex items-center gap-1.5 overflow-x-auto max-w-full pb-0.5"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={!activeAnchoredCache}
+            onClick={() => {
+              if (onSelectSnapshot) {
+                onSelectSnapshot(undefined);
+              } else {
+                onResetPreferredStay?.();
+              }
+            }}
+            className={`px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 cursor-pointer tabular-nums ${
+              !activeAnchoredCache
+                ? 'bg-teal-700 text-white border-teal-800'
+                : 'bg-white/80 hover:bg-white text-slate-800 border-slate-200/90'
+            }`}
+          >
+            Snapshot 1 · Default
+          </button>
+
+          {orderedSnapshots.map((snap) => {
+            const isSelected = activeAnchoredCache?.snapshotId === snap.snapshotId;
+            return (
+              <button
+                key={snap.snapshotId}
+                type="button"
+                role="tab"
+                aria-selected={isSelected}
+                title={`Saved ${new Date(snap.updatedAt).toLocaleString()}`}
+                onClick={() => onSelectSnapshot?.(snap.snapshotId)}
+                className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 cursor-pointer tabular-nums max-w-[260px] ${
+                  isSelected
+                    ? 'bg-teal-700 text-white border-teal-800'
+                    : 'bg-white/80 hover:bg-white text-slate-800 border-slate-200/90'
+                }`}
+              >
+                <span className="truncate">
+                  Snapshot {snap.snapshotNumber} · {snap.stayName}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
 
       {/* 3-Tab Multi-Stay Comparison: Below Budget | On Par | Little More (+10–30% max) */}
       {parsed.stays.length > 0 && (() => {
@@ -3137,6 +3506,19 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
         </section>
       )}
 
+      {parsed.stays.length === 0 && parsed.plans.length === 0 && (
+        <div className="glass-panel rounded-3xl p-8 text-center text-sm text-slate-600">
+          No stay or itinerary options were included in this trip plan.
+        </div>
+      )}
+      </div>
+
+      {/* PANE 3: What to Explore & Useful Links / Contacts */}
+      <div
+        role="tabpanel"
+        aria-label="Explore and Links"
+        className={activePane === 'explore' ? 'flex flex-col gap-6 w-full' : 'hidden'}
+      >
       {/* What to Explore (MOVING compact stamp-thumbnail cards) — collapsible */}
       {parsed.explore.length > 0 && (
         <section
@@ -3166,24 +3548,51 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
 
           {openSections.explore && (
             <>
-              <div className="flex items-center justify-end">
-                <button
-                  type="button"
-                  onClick={() => setExplorePlaying((prev) => !prev)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl glass-subpanel hover:bg-white/90 text-xs font-semibold text-slate-800 cursor-pointer whitespace-nowrap"
-                >
-                  {explorePlaying ? (
-                    <>
-                      <Pause className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>Browse</span>
-                    </>
-                  ) : (
-                    <>
-                      <Play className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>Auto-scroll</span>
-                    </>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                {refreshExploreError ? (
+                  <p className="text-[11px] font-medium text-rose-700 bg-rose-50/90 border border-rose-200 rounded-lg px-2.5 py-1">
+                    {refreshExploreError}
+                  </p>
+                ) : (
+                  <span className="text-[11px] text-slate-500">
+                    Links &amp; public contacts appear on cards when verified
+                  </span>
+                )}
+
+                <div className="flex items-center gap-2 ml-auto">
+                  {onRefreshExplore && (
+                    <button
+                      type="button"
+                      disabled={refreshingExplore}
+                      onClick={() => onRefreshExplore(parsed.explore, tripDestHint)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:opacity-60 text-xs font-semibold text-white cursor-pointer whitespace-nowrap"
+                    >
+                      <RefreshCw
+                        className={`w-3.5 h-3.5 ${refreshingExplore ? 'animate-spin' : ''}`}
+                        aria-hidden="true"
+                      />
+                      <span>{refreshingExplore ? 'Refreshing…' : 'Refresh Explore'}</span>
+                    </button>
                   )}
-                </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setExplorePlaying((prev) => !prev)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl glass-subpanel hover:bg-white/90 text-xs font-semibold text-slate-800 cursor-pointer whitespace-nowrap"
+                  >
+                    {explorePlaying ? (
+                      <>
+                        <Pause className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>Browse</span>
+                      </>
+                    ) : (
+                      <>
+                        <Play className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>Auto-scroll</span>
+                      </>
+                    )}
+                  </button>
+                </div>
               </div>
 
               <MovingCardStrip
@@ -3308,97 +3717,14 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
           )}
         </section>
       )}
-        </div>
 
-        {/* Attached White Right-Side Alerts & Prerequisites Panel (NO inner scrollbar — full natural page scroll) */}
-        {parsed.alerts.length > 0 && openSections.alerts && (
-          <aside
-            ref={alertsSectionRef}
-            aria-label="Alerts, Precautions and Prerequisites"
-            className="w-full lg:w-[340px] xl:w-[360px] shrink-0 lg:sticky lg:top-14 rounded-3xl bg-white/95 border border-slate-200/90 text-slate-900 p-4 sm:p-5 shadow-[0_18px_40px_-24px_rgba(15,23,42,0.2)] flex flex-col gap-3"
-          >
-            <div className="flex items-start justify-between gap-2.5">
-              <div className="flex items-start gap-2 min-w-0">
-                <ShieldAlert className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" aria-hidden="true" />
-                <div className="min-w-0">
-                  <h3 className="text-sm font-bold text-slate-900 leading-snug">
-                    Alerts &amp; Prerequisites
-                  </h3>
-                  <p className="text-[11px] text-slate-500">
-                    {parsed.alerts.length} item{parsed.alerts.length === 1 ? '' : 's'} flagged
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                aria-label="Hide Alerts & Prerequisites sidebar"
-                title="Hide sidebar"
-                onClick={() => toggleSection('alerts')}
-                className="w-8 h-8 rounded-lg bg-slate-100 hover:bg-slate-200/85 border border-slate-200/80 flex items-center justify-center text-slate-700 cursor-pointer shrink-0 transition-colors"
-              >
-                <PanelRight className="w-4 h-4" aria-hidden="true" />
-              </button>
-            </div>
-
-            <div className="flex flex-col gap-2.5">
-              {parsed.alerts.map((alert, idx) => {
-                const tone = getAlertTone(alert.category);
-                return (
-                  <article
-                    key={`${alert.title}-${idx}`}
-                    className={`w-full rounded-2xl border px-3.5 py-3 flex flex-col gap-1.5 ${tone.card}`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-1.5 min-w-0">
-                        <span
-                          className={`w-2.5 h-2.5 rounded-full shrink-0 ${tone.dot}`}
-                          aria-hidden="true"
-                        />
-                        <span className={`text-[11.5px] font-bold truncate ${tone.badge}`}>
-                          {alert.category}
-                        </span>
-                      </div>
-                      {alert.window && (
-                        <span
-                          className={`text-[10.5px] font-mono font-semibold tabular-nums shrink-0 ${tone.date}`}
-                        >
-                          {alert.window}
-                        </span>
-                      )}
-                    </div>
-
-                    {alert.title && (
-                      <h4 className="text-xs font-bold text-slate-900 leading-snug">
-                        {alert.title}
-                      </h4>
-                    )}
-                    <p className="text-[11.5px] text-slate-700 leading-relaxed">
-                      {alert.detail}
-                    </p>
-
-                    {alert.link && (
-                      <a
-                        href={alert.link.href}
-                        target="_blank"
-                        rel="noopener noreferrer nofollow"
-                        className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-teal-800 hover:text-teal-950 underline underline-offset-2 pt-0.5 w-fit"
-                      >
-                        {alert.link.official ? (
-                          <ShieldCheck
-                            className="w-3 h-3 text-emerald-700 shrink-0"
-                            aria-hidden="true"
-                          />
-                        ) : (
-                          <ExternalLink className="w-3 h-3 shrink-0" aria-hidden="true" />
-                        )}
-                        <span className="truncate">{alert.link.label}</span>
-                      </a>
-                    )}
-                  </article>
-                );
-              })}
-            </div>
-          </aside>
+      {parsed.explore.length === 0 &&
+        parsed.links.length === 0 &&
+        parsed.phones.length === 0 &&
+        parsed.blockedLinkCount === 0 && (
+          <div className="glass-panel rounded-3xl p-8 text-center text-sm text-slate-600">
+            No explore highlights or useful links were included in this trip plan.
+          </div>
         )}
       </div>
 
