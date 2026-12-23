@@ -3997,174 +3997,6 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                         </div>
                       )}
 
-                      {/* Thread-level Gemini / Claude Switcher + Exact-Prompt Cross-Provider Run + Download Both */}
-                      {!showBuyerChoiceSwitcher && displayedPlanRecord && planRecords.length > 0 && (
-                        <div className="glass-panel rounded-2xl p-2.5 sm:p-3 flex flex-col gap-2.5 border-white/85">
-                          <div className="flex flex-wrap items-center justify-between gap-2.5">
-                            <div
-                              role="tablist"
-                              aria-label="Provider plans"
-                              className="inline-flex items-center gap-1 p-1 rounded-xl bg-white/75 border border-slate-200/80"
-                            >
-                              <button
-                                type="button"
-                                role="tab"
-                                aria-selected={effectiveProviderTab === 'gemini'}
-                                onClick={() => {
-                                  if (geminiPlanRecords.length > 0) {
-                                    setActiveProviderTab('gemini');
-                                  } else {
-                                    handleSendSamePromptToProvider(displayedPlanRecord, 'gemini');
-                                  }
-                                }}
-                                className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
-                                  effectiveProviderTab === 'gemini'
-                                    ? 'bg-teal-700 text-white shadow-xs'
-                                    : geminiPlanRecords.length > 0
-                                      ? 'text-slate-700 hover:text-slate-950 hover:bg-white/80'
-                                      : 'text-slate-500 hover:text-teal-800 hover:bg-teal-50/70'
-                                }`}
-                              >
-                                <Zap className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                                <span>Gemini</span>
-                                {geminiPlanRecords.length > 0 ? (
-                                  <span className="text-[10px] font-mono opacity-85">
-                                    ({geminiPlanRecords.length})
-                                  </span>
-                                ) : (
-                                  <span className="text-[10px] font-medium opacity-75">
-                                    · Run
-                                  </span>
-                                )}
-                              </button>
-
-                              <button
-                                type="button"
-                                role="tab"
-                                aria-selected={effectiveProviderTab === 'claude'}
-                                onClick={() => {
-                                  if (claudePlanRecords.length > 0) {
-                                    setActiveProviderTab('claude');
-                                  } else {
-                                    handleSendSamePromptToProvider(displayedPlanRecord, 'claude');
-                                  }
-                                }}
-                                className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
-                                  effectiveProviderTab === 'claude'
-                                    ? 'bg-indigo-700 text-white shadow-xs'
-                                    : claudePlanRecords.length > 0
-                                      ? 'text-slate-700 hover:text-slate-950 hover:bg-white/80'
-                                      : 'text-slate-500 hover:text-indigo-800 hover:bg-indigo-50/70'
-                                }`}
-                              >
-                                <Brain className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                                <span>Claude</span>
-                                {claudePlanRecords.length > 0 ? (
-                                  <span className="text-[10px] font-mono opacity-85">
-                                    ({claudePlanRecords.length})
-                                  </span>
-                                ) : (
-                                  <span className="text-[10px] font-medium opacity-75">
-                                    · Run
-                                  </span>
-                                )}
-                              </button>
-                            </div>
-
-                            <div className="flex flex-wrap items-center gap-2 shrink-0">
-                              <button
-                                type="button"
-                                disabled={!isThreadLive || directEscalating !== null}
-                                onClick={() =>
-                                  handleSendSamePromptToProvider(displayedPlanRecord, otherProvider)
-                                }
-                                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors cursor-pointer whitespace-nowrap disabled:opacity-50 ${
-                                  otherProvider === 'claude'
-                                    ? 'bg-indigo-50/85 hover:bg-indigo-100 text-indigo-900 border-indigo-200/90'
-                                    : 'bg-teal-50/85 hover:bg-teal-100 text-teal-900 border-teal-200/90'
-                                }`}
-                              >
-                                {otherProvider === 'claude' ? (
-                                  <Brain className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                                ) : (
-                                  <Zap className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                                )}
-                                <span>
-                                  {(otherProvider === 'claude'
-                                    ? claudePlanRecords.length
-                                    : geminiPlanRecords.length) > 0
-                                    ? `Run again on ${otherProviderShortName}`
-                                    : `Send same prompt to ${otherProviderShortName}`}
-                                </span>
-                              </button>
-
-                              {canDownloadBothTrips && (
-                                <button
-                                  type="button"
-                                  disabled={downloadingBoth}
-                                  onClick={() => void handleDownloadBothItineraries()}
-                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-55 text-white text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
-                                >
-                                  {downloadedBothOk ? (
-                                    <>
-                                      <Check className="w-3.5 h-3.5" aria-hidden="true" />
-                                      <span>Downloaded Both</span>
-                                    </>
-                                  ) : (
-                                    <>
-                                      <Download className="w-3.5 h-3.5" aria-hidden="true" />
-                                      <span>
-                                        {downloadingBoth ? 'Downloading…' : 'Download Both'}
-                                      </span>
-                                    </>
-                                  )}
-                                </button>
-                              )}
-                            </div>
-                          </div>
-
-                          {/* Switchable version strip when this provider has multiple runs */}
-                          {activeProviderRecords.length > 1 && (
-                            <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-white/65">
-                              <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-600 mr-1">
-                                <History className="w-3 h-3" aria-hidden="true" />
-                                <span>
-                                  {effectiveProviderTab === 'claude' ? 'Claude' : 'Gemini'} versions:
-                                </span>
-                              </span>
-                              {[...activeProviderRecords]
-                                .reverse()
-                                .map((rec, idx) => {
-                                  const isSelected = displayedPlanRecord.id === rec.id;
-                                  const shortTime = new Date(rec.createdAt).toLocaleString(
-                                    undefined,
-                                    { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' },
-                                  );
-                                  return (
-                                    <button
-                                      key={rec.id}
-                                      type="button"
-                                      onClick={() =>
-                                        setSelectedPlanRecordByProvider((prev) => ({
-                                          ...prev,
-                                          [effectiveProviderTab]: rec.id,
-                                        }))
-                                      }
-                                      className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap tabular-nums ${
-                                        isSelected
-                                          ? 'bg-slate-900 text-white'
-                                          : 'bg-white/75 hover:bg-white text-slate-700 border border-slate-200/80'
-                                      }`}
-                                    >
-                                      Run {idx + 1} · {shortTime}
-                                    </button>
-                                  );
-                                })}
-                            </div>
-                          )}
-                        </div>
-                      )}
-
                       {displayedPlanRecord && (
                         <PublicResponseCard
                           key={displayedPlanRecord.id}
@@ -4172,6 +4004,152 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                           templateId={activeChallenge.templateId}
                           threadTitle={activeChallenge.title}
                           promptText={activeChallenge.initialContext}
+                          toolbarSlot={
+                            !showBuyerChoiceSwitcher && planRecords.length > 0 ? (
+                              <>
+                                <button
+                                  type="button"
+                                  disabled={
+                                    effectiveProviderTab === 'gemini' ||
+                                    (geminiPlanRecords.length === 0 &&
+                                      (!isThreadLive || directEscalating !== null))
+                                  }
+                                  onClick={() => {
+                                    if (geminiPlanRecords.length > 0) {
+                                      setActiveProviderTab('gemini');
+                                    } else {
+                                      handleSendSamePromptToProvider(displayedPlanRecord, 'gemini');
+                                    }
+                                  }}
+                                  aria-label={
+                                    effectiveProviderTab === 'gemini'
+                                      ? 'Gemini (currently active)'
+                                      : geminiPlanRecords.length > 0
+                                        ? 'Switch to Gemini itinerary'
+                                        : 'Run same prompt on Gemini'
+                                  }
+                                  title={
+                                    effectiveProviderTab === 'gemini'
+                                      ? 'Gemini (active — disabled)'
+                                      : geminiPlanRecords.length > 0
+                                        ? `Switch to Gemini (${geminiPlanRecords.length})`
+                                        : 'Run same prompt on Gemini'
+                                  }
+                                  className={`w-9 h-9 rounded-xl border inline-flex items-center justify-center transition-colors shrink-0 ${
+                                    effectiveProviderTab === 'gemini'
+                                      ? 'bg-teal-700/15 border-teal-300/80 text-teal-800 opacity-55 cursor-not-allowed'
+                                      : 'bg-white/95 hover:bg-teal-50 border-teal-200/90 text-teal-800 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed'
+                                  }`}
+                                >
+                                  <Sparkles className="w-4 h-4" aria-hidden="true" />
+                                </button>
+
+                                <button
+                                  type="button"
+                                  disabled={
+                                    effectiveProviderTab === 'claude' ||
+                                    (claudePlanRecords.length === 0 &&
+                                      (!isThreadLive || directEscalating !== null))
+                                  }
+                                  onClick={() => {
+                                    if (claudePlanRecords.length > 0) {
+                                      setActiveProviderTab('claude');
+                                    } else {
+                                      handleSendSamePromptToProvider(displayedPlanRecord, 'claude');
+                                    }
+                                  }}
+                                  aria-label={
+                                    effectiveProviderTab === 'claude'
+                                      ? 'Claude (currently active)'
+                                      : claudePlanRecords.length > 0
+                                        ? 'Switch to Claude itinerary'
+                                        : 'Run same prompt on Claude'
+                                  }
+                                  title={
+                                    effectiveProviderTab === 'claude'
+                                      ? 'Claude (active — disabled)'
+                                      : claudePlanRecords.length > 0
+                                        ? `Switch to Claude (${claudePlanRecords.length})`
+                                        : 'Run same prompt on Claude'
+                                  }
+                                  className={`w-9 h-9 rounded-xl border inline-flex items-center justify-center transition-colors shrink-0 ${
+                                    effectiveProviderTab === 'claude'
+                                      ? 'bg-indigo-700/15 border-indigo-300/80 text-indigo-800 opacity-55 cursor-not-allowed'
+                                      : 'bg-white/95 hover:bg-indigo-50 border-indigo-200/90 text-indigo-800 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed'
+                                  }`}
+                                >
+                                  <Brain className="w-4 h-4" aria-hidden="true" />
+                                </button>
+
+                                {canDownloadBothTrips && (
+                                  <button
+                                    type="button"
+                                    disabled={downloadingBoth}
+                                    onClick={() => void handleDownloadBothItineraries()}
+                                    aria-label={
+                                      downloadedBothOk
+                                        ? 'Downloaded both itineraries'
+                                        : 'Download both itineraries (Gemini and Claude)'
+                                    }
+                                    title={
+                                      downloadedBothOk
+                                        ? 'Downloaded Both'
+                                        : downloadingBoth
+                                          ? 'Downloading Both…'
+                                          : 'Download Both Itineraries (ZIP)'
+                                    }
+                                    className="w-9 h-9 rounded-xl bg-slate-800 hover:bg-slate-900 disabled:opacity-55 border border-slate-900 text-white inline-flex items-center justify-center transition-colors cursor-pointer shrink-0"
+                                  >
+                                    {downloadedBothOk ? (
+                                      <Check className="w-4 h-4 text-emerald-300" aria-hidden="true" />
+                                    ) : (
+                                      <Download className="w-4 h-4" aria-hidden="true" />
+                                    )}
+                                  </button>
+                                )}
+                              </>
+                            ) : undefined
+                          }
+                          toolbarSubRow={
+                            !showBuyerChoiceSwitcher && activeProviderRecords.length > 1 ? (
+                              <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-200/60">
+                                <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-600 mr-1">
+                                  <History className="w-3 h-3" aria-hidden="true" />
+                                  <span>
+                                    {effectiveProviderTab === 'claude' ? 'Claude' : 'Gemini'} versions:
+                                  </span>
+                                </span>
+                                {[...activeProviderRecords]
+                                  .reverse()
+                                  .map((rec, idx) => {
+                                    const isSelected = displayedPlanRecord.id === rec.id;
+                                    const shortTime = new Date(rec.createdAt).toLocaleString(
+                                      undefined,
+                                      { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' },
+                                    );
+                                    return (
+                                      <button
+                                        key={rec.id}
+                                        type="button"
+                                        onClick={() =>
+                                          setSelectedPlanRecordByProvider((prev) => ({
+                                            ...prev,
+                                            [effectiveProviderTab]: rec.id,
+                                          }))
+                                        }
+                                        className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap tabular-nums ${
+                                          isSelected
+                                            ? 'bg-slate-900 text-white'
+                                            : 'bg-white/75 hover:bg-white text-slate-700 border border-slate-200/80'
+                                        }`}
+                                      >
+                                        Run {idx + 1} · {shortTime}
+                                      </button>
+                                    );
+                                  })}
+                              </div>
+                            ) : undefined
+                          }
                           onDigDeepPrompt={
                             isShoppingTemplate ? handleDigDeepFromVariant : undefined
                           }

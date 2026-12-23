@@ -1824,6 +1824,7 @@ interface TripsResponseDashboardProps {
   exportTitle?: string;
   costEstimateLine?: string;
   onRegisterExporter?: (fn: (() => Promise<string>) | null) => void;
+  onRegisterLivePrompt?: (fn: (() => void) | null) => void;
 }
 
 export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
@@ -1843,6 +1844,7 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
   exportTitle,
   costEstimateLine,
   onRegisterExporter,
+  onRegisterLivePrompt,
 }) => {
   const orderedSnapshots = useMemo(
     () => getOrderedItinerarySnapshots(record),
@@ -1950,6 +1952,21 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
   }, [showTimelineModal]);
 
   const [activePlanIndex, setActivePlanIndex] = useState(0);
+
+  // Register Live Prompt (Tour Guardian) icon trigger for the unified top toolbar
+  useEffect(() => {
+    if (!onRegisterLivePrompt) return;
+    if (parsed.plans.length === 0) {
+      onRegisterLivePrompt(null);
+      return;
+    }
+    onRegisterLivePrompt(() => {
+      setTourGuardianPlanIndex((prev) => (prev !== null ? prev : activePlanIndex));
+    });
+    return () => {
+      onRegisterLivePrompt(null);
+    };
+  }, [onRegisterLivePrompt, parsed.plans.length, activePlanIndex]);
   const alertsSectionRef = useRef<HTMLElement | null>(null);
   const tourSectionRef = useRef<HTMLElement | null>(null);
   const commuteSectionRef = useRef<HTMLElement | null>(null);
@@ -2654,63 +2671,48 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
   ];
 
   return (
-    <div className="flex flex-col gap-5 w-full">
-      {/* Three-tab Trip Plan navigation bar + always-visible Live Prompt button */}
-      <div className="flex flex-wrap items-center justify-between gap-2.5 w-full">
-        <div
-          role="tablist"
-          aria-label="Trip plan sections"
-          className="flex flex-wrap items-center gap-1.5 p-1.5 rounded-2xl bg-white/55 backdrop-blur-xl border border-white/80 shadow-[0_10px_28px_-18px_rgba(15,23,42,0.18)] w-full sm:w-fit"
-        >
-          {paneTabs.map((tab) => {
-            const isActive = activePane === tab.key;
-            return (
-              <button
-                key={tab.key}
-                type="button"
-                role="tab"
-                aria-selected={isActive}
-                onClick={() => setActivePane(tab.key)}
-                className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer transition-all whitespace-nowrap shrink-0 ${
-                  isActive
-                    ? 'bg-teal-700 text-white shadow-[0_8px_18px_-10px_rgba(15,118,110,0.65)]'
-                    : 'text-slate-700 hover:text-slate-950 hover:bg-white/75'
-                }`}
-              >
-                <span>{tab.label}</span>
-                {tab.meta && (
-                  <span
-                    className={`text-[11px] font-medium tabular-nums ${
-                      isActive ? 'text-teal-100' : 'text-slate-500'
-                    }`}
-                  >
-                    {tab.meta}
-                  </span>
-                )}
-              </button>
-            );
-          })}
-        </div>
-
-        {parsed.plans.length > 0 && (
-          <button
-            type="button"
-            onClick={() => setTourGuardianPlanIndex(activePlanIndex)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-2xl bg-slate-900 hover:bg-teal-800 text-white text-xs font-bold cursor-pointer transition-colors whitespace-nowrap shadow-[0_10px_24px_-14px_rgba(15,23,42,0.5)] shrink-0"
-          >
-            <Radio className="w-3.5 h-3.5 text-teal-300 shrink-0" aria-hidden="true" />
-            <span>
-              Live Prompt{parsed.plans.length > 1 ? ` (Plan A–${String.fromCharCode(64 + parsed.plans.length)})` : ''}
-            </span>
-          </button>
-        )}
+    <div className="flex flex-col w-full">
+      {/* Unified flush 3-tab bar inside the single Trip Plan pane */}
+      <div
+        role="tablist"
+        aria-label="Trip plan sections"
+        className="flex items-center gap-1 px-4 sm:px-5 border-b border-slate-200/70 bg-white/30 overflow-x-auto"
+      >
+        {paneTabs.map((tab) => {
+          const isActive = activePane === tab.key;
+          return (
+            <button
+              key={tab.key}
+              type="button"
+              role="tab"
+              aria-selected={isActive}
+              onClick={() => setActivePane(tab.key)}
+              className={`relative inline-flex items-center gap-2 px-3.5 sm:px-4 py-3 text-xs sm:text-sm font-semibold cursor-pointer transition-colors whitespace-nowrap shrink-0 border-b-2 -mb-px ${
+                isActive
+                  ? 'border-teal-700 text-teal-900 bg-white/40'
+                  : 'border-transparent text-slate-600 hover:text-slate-950 hover:bg-white/25'
+              }`}
+            >
+              <span>{tab.label}</span>
+              {tab.meta && (
+                <span
+                  className={`text-[11px] font-medium tabular-nums ${
+                    isActive ? 'text-teal-700/90' : 'text-slate-500'
+                  }`}
+                >
+                  {tab.meta}
+                </span>
+              )}
+            </button>
+          );
+        })}
       </div>
 
       {/* PANE 1: Commute (first) → Alerts & Prerequisites (full width below) → Ask Question & Refresh Plan */}
       <div
         role="tabpanel"
         aria-label="Commute and Alerts"
-        className={activePane === 'commute' ? 'flex flex-col gap-6 w-full' : 'hidden'}
+        className={activePane === 'commute' ? 'p-4 sm:p-5 flex flex-col gap-5 w-full' : 'hidden'}
       >
           {/* Commute section (Cab / Bus / Train / Flight) — collapsible */}
       {parsed.transit.length > 0 && (() => {
@@ -3060,7 +3062,7 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
       <div
         role="tabpanel"
         aria-label="Stay and Itinerary"
-        className={activePane === 'stay' ? 'flex flex-col gap-5 w-full' : 'hidden'}
+        className={activePane === 'stay' ? 'p-4 sm:p-5 flex flex-col gap-5 w-full' : 'hidden'}
       >
       {/* Permanent Append-Only Stay & Itinerary Snapshot Strip (no delete — revisit any generated iteration anytime) */}
       <div className="glass-panel rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-2.5">
@@ -3546,7 +3548,7 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
       <div
         role="tabpanel"
         aria-label="Explore and Links"
-        className={activePane === 'explore' ? 'flex flex-col gap-6 w-full' : 'hidden'}
+        className={activePane === 'explore' ? 'p-4 sm:p-5 flex flex-col gap-5 w-full' : 'hidden'}
       >
       {/* What to Explore (MOVING compact stamp-thumbnail cards) — collapsible */}
       {parsed.explore.length > 0 && (

@@ -12,6 +12,8 @@ import {
   Home,
   MapPin,
   Phone,
+  Radio,
+  Save,
   ShieldAlert,
   ShieldCheck,
   Sparkles,
@@ -788,6 +790,8 @@ interface PublicResponseCardProps {
   reanchorError?: string | null;
   claritySlot?: React.ReactNode;
   quickAnswers?: EscalationRecord[];
+  toolbarSlot?: React.ReactNode;
+  toolbarSubRow?: React.ReactNode;
 }
 
 export const PublicResponseCard: React.FC<PublicResponseCardProps> = ({
@@ -810,14 +814,22 @@ export const PublicResponseCard: React.FC<PublicResponseCardProps> = ({
   reanchorError,
   claritySlot,
   quickAnswers,
+  toolbarSlot,
+  toolbarSubRow,
 }) => {
   const [copiedPrompt, setCopiedPrompt] = useState(false);
   const [savingZip, setSavingZip] = useState(false);
   const [savedZip, setSavedZip] = useState(false);
   const [saveZipError, setSaveZipError] = useState<string | null>(null);
+  const [hasLivePrompt, setHasLivePrompt] = useState(false);
   const tripExporterRef = useRef<(() => Promise<string>) | null>(null);
+  const livePromptRef = useRef<(() => void) | null>(null);
   const handleRegisterExporter = useCallback((fn: (() => Promise<string>) | null) => {
     tripExporterRef.current = fn;
+  }, []);
+  const handleRegisterLivePrompt = useCallback((fn: (() => void) | null) => {
+    livePromptRef.current = fn;
+    setHasLivePrompt(Boolean(fn));
   }, []);
 
   const normalizedMarkerText = useMemo(() => {
@@ -985,96 +997,130 @@ export const PublicResponseCard: React.FC<PublicResponseCardProps> = ({
   return (
     <div
       className={
-        useDashboard
-          ? 'bg-transparent p-0 flex flex-col gap-6'
-          : 'glass-panel rounded-3xl p-5 sm:p-6 flex flex-col gap-5 border-white/90 shadow-[0_24px_55px_-28px_rgba(15,23,42,0.28),0_6px_18px_-8px_rgba(15,23,42,0.10),inset_0_1px_0_rgba(255,255,255,0.92)]'
+        useTripsDashboard
+          ? 'glass-panel rounded-3xl overflow-hidden flex flex-col border-white/90 shadow-[0_24px_55px_-28px_rgba(15,23,42,0.28),0_6px_18px_-8px_rgba(15,23,42,0.10),inset_0_1px_0_rgba(255,255,255,0.92)]'
+          : useDashboard
+            ? 'bg-transparent p-0 flex flex-col gap-6'
+            : 'glass-panel rounded-3xl p-5 sm:p-6 flex flex-col gap-5 border-white/90 shadow-[0_24px_55px_-28px_rgba(15,23,42,0.28),0_6px_18px_-8px_rgba(15,23,42,0.10),inset_0_1px_0_rgba(255,255,255,0.92)]'
       }
     >
-      {/* Header (floats cleanly with soft frosted glass when on transparent Trips/Commute canvas) */}
+      {/* Header + Unified Icon-Only Toolbar */}
       <div
-        className={`flex flex-wrap items-center justify-between gap-3 ${
-          useDashboard
-            ? 'rounded-2xl bg-white/48 backdrop-blur-xl border border-white/75 px-4 sm:px-5 py-3.5 shadow-[0_14px_34px_-22px_rgba(15,23,42,0.22)]'
-            : 'pb-3.5 border-b border-slate-200/60'
+        className={`flex flex-col gap-2.5 ${
+          useTripsDashboard
+            ? 'px-4 sm:px-5 py-3.5 border-b border-slate-200/65 bg-white/40'
+            : useDashboard
+              ? 'rounded-2xl bg-white/48 backdrop-blur-xl border border-white/75 px-4 sm:px-5 py-3.5 shadow-[0_14px_34px_-22px_rgba(15,23,42,0.22)]'
+              : 'pb-3.5 border-b border-slate-200/60'
         }`}
       >
-        <div className="flex items-center gap-3 min-w-0">
-          <div
-            className={`w-10 h-10 rounded-2xl flex items-center justify-center border shrink-0 shadow-[0_10px_20px_-8px_rgba(15,23,42,0.25),inset_0_1px_0_rgba(255,255,255,0.85)] ${
-              isClaude
-                ? 'bg-gradient-to-br from-indigo-50 via-white to-indigo-100/90 border-indigo-200/90 text-indigo-800'
-                : 'bg-gradient-to-br from-teal-50 via-white to-emerald-100/90 border-teal-200/90 text-teal-800'
-            }`}
-          >
-            {isClaude ? (
-              <Brain className="w-4.5 h-4.5" aria-hidden="true" />
-            ) : (
-              <Zap className="w-4.5 h-4.5" aria-hidden="true" />
-            )}
-          </div>
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-baseline gap-2">
-              <h2 className="text-base sm:text-lg font-bold text-slate-900 tracking-tight truncate">
-                {displayTitle}
-              </h2>
-              <span className="text-[11px] font-mono text-slate-500 whitespace-nowrap">
-                {new Date(record.createdAt).toLocaleString()}
-              </span>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div
+              className={`w-10 h-10 rounded-2xl flex items-center justify-center border shrink-0 shadow-[0_10px_20px_-8px_rgba(15,23,42,0.25),inset_0_1px_0_rgba(255,255,255,0.85)] ${
+                isClaude
+                  ? 'bg-gradient-to-br from-indigo-50 via-white to-indigo-100/90 border-indigo-200/90 text-indigo-800'
+                  : 'bg-gradient-to-br from-teal-50 via-white to-emerald-100/90 border-teal-200/90 text-teal-800'
+              }`}
+            >
+              {isClaude ? (
+                <Brain className="w-4.5 h-4.5" aria-hidden="true" />
+              ) : (
+                <Sparkles className="w-4.5 h-4.5" aria-hidden="true" />
+              )}
             </div>
-            <p className="text-[11px] font-medium text-slate-600 tabular-nums leading-snug mt-0.5">
-              {costEstimateLine}
-            </p>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-baseline gap-2">
+                <h2 className="text-base sm:text-lg font-bold text-slate-900 tracking-tight truncate">
+                  {displayTitle}
+                </h2>
+                <span className="text-[11px] font-mono text-slate-500 whitespace-nowrap">
+                  {new Date(record.createdAt).toLocaleString()}
+                </span>
+              </div>
+              <p className="text-[11px] font-medium text-slate-600 tabular-nums leading-snug mt-0.5">
+                {costEstimateLine}
+              </p>
+            </div>
           </div>
-        </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          {useTripsDashboard && (
+          <div
+            role="toolbar"
+            aria-label="Itinerary actions"
+            className="inline-flex items-center gap-1.5 p-1 rounded-2xl bg-white/65 border border-slate-200/80 shadow-[inset_0_1px_0_rgba(255,255,255,0.9)] shrink-0"
+          >
+            {toolbarSlot}
+
+            {toolbarSlot && (
+              <span aria-hidden="true" className="h-5 w-px bg-slate-300/75 mx-0.5" />
+            )}
+
+            {useTripsDashboard && (
+              <button
+                type="button"
+                onClick={() => void handleSaveItinerary()}
+                disabled={savingZip}
+                aria-label={
+                  savedZip
+                    ? 'Saved itinerary ZIP'
+                    : savingZip
+                      ? 'Saving itinerary ZIP'
+                      : `Save ${isClaude ? 'Claude' : 'Gemini'} Itinerary`
+                }
+                title={
+                  savedZip
+                    ? 'Saved ZIP'
+                    : savingZip
+                      ? 'Saving…'
+                      : `Save ${isClaude ? 'Claude' : 'Gemini'} Itinerary (ZIP)`
+                }
+                className="w-9 h-9 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:opacity-60 border border-teal-800/80 text-white inline-flex items-center justify-center cursor-pointer transition-colors shrink-0"
+              >
+                {savedZip ? (
+                  <Check className="w-4 h-4" aria-hidden="true" />
+                ) : (
+                  <Save className={`w-4 h-4 ${savingZip ? 'animate-pulse' : ''}`} aria-hidden="true" />
+                )}
+              </button>
+            )}
+
             <button
               type="button"
-              onClick={() => void handleSaveItinerary()}
-              disabled={savingZip}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:opacity-60 border border-teal-800 text-xs font-semibold text-white cursor-pointer transition-colors whitespace-nowrap shrink-0"
+              onClick={() => void handleCopyPrompt()}
+              aria-label={copiedPrompt ? 'Prompt copied' : 'Copy prompt'}
+              title={copiedPrompt ? 'Copied!' : 'Copy prompt'}
+              className="w-9 h-9 rounded-xl bg-white/90 hover:bg-white border border-slate-200/90 text-slate-800 inline-flex items-center justify-center cursor-pointer transition-colors shrink-0"
             >
-              {savedZip ? (
-                <>
-                  <Check className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>Saved ZIP</span>
-                </>
+              {copiedPrompt ? (
+                <Check className="w-4 h-4 text-teal-700" aria-hidden="true" />
               ) : (
-                <>
-                  <Download className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>
-                    {savingZip
-                      ? 'Saving…'
-                      : `Save ${isClaude ? 'Claude' : 'Gemini'} Itinerary`}
-                  </span>
-                </>
+                <Copy className="w-4 h-4" aria-hidden="true" />
               )}
             </button>
-          )}
 
-          <button
-            type="button"
-            onClick={() => void handleCopyPrompt()}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/80 hover:bg-white border border-slate-200/85 text-xs font-semibold text-slate-800 cursor-pointer transition-colors whitespace-nowrap shrink-0"
-          >
-            {copiedPrompt ? (
-              <>
-                <Check className="w-3.5 h-3.5 text-teal-700" aria-hidden="true" />
-                <span>Copied</span>
-              </>
-            ) : (
-              <>
-                <Copy className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Copy prompt</span>
-              </>
+            {useTripsDashboard && hasLivePrompt && (
+              <button
+                type="button"
+                onClick={() => livePromptRef.current?.()}
+                aria-label="Open Tour Guardian Live Prompt"
+                title="Live Prompt (Tour Guardian)"
+                className="relative w-9 h-9 rounded-xl bg-slate-900 hover:bg-teal-800 border border-slate-800 text-teal-300 inline-flex items-center justify-center cursor-pointer transition-colors shrink-0"
+              >
+                <Radio className="w-4 h-4" aria-hidden="true" />
+                <span
+                  aria-hidden="true"
+                  className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-emerald-400 ring-2 ring-slate-900 animate-pulse"
+                />
+              </button>
             )}
-          </button>
+          </div>
         </div>
+
+        {toolbarSubRow}
       </div>
 
       {saveZipError && (
-        <p className="text-xs text-rose-700 bg-rose-50/90 border border-rose-200 rounded-xl px-3 py-2">
+        <p className={`text-xs text-rose-700 bg-rose-50/90 border border-rose-200 rounded-xl px-3 py-2 ${useTripsDashboard ? 'mx-4 sm:mx-5 mt-3' : ''}`}>
           {saveZipError}
         </p>
       )}
@@ -1110,6 +1156,7 @@ export const PublicResponseCard: React.FC<PublicResponseCardProps> = ({
           exportTitle={displayTitle}
           costEstimateLine={costEstimateLine}
           onRegisterExporter={handleRegisterExporter}
+          onRegisterLivePrompt={handleRegisterLivePrompt}
         />
       ) : useCommuteDashboard ? (
         <CommuteResponseDashboard record={record} />
