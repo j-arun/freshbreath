@@ -30,6 +30,7 @@ interface ThreadsArchiveSettingsCardProps {
   username: string;
   isTestMode: boolean;
   onUpdatePayload: (next: PayloadUpdater) => Promise<void>;
+  embedded?: boolean;
 }
 
 function formatBytes(bytes: number): string {
@@ -43,6 +44,7 @@ export const ThreadsArchiveSettingsCard: React.FC<ThreadsArchiveSettingsCardProp
   username,
   isTestMode,
   onUpdatePayload,
+  embedded = false,
 }) => {
   const savedConfig = payload.threadBackupConfig;
   const [folderDraft, setFolderDraft] = useState(savedConfig?.folderPath ?? '');
@@ -279,7 +281,13 @@ export const ThreadsArchiveSettingsCard: React.FC<ThreadsArchiveSettingsCardProp
   const activeFolderLabel = folderDraft.trim() || defaultFolderPath || '~/freshbreath/data/thread-exports';
 
   return (
-    <div className="glass-panel rounded-2xl p-5 sm:p-6 flex flex-col gap-4">
+    <div
+      className={
+        embedded
+          ? 'px-5 py-4 sm:px-6 flex flex-col gap-4'
+          : 'glass-panel rounded-2xl p-5 sm:p-6 flex flex-col gap-4'
+      }
+    >
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-col gap-0.5 min-w-0">
           <h2 className="text-base font-bold text-slate-900">

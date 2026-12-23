@@ -4519,7 +4519,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                                 });
                               }
                             }}
-                            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-amber-700 hover:bg-amber-800 rounded-lg cursor-pointer whitespace-nowrap"
+                            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold fb-theme-btn rounded-lg cursor-pointer whitespace-nowrap"
                           >
                             <Zap className="w-3.5 h-3.5" aria-hidden="true" />
                             <span>
@@ -4590,9 +4590,9 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                                   suggestedProvider: 'gemini',
                                 })
                               }
-                              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-amber-950 bg-amber-100/85 hover:bg-amber-200/85 border border-amber-300/80 disabled:opacity-45 rounded-lg cursor-pointer whitespace-nowrap"
+                              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[var(--fb-heading)] bg-[var(--fb-heading-band)] hover:bg-white/75 border border-[var(--fb-glass-border)] disabled:opacity-45 rounded-lg cursor-pointer whitespace-nowrap"
                             >
-                              <Zap className="w-3.5 h-3.5 text-amber-800" aria-hidden="true" />
+                              <Zap className="w-3.5 h-3.5 text-[var(--fb-heading)]" aria-hidden="true" />
                               <span>Test Escalate (Copy &amp; Paste)</span>
                             </button>
                           )}
@@ -5523,33 +5523,49 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                 })(),
               ].join('\n');
 
+              const closeSettings = () => {
+                navigateToView('challenges');
+                if (!activeChallengeId) {
+                  setCreatingNew(true);
+                  setIntakeStage('pick');
+                }
+              };
+
               return (
-              <div className="flex flex-col gap-5 max-w-3xl w-full">
-                <div className="flex items-center justify-start">
+              <div className="max-w-3xl w-full glass-panel rounded-3xl overflow-hidden flex flex-col">
+                <div className="px-5 py-4 sm:px-6 border-b border-slate-300/45 bg-[var(--fb-heading-band)] flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <h1 className="text-lg font-bold tracking-tight text-[var(--fb-heading)]">
+                      Settings
+                    </h1>
+                    <p className="text-xs text-slate-600 mt-0.5">
+                      Expand any section below to update your preferences.
+                    </p>
+                  </div>
                   <button
                     type="button"
-                    onClick={() => {
-                      navigateToView('challenges');
-                      if (!activeChallengeId) {
-                        setCreatingNew(true);
-                        setIntakeStage('pick');
-                      }
-                    }}
-                    className="text-xs font-semibold text-[var(--fb-heading)] hover:underline cursor-pointer"
+                    onClick={closeSettings}
+                    aria-label="Close Settings"
+                    title="Close Settings"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl fb-theme-btn text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0"
                   >
-                    ← Back to Workspace
+                    <X className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Close</span>
                   </button>
                 </div>
-                {/* Settings > Export & Import Threads (Portable Unlocked ZIP) — Top of Settings */}
-                <ThreadsArchiveSettingsCard
-                  payload={payload}
-                  username={username}
-                  isTestMode={isTestMode}
-                  onUpdatePayload={onUpdatePayload}
-                />
 
-                {/* Settings > Appearance & Theme (Collapsible, starts minimized) */}
-                <div className="glass-panel rounded-2xl p-5 sm:p-6 flex flex-col gap-4">
+                <div className="divide-y divide-slate-300/40">
+                  {/* 1. Export & Import Threads (Portable Unlocked ZIP) */}
+                  <ThreadsArchiveSettingsCard
+                    embedded
+                    payload={payload}
+                    username={username}
+                    isTestMode={isTestMode}
+                    onUpdatePayload={onUpdatePayload}
+                  />
+
+                  {/* 2. Appearance & Theme (Collapsible, starts minimized) */}
+                  <div className="px-5 py-4 sm:px-6 flex flex-col gap-4">
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div className="flex flex-col gap-0.5 min-w-0">
                       <h2 className="text-base font-bold text-slate-900">
@@ -5654,10 +5670,10 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                   )}
                 </div>
 
-                {/* Settings > Outbound LLM Settings (Collapsible, starts minimized) */}
+                {/* 3. Outbound LLM Settings (Collapsible, starts minimized) */}
                 <form
                   onSubmit={handleSaveSettings}
-                  className="glass-panel rounded-2xl p-5 sm:p-6 flex flex-col gap-4"
+                  className="px-5 py-4 sm:px-6 flex flex-col gap-4"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div className="flex flex-col gap-0.5 min-w-0">
@@ -5943,8 +5959,9 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                 </form>
 
 
-                {/* Settings > Versioned Prompt Templates (Stored in /prompts) */}
+                {/* 4. Versioned Prompt Templates (Stored in /prompts) */}
                 <PromptTemplatesSettingsPanel
+                  embedded
                   activePromptVersions={payload.activePromptVersions}
                   saving={savingVault}
                   onChangeVersion={async (sectionId, version) => {
@@ -5969,7 +5986,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                     });
                   }}
                 />
-
+                </div>
               </div>
               );
             })()}

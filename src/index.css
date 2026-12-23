@@ -157,6 +157,8 @@
 
   /* Map existing primary teal/slate action buttons to the active theme palette */
   [data-theme='sky-breeze'] button.bg-teal-700,
+  [data-theme='sky-breeze'] button.bg-amber-700,
+  [data-theme='sky-breeze'] button.bg-amber-800,
   [data-theme='sky-breeze'] button.bg-slate-900,
   [data-theme='sky-breeze'] button.bg-slate-800 {
     background-color: var(--fb-btn-bg) !important;
@@ -164,6 +166,8 @@
     color: #ffffff !important;
   }
   [data-theme='sky-breeze'] button.bg-teal-700:hover:not(:disabled),
+  [data-theme='sky-breeze'] button.bg-amber-700:hover:not(:disabled),
+  [data-theme='sky-breeze'] button.bg-amber-800:hover:not(:disabled),
   [data-theme='sky-breeze'] button.bg-slate-900:hover:not(:disabled),
   [data-theme='sky-breeze'] button.bg-slate-800:hover:not(:disabled) {
     background-color: var(--fb-btn-hover) !important;
@@ -181,6 +185,8 @@
 
   [data-theme='mono'] button.bg-teal-700,
   [data-theme='mono'] button.bg-teal-800,
+  [data-theme='mono'] button.bg-amber-700,
+  [data-theme='mono'] button.bg-amber-800,
   [data-theme='mono'] button.bg-slate-900,
   [data-theme='mono'] button.bg-slate-800,
   [data-theme='mono'] button.bg-indigo-700 {
@@ -190,6 +196,8 @@
   }
   [data-theme='mono'] button.bg-teal-700:hover:not(:disabled),
   [data-theme='mono'] button.bg-teal-800:hover:not(:disabled),
+  [data-theme='mono'] button.bg-amber-700:hover:not(:disabled),
+  [data-theme='mono'] button.bg-amber-800:hover:not(:disabled),
   [data-theme='mono'] button.bg-slate-900:hover:not(:disabled),
   [data-theme='mono'] button.bg-slate-800:hover:not(:disabled),
   [data-theme='mono'] button.bg-indigo-700:hover:not(:disabled) {
@@ -208,6 +216,8 @@
   }
 
   [data-theme='mist-teal'] button.bg-teal-700,
+  [data-theme='mist-teal'] button.bg-amber-700,
+  [data-theme='mist-teal'] button.bg-amber-800,
   [data-theme='mist-teal'] button.bg-slate-900,
   [data-theme='mist-teal'] button.bg-slate-800 {
     background-color: var(--fb-btn-bg) !important;
@@ -215,6 +225,8 @@
     color: #ffffff !important;
   }
   [data-theme='mist-teal'] button.bg-teal-700:hover:not(:disabled),
+  [data-theme='mist-teal'] button.bg-amber-700:hover:not(:disabled),
+  [data-theme='mist-teal'] button.bg-amber-800:hover:not(:disabled),
   [data-theme='mist-teal'] button.bg-slate-900:hover:not(:disabled),
   [data-theme='mist-teal'] button.bg-slate-800:hover:not(:disabled) {
     background-color: var(--fb-btn-hover) !important;

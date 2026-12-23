@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Lock, KeyRound, Copy, Check, RefreshCw, ShieldCheck, ArrowRight, FlaskConical } from 'lucide-react';
+import { Lock, KeyRound, Copy, Check, RefreshCw, ShieldCheck, ArrowRight } from 'lucide-react';
 import { DEFAULT_AVATAR_PRESET } from './ProfileAvatarPicker';
 import { EMPTY_INFERRED_PROFILE } from '../utils/inferredProfile';
 import { EMPTY_PROFILE_DRAFT } from '../utils/profileDefaults';
@@ -347,7 +347,7 @@ export const AuthVaultScreen: React.FC<AuthVaultScreenProps> = ({
             }}
             className={`px-3 py-1 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
               appMode === 'test'
-                ? 'bg-amber-700 text-white shadow-xs'
+                ? 'fb-theme-btn shadow-xs'
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
@@ -362,7 +362,7 @@ export const AuthVaultScreen: React.FC<AuthVaultScreenProps> = ({
             }}
             className={`px-3 py-1 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
               appMode === 'dev'
-                ? 'bg-teal-700 text-white shadow-xs'
+                ? 'fb-theme-btn shadow-xs'
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
@@ -428,8 +428,7 @@ export const AuthVaultScreen: React.FC<AuthVaultScreenProps> = ({
           {appMode === 'test' ? (
             <div className="flex flex-col gap-5">
               <div>
-                <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-800 mb-2">
-                  <FlaskConical className="w-4 h-4" aria-hidden="true" />
+                <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--fb-heading)] mb-2">
                   <span>Test Mode · No Passphrase Required</span>
                 </div>
                 <h1 className="text-xl font-bold text-slate-900 text-balance">
@@ -450,7 +449,7 @@ export const AuthVaultScreen: React.FC<AuthVaultScreenProps> = ({
                 type="button"
                 disabled={loading}
                 onClick={() => void handleEnterTestMode()}
-                className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-amber-700 hover:bg-amber-800 disabled:opacity-50 rounded-lg transition-colors cursor-pointer"
+                className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold fb-theme-btn disabled:opacity-50 rounded-lg transition-colors cursor-pointer"
               >
                 <span>{loading ? 'Opening Sandbox...' : 'Enter Test Mode'}</span>
                 <ArrowRight className="w-4 h-4" aria-hidden="true" />

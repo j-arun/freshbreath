@@ -10,7 +10,7 @@ interface GeometricFanBackdropProps {
 
 /**
  * Theme-aware liquid-glass backdrop with an always-visible, understated
- * "Fresh Breathe" watermark layer shining softly behind translucent glass panels.
+ * "Fresh Breath" watermark layer shining softly behind translucent glass panels.
  */
 export const GeometricFanBackdrop: React.FC<GeometricFanBackdropProps> = ({
   appTheme = 'sky-breeze',
@@ -82,16 +82,16 @@ export const GeometricFanBackdrop: React.FC<GeometricFanBackdropProps> = ({
         }}
       />
 
-      {/* Always-visible centered hero "Fresh Breathe" watermark */}
+      {/* Always-visible centered hero "Fresh Breath" watermark */}
       <div className="absolute inset-0 flex items-center justify-center">
         <span
           className={`font-display font-extrabold tracking-[0.22em] uppercase text-[clamp(2.5rem,9vw,8rem)] -rotate-12 whitespace-nowrap ${centerWatermarkColorClass}`}
         >
-          Fresh Breathe
+          Fresh Breath
         </span>
       </div>
 
-      {/* Subtle corner/diagonal tiled "Fresh Breathe" watermarks so it shows through every panel */}
+      {/* Subtle corner/diagonal tiled "Fresh Breath" watermarks so it shows through every panel */}
       <div className="absolute inset-0 -rotate-12 scale-125 grid grid-cols-3 grid-rows-3 place-items-center gap-12">
         {Array.from({ length: 9 }).map((_, idx) => (
           <span
@@ -100,7 +100,7 @@ export const GeometricFanBackdrop: React.FC<GeometricFanBackdropProps> = ({
               idx === 4 ? 'opacity-0' : ''
             }`}
           >
-            Fresh Breathe
+            Fresh Breath
           </span>
         ))}
       </div>

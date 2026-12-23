@@ -21,6 +21,7 @@ interface PromptTemplatesSettingsPanelProps {
   saving?: boolean;
   onChangeVersion: (sectionId: string, version: string) => Promise<void>;
   onResetVersion: (sectionId: string) => Promise<void>;
+  embedded?: boolean;
 }
 
 export const PromptTemplatesSettingsPanel: React.FC<PromptTemplatesSettingsPanelProps> = ({
@@ -28,6 +29,7 @@ export const PromptTemplatesSettingsPanel: React.FC<PromptTemplatesSettingsPanel
   saving = false,
   onChangeVersion,
   onResetVersion,
+  embedded = false,
 }) => {
   const [expandedPanel, setExpandedPanel] = useState(false);
   const [manifest, setManifest] = useState<PromptManifest | null>(null);
@@ -115,7 +117,13 @@ export const PromptTemplatesSettingsPanel: React.FC<PromptTemplatesSettingsPanel
     : 0;
 
   return (
-    <div className="glass-panel rounded-2xl p-6 flex flex-col gap-4">
+    <div
+      className={
+        embedded
+          ? 'px-5 py-4 sm:px-6 flex flex-col gap-4'
+          : 'glass-panel rounded-2xl p-6 flex flex-col gap-4'
+      }
+    >
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
           <h2 className="text-base font-bold text-slate-900">
