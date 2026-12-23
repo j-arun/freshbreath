@@ -609,6 +609,7 @@ async function startServer() {
       res.status(result.ok ? 200 : 400).json(result);
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Outbound adapter test failed.';
+      console.error(`[API /api/gateway/test-adapter] ERROR:`, err);
       res.status(400).json({ ok: false, message });
     }
   });
@@ -687,6 +688,7 @@ async function startServer() {
       res.json(result);
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Outbound gateway request failed.';
+      console.error(`[API /api/gateway/escalate] ERROR:`, err);
       const status =
         message.includes('not configured') ||
         message.includes('Invalid') ||
@@ -782,6 +784,7 @@ async function startServer() {
       });
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Background itinerary re-optimization failed.';
+      console.error(`[API /api/gateway/reanchor-trip-stay] ERROR:`, err);
       const status =
         message.includes('not configured') ||
         message.includes('Invalid') ||
@@ -1248,7 +1251,12 @@ async function startServer() {
   }
 
   app.listen(PORT, '0.0.0.0', () => {
+    const geminiLen = process.env.GEMINI_API_KEY?.trim().length ?? 0;
+    const claudeLen = process.env.ANTHROPIC_API_KEY?.trim().length ?? 0;
     console.log(`Fresh Breath server listening on port ${PORT}`);
+    console.log(
+      `[Startup] GEMINI_API_KEY: ${geminiLen > 0 ? `SET (len=${geminiLen})` : 'NOT SET'} | ANTHROPIC_API_KEY: ${claudeLen > 0 ? `SET (len=${claudeLen})` : 'NOT SET'}`,
+    );
   });
 }
 

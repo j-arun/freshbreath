@@ -123,6 +123,70 @@ function extractGeminiGroundingLinks(interaction: {
   return links;
 }
 
+function isGeminiQuotaError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err ?? '');
+  return /\b429\b|RESOURCE_EXHAUSTED|quota|rate[_\s-]*limit|exceeded/i.test(msg);
+}
+
+function formatGeminiError(err: unknown, model: string, usedSearch: boolean): string {
+  const raw = err instanceof Error ? err.message : String(err ?? 'Unknown Gemini API error.');
+  const compact = raw.replace(/\s+/g, ' ').trim().slice(0, 320);
+
+  if (/\b429\b|RESOURCE_EXHAUSTED|quota|rate[_\s-]*limit|exceeded/i.test(raw)) {
+    return (
+      `Gemini quota/rate limit reached (HTTP 429) on model "${model}"` +
+      `${usedSearch ? ' with Google Search grounding enabled' : ''}. ` +
+      `This can happen even on the first call of the day if the key is on a free/limited tier, ` +
+      `if the model has a strict quota, or if a single prompt is very large. ` +
+      `Try switching Model Name to "gemini-3.5-flash-lite" or "gemini-helium", turning off Google Search grounding in Settings, ` +
+      `or checking that GEMINI_API_KEY in Settings > Secrets (or your OS environment) is tied to a billing-enabled key. ` +
+      `Upstream detail: ${compact}`
+    );
+  }
+  if (/\b403\b|PERMISSION_DENIED|\b400\b.*API_KEY_INVALID|invalid api key/i.test(raw)) {
+    return (
+      `Gemini API key was rejected (invalid or missing permission). ` +
+      `Please verify GEMINI_API_KEY in Settings > Secrets (or your local .env / OS environment variables). ` +
+      `Upstream detail: ${compact}`
+    );
+  }
+  if (/\b404\b|NOT_FOUND/i.test(raw)) {
+    return (
+      `Gemini model "${model}" was not found for this API key/endpoint. ` +
+      `Try "gemini-helium", "gemini-3.5-flash-lite", or "gemini-4-hydrogen" in Settings. ` +
+      `Upstream detail: ${compact}`
+    );
+  }
+  return compact;
+}
+
+function logOutboundError(
+  tag: string,
+  context: Record<string, unknown>,
+  err: unknown,
+): void {
+  const errObj = err && typeof err === 'object' ? (err as Record<string, unknown>) : null;
+  console.error(`\n[${new Date().toISOString()}] [${tag}] FAILED`);
+  console.error('  Context:', JSON.stringify(context));
+  if (err instanceof Error) {
+    console.error(`  Name: ${err.name}`);
+    console.error(`  Message: ${err.message}`);
+    if (errObj?.status !== undefined) console.error(`  Status: ${String(errObj.status)}`);
+    if (errObj?.code !== undefined) console.error(`  Code: ${String(errObj.code)}`);
+    if (errObj?.errorDetails !== undefined) {
+      try {
+        console.error('  Details:', JSON.stringify(errObj.errorDetails, null, 2));
+      } catch {
+        console.error('  Details:', String(errObj.errorDetails));
+      }
+    }
+    if (err.stack) console.error(`  Stack:\n${err.stack}`);
+  } else {
+    console.error('  Raw Error:', err);
+  }
+  console.error('');
+}
+
 export class GeminiInteractionsAdapter implements OutboundProviderAdapter {
   readonly providerId = 'gemini' as const;
   readonly adapterName = 'gemini-proxy-interactions';
@@ -250,9 +314,13 @@ export class GeminiInteractionsAdapter implements OutboundProviderAdapter {
     const model = this.resolveModel(config.model);
     let targetRoute = 'Native @google/genai Server SDK';
 
+    const apiKeyLen = process.env.GEMINI_API_KEY?.trim().length ?? 0;
     try {
       const routeInfo = this.resolveProxyMode(config.endpointUrl);
       targetRoute = routeInfo.targetRoute;
+      console.log(
+        `[${new Date().toISOString()}] [Outbound:gemini] testConnection start | model=${model} | route=${targetRoute} | apiKeySet=${apiKeyLen > 0} | apiKeyLen=${apiKeyLen}`,
+      );
       const diagnosticPrompt =
         `Respond in 2 concise plain-text lines confirming connectivity:\nStatus: Connected (${model})\nSummary: Real-time reasoning adapter verified.`;
 
@@ -271,6 +339,9 @@ export class GeminiInteractionsAdapter implements OutboundProviderAdapter {
       }
 
       const latencyMs = Date.now() - started;
+      console.log(
+        `[${new Date().toISOString()}] [Outbound:gemini] testConnection OK | model=${model} | latencyMs=${latencyMs}`,
+      );
       return {
         ok: true,
         provider: this.providerId,
@@ -284,6 +355,11 @@ export class GeminiInteractionsAdapter implements OutboundProviderAdapter {
       };
     } catch (err) {
       const latencyMs = Date.now() - started;
+      logOutboundError(
+        'Outbound:gemini:testConnection',
+        { model, targetRoute, latencyMs, apiKeySet: apiKeyLen > 0, apiKeyLen },
+        err,
+      );
       return {
         ok: false,
         provider: this.providerId,
@@ -291,7 +367,7 @@ export class GeminiInteractionsAdapter implements OutboundProviderAdapter {
         model,
         targetRoute,
         latencyMs,
-        message: err instanceof Error ? err.message : "Google's Gemini adapter test failed.",
+        message: formatGeminiError(err, model, false),
         testedAt: new Date().toISOString(),
       };
     }
@@ -333,14 +409,69 @@ export class GeminiInteractionsAdapter implements OutboundProviderAdapter {
       };
     }
 
+    const apiKeyLen = process.env.GEMINI_API_KEY?.trim().length ?? 0;
+    console.log(
+      `[${new Date().toISOString()}] [Outbound:gemini] sendPrompt start | model=${model} | grounding=${useSearch} | route=${routeInfo.targetRoute} | apiKeySet=${apiKeyLen > 0} | apiKeyLen=${apiKeyLen} | promptChars=${exactPrompt.length}`,
+    );
+
     const ai = this.createClient(routeInfo.parsedUrl);
-    const interaction = await ai.interactions.create({
-      model,
-      input: exactPrompt,
-      ...(useSearch ? { tools: [{ type: 'google_search' as const }] } : {}),
-      store: false,
-    });
+    let interaction;
+    let effectiveUsedSearch = useSearch;
+    try {
+      interaction = await ai.interactions.create({
+        model,
+        input: exactPrompt,
+        ...(useSearch ? { tools: [{ type: 'google_search' as const }] } : {}),
+        store: false,
+      });
+    } catch (err) {
+      logOutboundError(
+        'Outbound:gemini:sendPrompt',
+        {
+          model,
+          useSearchGrounding: useSearch,
+          targetRoute: routeInfo.targetRoute,
+          apiKeySet: apiKeyLen > 0,
+          apiKeyLen,
+          promptChars: exactPrompt.length,
+        },
+        err,
+      );
+      if (useSearch && isGeminiQuotaError(err)) {
+        // Retry once without Google Search grounding when grounding quota is exhausted (common on free/limited keys).
+        effectiveUsedSearch = false;
+        console.warn(
+          `[${new Date().toISOString()}] [Outbound:gemini] Retrying once WITHOUT google_search grounding after 429 quota error...`,
+        );
+        try {
+          interaction = await ai.interactions.create({
+            model,
+            input: exactPrompt,
+            store: false,
+          });
+        } catch (retryErr) {
+          logOutboundError(
+            'Outbound:gemini:sendPrompt:retryNoGrounding',
+            {
+              model,
+              useSearchGrounding: false,
+              targetRoute: routeInfo.targetRoute,
+              apiKeySet: apiKeyLen > 0,
+              apiKeyLen,
+              promptChars: exactPrompt.length,
+            },
+            retryErr,
+          );
+          throw new Error(formatGeminiError(retryErr, model, false));
+        }
+      } else {
+        throw new Error(formatGeminiError(err, model, effectiveUsedSearch));
+      }
+    }
     const latencyMs = Date.now() - started;
+    console.log(
+      `[${new Date().toISOString()}] [Outbound:gemini] sendPrompt OK | model=${model} | grounding=${effectiveUsedSearch} | latencyMs=${latencyMs}`,
+    );
 
     const text = (interaction.output_text ?? '').trim();
     const groundingLinks = extractGeminiGroundingLinks(
@@ -534,6 +665,11 @@ export class AnthropicClaudeAdapter implements OutboundProviderAdapter {
       const latencyMs = Date.now() - started;
 
       if (!res.ok) {
+        logOutboundError(
+          'Outbound:claude:testConnection',
+          { model, targetRoute, status: res.status, latencyMs },
+          new Error(`HTTP ${res.status}: ${res.errorText || 'No error body'}`),
+        );
         return {
           ok: false,
           provider: this.providerId,
@@ -561,6 +697,7 @@ export class AnthropicClaudeAdapter implements OutboundProviderAdapter {
       };
     } catch (err) {
       const latencyMs = Date.now() - started;
+      logOutboundError('Outbound:claude:testConnection', { model, targetRoute, latencyMs }, err);
       return {
         ok: false,
         provider: this.providerId,
@@ -583,13 +720,26 @@ export class AnthropicClaudeAdapter implements OutboundProviderAdapter {
     const apiKey = this.resolveKey(config, url);
     const model = this.resolveModel(config);
 
+    console.log(
+      `[${new Date().toISOString()}] [Outbound:claude] sendPrompt start | model=${model} | route=${url.toString()} | apiKeySet=${Boolean(apiKey)} | promptChars=${exactPrompt.length}`,
+    );
+
     const res = await this.invokeUpstream(url, apiKey, model, exactPrompt, 4096);
     const latencyMs = Date.now() - started;
     if (!res.ok) {
-      throw new Error(
+      const err = new Error(
         `Anthropic's Claude returned HTTP ${res.status}${res.errorText ? `: ${res.errorText}` : ''}`,
       );
+      logOutboundError(
+        'Outbound:claude:sendPrompt',
+        { model, targetRoute: url.toString(), status: res.status, latencyMs, promptChars: exactPrompt.length },
+        err,
+      );
+      throw err;
     }
+    console.log(
+      `[${new Date().toISOString()}] [Outbound:claude] sendPrompt OK | model=${model} | latencyMs=${latencyMs}`,
+    );
 
     const hasUsage = typeof res.inputTokens === 'number' && typeof res.outputTokens === 'number';
     const inputTokens = hasUsage ? res.inputTokens! : estimateTokenCount(exactPrompt);

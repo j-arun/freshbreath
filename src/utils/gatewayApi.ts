@@ -377,7 +377,22 @@ export async function testOutboundAdapter(
   });
   const data = (await res.json()) as Partial<AdapterTestResult> & { error?: string };
   if (!res.ok && !data.message) {
+    console.error('[Gateway testOutboundAdapter] FAILED', {
+      provider: params.provider,
+      model: params.config.model,
+      status: res.status,
+      data,
+    });
     throw new Error(data.error || `Failed to test ${params.provider} adapter.`);
+  }
+  if (!data.ok) {
+    console.error('[Gateway testOutboundAdapter] Adapter returned NOT OK', {
+      provider: params.provider,
+      model: data.model ?? params.config.model,
+      status: res.status,
+      message: data.message ?? data.error,
+      targetRoute: data.targetRoute,
+    });
   }
   return {
     ok: Boolean(data.ok),
@@ -453,6 +468,14 @@ export async function escalateToSuperiorThought(
     needsTotpSetup?: boolean;
   };
   if (!res.ok) {
+    console.error('[Gateway escalateToSuperiorThought] FAILED', {
+      provider: params.provider,
+      model: params.providerConfig.model,
+      useSearchGrounding: params.providerConfig.useSearchGrounding,
+      status: res.status,
+      error: data.error,
+      promptChars: params.exactPrompt.length,
+    });
     throw new SensitiveUnlockError(
       data.error || 'Outbound gateway escalation failed.',
       data.needsTotpSetup,
@@ -540,6 +563,12 @@ export async function reanchorTripStayBackground(
     tokensEstimated?: boolean;
   };
   if (!res.ok) {
+    console.error('[Gateway reanchorTripStayBackground] FAILED', {
+      provider: params.provider,
+      model: params.providerConfig.model,
+      status: res.status,
+      error: data.error,
+    });
     throw new Error(data.error || 'Could not rebuild itinerary for the selected stay.');
   }
   return {
