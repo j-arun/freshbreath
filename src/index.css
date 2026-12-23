@@ -7,10 +7,65 @@
 }
 
 @layer base {
+  :root,
+  [data-theme='sky-breeze'] {
+    --fb-text: #0b2545;
+    --fb-heading: #0c4a8a;
+    --fb-heading-band: rgba(186, 230, 253, 0.36);
+    --fb-btn-bg: #0f3d75;
+    --fb-btn-hover: #0a2b54;
+    --fb-btn-border: #0a2b54;
+    --fb-btn-text: #ffffff;
+    --fb-accent: #0369a1;
+    --fb-accent-soft: rgba(224, 242, 254, 0.55);
+    --fb-glass-bg: linear-gradient(145deg, rgba(240, 249, 255, 0.42) 0%, rgba(236, 253, 245, 0.28) 55%, rgba(224, 242, 254, 0.34) 100%);
+    --fb-glass-sub-bg: linear-gradient(160deg, rgba(240, 249, 255, 0.36) 0%, rgba(255, 255, 255, 0.22) 100%);
+    --fb-glass-header-bg: linear-gradient(180deg, rgba(224, 242, 254, 0.52) 0%, rgba(240, 249, 255, 0.30) 100%);
+    --fb-glass-modal-bg: linear-gradient(155deg, rgba(240, 249, 255, 0.88) 0%, rgba(236, 253, 245, 0.78) 100%);
+    --fb-glass-border: rgba(186, 230, 253, 0.85);
+    --fb-input-bg: rgba(255, 255, 255, 0.52);
+  }
+
+  [data-theme='mono'] {
+    --fb-text: #0a0a0a;
+    --fb-heading: #000000;
+    --fb-heading-band: rgba(244, 244, 245, 0.55);
+    --fb-btn-bg: #0a0a0a;
+    --fb-btn-hover: #262626;
+    --fb-btn-border: #0a0a0a;
+    --fb-btn-text: #ffffff;
+    --fb-accent: #171717;
+    --fb-accent-soft: rgba(229, 229, 229, 0.55);
+    --fb-glass-bg: linear-gradient(145deg, rgba(255, 255, 255, 0.44) 0%, rgba(250, 250, 250, 0.26) 55%, rgba(244, 244, 245, 0.34) 100%);
+    --fb-glass-sub-bg: linear-gradient(160deg, rgba(255, 255, 255, 0.36) 0%, rgba(244, 244, 245, 0.20) 100%);
+    --fb-glass-header-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.52) 0%, rgba(250, 250, 250, 0.28) 100%);
+    --fb-glass-modal-bg: linear-gradient(155deg, rgba(255, 255, 255, 0.90) 0%, rgba(244, 244, 245, 0.80) 100%);
+    --fb-glass-border: rgba(15, 23, 42, 0.14);
+    --fb-input-bg: rgba(255, 255, 255, 0.62);
+  }
+
+  [data-theme='mist-teal'] {
+    --fb-text: #0f2f38;
+    --fb-heading: #0f4c5c;
+    --fb-heading-band: rgba(204, 251, 241, 0.36);
+    --fb-btn-bg: #0f766e;
+    --fb-btn-hover: #115e59;
+    --fb-btn-border: #115e59;
+    --fb-btn-text: #ffffff;
+    --fb-accent: #0f766e;
+    --fb-accent-soft: rgba(204, 251, 241, 0.55);
+    --fb-glass-bg: linear-gradient(145deg, rgba(240, 253, 250, 0.42) 0%, rgba(255, 255, 255, 0.26) 55%, rgba(224, 242, 254, 0.32) 100%);
+    --fb-glass-sub-bg: linear-gradient(160deg, rgba(240, 253, 250, 0.34) 0%, rgba(255, 255, 255, 0.20) 100%);
+    --fb-glass-header-bg: linear-gradient(180deg, rgba(240, 253, 250, 0.52) 0%, rgba(255, 255, 255, 0.28) 100%);
+    --fb-glass-modal-bg: linear-gradient(155deg, rgba(240, 253, 250, 0.88) 0%, rgba(224, 242, 254, 0.78) 100%);
+    --fb-glass-border: rgba(153, 246, 228, 0.72);
+    --fb-input-bg: rgba(255, 255, 255, 0.52);
+  }
+
   body {
     font-family: var(--font-sans);
-    background-color: #FFFFFF;
-    color: #0F172A;
+    background-color: #eef7fd;
+    color: var(--fb-text);
   }
 
   h1, h2, h3, h4 {
@@ -20,53 +75,56 @@
 
 @layer components {
   .glass-header {
-    background: linear-gradient(180deg, rgba(255, 255, 255, 0.72) 0%, rgba(255, 255, 255, 0.48) 100%);
-    @apply backdrop-blur-2xl backdrop-saturate-[1.35] border-b border-white/85;
+    background: var(--fb-glass-header-bg);
+    @apply backdrop-blur-2xl backdrop-saturate-[1.35] border-b;
+    border-bottom-color: var(--fb-glass-border);
     box-shadow:
       0 1px 0 rgba(15, 23, 42, 0.05),
       0 10px 30px -16px rgba(15, 23, 42, 0.10),
-      inset 0 1px 0 rgba(255, 255, 255, 0.96);
+      inset 0 1px 0 rgba(255, 255, 255, 0.85);
   }
 
   .glass-panel {
-    background: linear-gradient(145deg, rgba(255, 255, 255, 0.66) 0%, rgba(255, 255, 255, 0.36) 55%, rgba(248, 250, 252, 0.48) 100%);
-    @apply backdrop-blur-2xl backdrop-saturate-[1.35] border border-white/90;
+    background: var(--fb-glass-bg);
+    @apply backdrop-blur-xl backdrop-saturate-[1.35] border;
+    border-color: var(--fb-glass-border);
     box-shadow:
       0 0 0 1px rgba(15, 23, 42, 0.055),
-      0 20px 48px -22px rgba(15, 23, 42, 0.14),
-      0 4px 14px -4px rgba(15, 23, 42, 0.045),
-      inset 0 1.5px 0 rgba(255, 255, 255, 0.98),
-      inset 1px 0 0 rgba(255, 255, 255, 0.75),
+      0 18px 44px -22px rgba(15, 23, 42, 0.14),
+      0 4px 12px -4px rgba(15, 23, 42, 0.04),
+      inset 0 1.5px 0 rgba(255, 255, 255, 0.86),
+      inset 1px 0 0 rgba(255, 255, 255, 0.55),
       inset 0 -1px 0 rgba(15, 23, 42, 0.03);
   }
 
   .glass-subpanel {
-    background: linear-gradient(160deg, rgba(255, 255, 255, 0.54) 0%, rgba(255, 255, 255, 0.28) 100%);
-    @apply backdrop-blur-xl backdrop-saturate-[1.25] border border-white/85;
+    background: var(--fb-glass-sub-bg);
+    @apply backdrop-blur-lg backdrop-saturate-[1.25] border;
+    border-color: var(--fb-glass-border);
     box-shadow:
-      0 0 0 1px rgba(15, 23, 42, 0.05),
-      0 8px 22px -14px rgba(15, 23, 42, 0.10),
-      inset 0 1px 0 rgba(255, 255, 255, 0.95);
+      0 0 0 1px rgba(15, 23, 42, 0.045),
+      0 8px 20px -14px rgba(15, 23, 42, 0.09),
+      inset 0 1px 0 rgba(255, 255, 255, 0.82);
   }
 
   .glass-input {
-    background: linear-gradient(180deg, rgba(255, 255, 255, 0.62) 0%, rgba(255, 255, 255, 0.78) 100%);
-    @apply backdrop-blur-lg border border-white/90 text-slate-900 placeholder:text-slate-400 transition-all focus:bg-white/92 focus:border-slate-400/75 focus:outline-none;
+    background: var(--fb-input-bg);
+    @apply backdrop-blur-md border border-white/85 text-slate-900 placeholder:text-slate-500 transition-all focus:bg-white/80 focus:border-slate-400/75 focus:outline-none;
     box-shadow:
       0 0 0 1px rgba(15, 23, 42, 0.07),
       inset 0 1.5px 3px rgba(15, 23, 42, 0.04),
-      inset 0 -1px 0 rgba(255, 255, 255, 0.9);
+      inset 0 -1px 0 rgba(255, 255, 255, 0.85);
   }
 
   .glass-modal {
-    background: linear-gradient(155deg, rgba(255, 255, 255, 0.86) 0%, rgba(255, 255, 255, 0.68) 100%);
-    @apply backdrop-blur-3xl backdrop-saturate-[1.4] border border-white/95;
+    background: var(--fb-glass-modal-bg);
+    @apply backdrop-blur-3xl backdrop-saturate-[1.4] border border-white/90;
     box-shadow:
-      0 0 0 1px rgba(15, 23, 42, 0.07),
-      0 32px 80px -22px rgba(15, 23, 42, 0.22),
+      0 0 0 1px rgba(15, 23, 42, 0.08),
+      0 32px 80px -22px rgba(15, 23, 42, 0.24),
       0 8px 24px -6px rgba(15, 23, 42, 0.06),
-      inset 0 1.5px 0 rgba(255, 255, 255, 1),
-      inset 1px 0 0 rgba(255, 255, 255, 0.8);
+      inset 0 1.5px 0 rgba(255, 255, 255, 0.95),
+      inset 1px 0 0 rgba(255, 255, 255, 0.72);
   }
 
   .glass-overlay {
@@ -76,6 +134,100 @@
   .glass-code {
     @apply bg-slate-900/88 backdrop-blur-md border border-white/15;
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  }
+
+  /* Theme-aware headings & primary action buttons across the whole app */
+  [data-theme] .fb-theme-heading {
+    color: var(--fb-heading);
+  }
+
+  [data-theme] .fb-theme-heading-band {
+    background-color: var(--fb-heading-band);
+  }
+
+  [data-theme] .fb-theme-btn {
+    background-color: var(--fb-btn-bg);
+    border-color: var(--fb-btn-border);
+    color: var(--fb-btn-text);
+  }
+
+  [data-theme] .fb-theme-btn:hover:not(:disabled) {
+    background-color: var(--fb-btn-hover);
+  }
+
+  /* Map existing primary teal/slate action buttons to the active theme palette */
+  [data-theme='sky-breeze'] button.bg-teal-700,
+  [data-theme='sky-breeze'] button.bg-slate-900,
+  [data-theme='sky-breeze'] button.bg-slate-800 {
+    background-color: var(--fb-btn-bg) !important;
+    border-color: var(--fb-btn-border) !important;
+    color: #ffffff !important;
+  }
+  [data-theme='sky-breeze'] button.bg-teal-700:hover:not(:disabled),
+  [data-theme='sky-breeze'] button.bg-slate-900:hover:not(:disabled),
+  [data-theme='sky-breeze'] button.bg-slate-800:hover:not(:disabled) {
+    background-color: var(--fb-btn-hover) !important;
+  }
+  [data-theme='sky-breeze'] h1,
+  [data-theme='sky-breeze'] h2,
+  [data-theme='sky-breeze'] h3 {
+    color: var(--fb-heading);
+  }
+  [data-theme='sky-breeze'] [role='tab'][aria-selected='true'] {
+    border-bottom-color: var(--fb-btn-bg) !important;
+    color: var(--fb-heading) !important;
+    background-color: var(--fb-heading-band) !important;
+  }
+
+  [data-theme='mono'] button.bg-teal-700,
+  [data-theme='mono'] button.bg-teal-800,
+  [data-theme='mono'] button.bg-slate-900,
+  [data-theme='mono'] button.bg-slate-800,
+  [data-theme='mono'] button.bg-indigo-700 {
+    background-color: #0a0a0a !important;
+    border-color: #0a0a0a !important;
+    color: #ffffff !important;
+  }
+  [data-theme='mono'] button.bg-teal-700:hover:not(:disabled),
+  [data-theme='mono'] button.bg-teal-800:hover:not(:disabled),
+  [data-theme='mono'] button.bg-slate-900:hover:not(:disabled),
+  [data-theme='mono'] button.bg-slate-800:hover:not(:disabled),
+  [data-theme='mono'] button.bg-indigo-700:hover:not(:disabled) {
+    background-color: #262626 !important;
+  }
+  [data-theme='mono'] h1,
+  [data-theme='mono'] h2,
+  [data-theme='mono'] h3,
+  [data-theme='mono'] h4 {
+    color: #000000 !important;
+  }
+  [data-theme='mono'] [role='tab'][aria-selected='true'] {
+    border-bottom-color: #0a0a0a !important;
+    color: #000000 !important;
+    background-color: rgba(244, 244, 245, 0.72) !important;
+  }
+
+  [data-theme='mist-teal'] button.bg-teal-700,
+  [data-theme='mist-teal'] button.bg-slate-900,
+  [data-theme='mist-teal'] button.bg-slate-800 {
+    background-color: var(--fb-btn-bg) !important;
+    border-color: var(--fb-btn-border) !important;
+    color: #ffffff !important;
+  }
+  [data-theme='mist-teal'] button.bg-teal-700:hover:not(:disabled),
+  [data-theme='mist-teal'] button.bg-slate-900:hover:not(:disabled),
+  [data-theme='mist-teal'] button.bg-slate-800:hover:not(:disabled) {
+    background-color: var(--fb-btn-hover) !important;
+  }
+  [data-theme='mist-teal'] h1,
+  [data-theme='mist-teal'] h2,
+  [data-theme='mist-teal'] h3 {
+    color: var(--fb-heading);
+  }
+  [data-theme='mist-teal'] [role='tab'][aria-selected='true'] {
+    border-bottom-color: var(--fb-btn-bg) !important;
+    color: var(--fb-heading) !important;
+    background-color: var(--fb-heading-band) !important;
   }
 
   .gsi-material-button {
@@ -316,13 +468,13 @@
   }
 
   [data-app-mode='test'] .glass-header {
-    background-color: rgba(255, 255, 255, 0.85);
-    border-bottom-color: rgba(226, 232, 240, 0.9);
+    background: var(--fb-glass-header-bg);
+    border-bottom-color: var(--fb-glass-border);
   }
 
   [data-app-mode='test'] .glass-panel {
-    background-color: rgba(255, 255, 255, 0.82);
-    border-color: rgba(226, 232, 240, 0.9);
+    background: var(--fb-glass-bg);
+    border-color: var(--fb-glass-border);
   }
 }
 

@@ -33,6 +33,7 @@ export type PayloadUpdater =
   | ((prev: EncryptedVaultPayload) => EncryptedVaultPayload);
 
 export type AppRunMode = 'dev' | 'test';
+export type AppThemeId = 'sky-breeze' | 'mono' | 'mist-teal';
 
 export interface LocalBackgroundImage {
   filename: string;
@@ -55,8 +56,19 @@ export interface BackgroundPref {
 }
 
 const APP_MODE_STORAGE_KEY = 'fresh_breath_app_mode_v1';
+const APP_THEME_STORAGE_KEY = 'fresh_breath_theme_v1';
 const BG_PREF_STORAGE_KEY = 'fresh_breath_bg_pref_v1';
 export const TEST_SANDBOX_STORAGE_KEY = 'fresh_breath_test_sandbox_v1';
+
+function readInitialAppTheme(): AppThemeId {
+  try {
+    const raw = localStorage.getItem(APP_THEME_STORAGE_KEY);
+    if (raw === 'sky-breeze' || raw === 'mono' || raw === 'mist-teal') return raw;
+    return 'sky-breeze';
+  } catch {
+    return 'sky-breeze';
+  }
+}
 
 function readInitialAppMode(): AppRunMode {
   try {
@@ -87,6 +99,7 @@ function readInitialBackgroundPref(): BackgroundPref {
 
 export default function App() {
   const [appMode, setAppMode] = useState<AppRunMode>(readInitialAppMode);
+  const [appTheme, setAppTheme] = useState<AppThemeId>(readInitialAppTheme);
   const [backgroundPref, setBackgroundPref] = useState<BackgroundPref>(readInitialBackgroundPref);
   const [localBackgrounds, setLocalBackgrounds] = useState<LocalBackgroundsState>({
     checked: false,
@@ -108,6 +121,15 @@ export default function App() {
     setAppMode(nextMode);
     try {
       localStorage.setItem(APP_MODE_STORAGE_KEY, nextMode);
+    } catch {
+      // Ignore storage access issues
+    }
+  };
+
+  const handleChangeAppTheme = (nextTheme: AppThemeId) => {
+    setAppTheme(nextTheme);
+    try {
+      localStorage.setItem(APP_THEME_STORAGE_KEY, nextTheme);
     } catch {
       // Ignore storage access issues
     }
@@ -285,9 +307,10 @@ export default function App() {
   };
 
   return (
-    <div data-app-mode={appMode} className="relative min-h-screen flex flex-col">
+    <div data-app-mode={appMode} data-theme={appTheme} className="relative min-h-screen flex flex-col">
       <GeometricFanBackdrop
         appMode={appMode}
+        appTheme={appTheme}
         customImageUrl={activeBgImage?.url ?? null}
         customImageOpacity={backgroundPref.opacity}
       />
@@ -337,6 +360,8 @@ export default function App() {
             masterKey={session.masterKey}
             totpEnabled={session.totpEnabled}
             appMode={appMode}
+            appTheme={appTheme}
+            onChangeAppTheme={handleChangeAppTheme}
             payload={session.payload}
             vaultBlob={session.vaultBlob}
             savingVault={savingVault}

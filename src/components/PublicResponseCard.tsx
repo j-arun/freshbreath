@@ -2,7 +2,6 @@ import React, { useCallback, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   BookOpen,
-  Brain,
   Check,
   Clock,
   CloudSun,
@@ -16,7 +15,6 @@ import {
   Save,
   ShieldAlert,
   ShieldCheck,
-  Sparkles,
   Tag,
   Utensils,
   Wallet,
@@ -1015,33 +1013,18 @@ export const PublicResponseCard: React.FC<PublicResponseCardProps> = ({
         }`}
       >
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
-            <div
-              className={`w-10 h-10 rounded-2xl flex items-center justify-center border shrink-0 shadow-[0_10px_20px_-8px_rgba(15,23,42,0.25),inset_0_1px_0_rgba(255,255,255,0.85)] ${
-                isClaude
-                  ? 'bg-gradient-to-br from-indigo-50 via-white to-indigo-100/90 border-indigo-200/90 text-indigo-800'
-                  : 'bg-gradient-to-br from-teal-50 via-white to-emerald-100/90 border-teal-200/90 text-teal-800'
-              }`}
-            >
-              {isClaude ? (
-                <Brain className="w-4.5 h-4.5" aria-hidden="true" />
-              ) : (
-                <Sparkles className="w-4.5 h-4.5" aria-hidden="true" />
-              )}
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-baseline gap-2">
+              <h2 className="text-base sm:text-lg font-bold text-slate-900 tracking-tight truncate">
+                {displayTitle}
+              </h2>
+              <span className="text-[11px] font-mono text-slate-500 whitespace-nowrap">
+                {new Date(record.createdAt).toLocaleString()}
+              </span>
             </div>
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-baseline gap-2">
-                <h2 className="text-base sm:text-lg font-bold text-slate-900 tracking-tight truncate">
-                  {displayTitle}
-                </h2>
-                <span className="text-[11px] font-mono text-slate-500 whitespace-nowrap">
-                  {new Date(record.createdAt).toLocaleString()}
-                </span>
-              </div>
-              <p className="text-[11px] font-medium text-slate-600 tabular-nums leading-snug mt-0.5">
-                {costEstimateLine}
-              </p>
-            </div>
+            <p className="text-[11px] font-medium text-slate-600 tabular-nums leading-snug mt-0.5">
+              {costEstimateLine}
+            </p>
           </div>
 
           <div
@@ -1177,9 +1160,6 @@ export const PublicResponseCard: React.FC<PublicResponseCardProps> = ({
               className="rounded-2xl bg-gradient-to-br from-teal-50/95 via-white/95 to-indigo-50/75 border border-teal-200/75 border-b-2 border-b-teal-700/20 p-4 sm:p-5 shadow-[0_18px_36px_-20px_rgba(15,118,110,0.34),0_4px_12px_-4px_rgba(15,23,42,0.08),inset_0_1px_0_rgba(255,255,255,0.98)]"
             >
               <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-teal-900">
-                <span className="w-5 h-5 rounded-md bg-gradient-to-br from-teal-600 to-emerald-600 text-white flex items-center justify-center shadow-[0_4px_10px_-3px_rgba(15,118,110,0.5)]">
-                  <Sparkles className="w-3 h-3" aria-hidden="true" />
-                </span>
                 <span>At a Glance</span>
               </div>
               {parsed.takeaway && (

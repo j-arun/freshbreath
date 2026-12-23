@@ -4,7 +4,6 @@ import {
   ChevronDown,
   ChevronUp,
   Copy,
-  FileText,
   History,
   RotateCcw,
 } from 'lucide-react';
@@ -30,7 +29,7 @@ export const PromptTemplatesSettingsPanel: React.FC<PromptTemplatesSettingsPanel
   onChangeVersion,
   onResetVersion,
 }) => {
-  const [expandedPanel, setExpandedPanel] = useState(true);
+  const [expandedPanel, setExpandedPanel] = useState(false);
   const [manifest, setManifest] = useState<PromptManifest | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -118,32 +117,27 @@ export const PromptTemplatesSettingsPanel: React.FC<PromptTemplatesSettingsPanel
   return (
     <div className="glass-panel rounded-2xl p-6 flex flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-start gap-2.5 min-w-0">
-          <div className="w-8 h-8 rounded-xl bg-white/75 border border-white/90 flex items-center justify-center text-teal-800 shrink-0">
-            <FileText className="w-4 h-4" aria-hidden="true" />
-          </div>
-          <div className="min-w-0">
-            <h2 className="text-base font-bold text-slate-900">
-              Prompt Templates &amp; Versions
-            </h2>
-            <p className="text-xs text-slate-600 mt-0.5">
-              Stored in codebase folder{' '}
-              <code className="font-mono bg-white/75 px-1.5 py-0.5 rounded text-slate-900">
-                prompts/
-              </code>{' '}
-              {manifest ? `· ${manifest.sections.length} sections` : ''}
-              {overriddenCount > 0 ? ` · ${overriddenCount} rolled back` : ''}
-            </p>
-          </div>
+        <div className="min-w-0">
+          <h2 className="text-base font-bold text-slate-900">
+            Prompt Templates &amp; Versions
+          </h2>
+          <p className="text-xs text-slate-600 mt-0.5">
+            Stored in codebase folder{' '}
+            <code className="font-mono bg-white/65 px-1.5 py-0.5 rounded text-slate-900">
+              prompts/
+            </code>{' '}
+            {manifest ? `· ${manifest.sections.length} sections` : ''}
+            {overriddenCount > 0 ? ` · ${overriddenCount} rolled back` : ''}
+          </p>
         </div>
 
         <button
           type="button"
           onClick={() => setExpandedPanel((prev) => !prev)}
           aria-expanded={expandedPanel}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl glass-subpanel hover:bg-white/90 text-xs font-semibold text-slate-800 cursor-pointer"
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl glass-subpanel hover:bg-white/80 text-xs font-semibold text-slate-800 cursor-pointer whitespace-nowrap"
         >
-          <span>{expandedPanel ? 'Hide' : 'Manage'}</span>
+          <span>{expandedPanel ? 'Shrink' : 'Expand'}</span>
           {expandedPanel ? (
             <ChevronUp className="w-3.5 h-3.5" aria-hidden="true" />
           ) : (

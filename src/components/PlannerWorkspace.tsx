@@ -10,6 +10,7 @@ import {
   CheckSquare,
   ChevronDown,
   ChevronRight,
+  ChevronUp,
   Clock,
   Compass,
   Copy,
@@ -51,6 +52,7 @@ import {
 } from 'lucide-react';
 import type {
   AppRunMode,
+  AppThemeId,
   PayloadUpdater,
 } from '../App';
 import { PROFILE_QUESTIONS, PROFILE_SECTIONS } from '../data/profileQuestions';
@@ -68,11 +70,6 @@ import {
 import { QuickAnswerCard } from './QuickAnswerCard';
 import { PromptTemplatesSettingsPanel } from './PromptTemplatesSettingsPanel';
 import { ThreadsArchiveSettingsCard } from './ThreadsArchiveSettingsCard';
-import {
-  AvatarBadge,
-  DEFAULT_AVATAR_PRESET,
-  ProfileAvatarPicker,
-} from './ProfileAvatarPicker';
 import { TRIPS_BLUEPRINT_REDRAW_SUFFIX } from '../data/lifeProjectBuilders';
 import {
   buildZeroPiiExploreRefreshPrompt,
@@ -174,6 +171,8 @@ interface PlannerWorkspaceProps {
   masterKey: CryptoKey;
   totpEnabled: boolean;
   appMode: AppRunMode;
+  appTheme: AppThemeId;
+  onChangeAppTheme: (theme: AppThemeId) => void;
   payload: EncryptedVaultPayload;
   vaultBlob: WrappedVaultBlob;
   savingVault: boolean;
@@ -217,6 +216,8 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
   masterKey,
   totpEnabled,
   appMode,
+  appTheme,
+  onChangeAppTheme,
   payload,
   vaultBlob,
   savingVault,
@@ -404,6 +405,8 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
     localLlm: true,
     outbound: true,
   });
+  const [themeSettingsOpen, setThemeSettingsOpen] = useState(false);
+  const [outboundSettingsOpen, setOutboundSettingsOpen] = useState(false);
   const [showLocalLlmInfo, setShowLocalLlmInfo] = useState(false);
   const [outboundInfoOpen, setOutboundInfoOpen] = useState<
     Partial<Record<OutboundProviderId, boolean>>
@@ -2390,23 +2393,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
       : [];
 
   return (
-    <div className="min-h-screen flex flex-col text-[#0F172A]">
-      {/* Top-Left Small Round Profile Icon */}
-      <button
-        type="button"
-        onClick={() => navigateToView('settings')}
-        aria-label={`${username} profile icon — open Settings`}
-        title={username}
-        className="fixed top-4 left-4 z-30 rounded-full p-0.5 bg-white/55 hover:bg-white/90 border border-white/75 backdrop-blur-md shadow-sm transition-all cursor-pointer"
-      >
-        <AvatarBadge
-          avatarPreset={payload.avatarPreset}
-          avatarDataUrl={payload.avatarDataUrl}
-          username={username}
-          size="sm"
-        />
-      </button>
-
+    <div className="min-h-screen flex flex-col text-[var(--fb-text)]">
       {/* Embedded Top-Right Corner Icons (no flat menu bar) */}
       <div className="fixed top-4 right-4 z-30 flex items-center gap-1.5">
         <button
@@ -5548,7 +5535,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                         setIntakeStage('pick');
                       }
                     }}
-                    className="text-xs font-semibold text-teal-800 hover:underline cursor-pointer"
+                    className="text-xs font-semibold text-[var(--fb-heading)] hover:underline cursor-pointer"
                   >
                     ← Back to Workspace
                   </button>
@@ -5561,44 +5548,143 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                   onUpdatePayload={onUpdatePayload}
                 />
 
-                {/* Settings > Profile Icon (small round icon on left side) */}
-                <div className="glass-panel rounded-2xl p-5 flex flex-col gap-4">
-                  <div className="flex flex-col gap-0.5">
-                    <h2 className="text-base font-bold text-slate-900">
-                      Profile Icon
-                    </h2>
-                    <p className="text-xs text-slate-600">
-                      <span className="font-mono font-semibold text-slate-800">{username}</span> · choose the small round icon shown on the left side of the app.
-                    </p>
+                {/* Settings > Appearance & Theme (Collapsible, starts minimized) */}
+                <div className="glass-panel rounded-2xl p-5 sm:p-6 flex flex-col gap-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex flex-col gap-0.5 min-w-0">
+                      <h2 className="text-base font-bold text-slate-900">
+                        Appearance &amp; Theme
+                      </h2>
+                      <p className="text-xs text-slate-600">
+                        Active:{' '}
+                        <span className="font-semibold text-[var(--fb-heading)]">
+                          {appTheme === 'mono'
+                            ? 'White & Black'
+                            : appTheme === 'mist-teal'
+                              ? 'Soft Ocean Glass'
+                              : 'Sky Green & Dark Blue'}
+                        </span>
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setThemeSettingsOpen((prev) => !prev)}
+                      aria-expanded={themeSettingsOpen}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl glass-subpanel hover:bg-white/80 text-xs font-semibold text-slate-800 cursor-pointer whitespace-nowrap"
+                    >
+                      <span>{themeSettingsOpen ? 'Shrink' : 'Expand'}</span>
+                      {themeSettingsOpen ? (
+                        <ChevronUp className="w-3.5 h-3.5" aria-hidden="true" />
+                      ) : (
+                        <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
+                      )}
+                    </button>
                   </div>
 
-                  <ProfileAvatarPicker
-                    avatarPreset={payload.avatarPreset || DEFAULT_AVATAR_PRESET}
-                    avatarDataUrl={payload.avatarDataUrl}
-                    username={username}
-                    onChange={({ avatarPreset, avatarDataUrl }) => {
-                      void onUpdatePayload((prev) => ({
-                        ...prev,
-                        avatarPreset: avatarPreset || DEFAULT_AVATAR_PRESET,
-                        avatarDataUrl,
-                        updatedAt: new Date().toISOString(),
-                      }));
-                    }}
-                  />
-
+                  {themeSettingsOpen && (
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      {(
+                        [
+                          {
+                            id: 'sky-breeze' as AppThemeId,
+                            name: 'Sky Green & Dark Blue',
+                            desc: 'Light green & blue glass, sky-blue headings, dark blue buttons.',
+                            bgSwatch: 'linear-gradient(135deg, #dcfce7 0%, #e0f2fe 55%, #bae6fd 100%)',
+                            headingSwatch: '#bae6fd',
+                            btnSwatch: '#0f3d75',
+                          },
+                          {
+                            id: 'mono' as AppThemeId,
+                            name: 'White & Black',
+                            desc: 'Clean white glass background, crisp black text & black buttons.',
+                            bgSwatch: 'linear-gradient(135deg, #ffffff 0%, #f4f4f5 100%)',
+                            headingSwatch: '#e4e4e7',
+                            btnSwatch: '#0a0a0a',
+                          },
+                          {
+                            id: 'mist-teal' as AppThemeId,
+                            name: 'Soft Ocean Glass',
+                            desc: 'Pale seafoam & cyan glass, deep teal headings & buttons.',
+                            bgSwatch: 'linear-gradient(135deg, #ccfbf1 0%, #e0f2fe 100%)',
+                            headingSwatch: '#99f6e4',
+                            btnSwatch: '#0f766e',
+                          },
+                        ] as const
+                      ).map((themeOpt) => {
+                        const selected = appTheme === themeOpt.id;
+                        return (
+                          <button
+                            key={themeOpt.id}
+                            type="button"
+                            onClick={() => onChangeAppTheme(themeOpt.id)}
+                            aria-pressed={selected}
+                            className={`text-left rounded-2xl p-3.5 border transition-all cursor-pointer flex flex-col gap-2.5 ${
+                              selected
+                                ? 'bg-white/75 border-2 border-[var(--fb-btn-bg)] shadow-sm'
+                                : 'glass-subpanel border-white/80 hover:bg-white/60'
+                            }`}
+                          >
+                            <div
+                              className="h-12 w-full rounded-xl border border-black/10 p-2 flex flex-col justify-between"
+                              style={{ background: themeOpt.bgSwatch }}
+                            >
+                              <div
+                                className="h-2.5 w-2/3 rounded-sm"
+                                style={{ backgroundColor: themeOpt.headingSwatch }}
+                              />
+                              <div className="flex justify-end">
+                                <div
+                                  className="h-3.5 w-11 rounded-md"
+                                  style={{ backgroundColor: themeOpt.btnSwatch }}
+                                />
+                              </div>
+                            </div>
+                            <div className="flex flex-col gap-0.5">
+                              <span className="text-xs font-bold text-slate-900">
+                                {themeOpt.name}
+                              </span>
+                              <span className="text-[11px] text-slate-600 leading-snug">
+                                {themeOpt.desc}
+                              </span>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
 
-                {/* Settings > Outbound LLM Settings (Separate Section) */}
+                {/* Settings > Outbound LLM Settings (Collapsible, starts minimized) */}
                 <form
                   onSubmit={handleSaveSettings}
-                  className="glass-panel rounded-2xl p-6 flex flex-col gap-4"
+                  className="glass-panel rounded-2xl p-5 sm:p-6 flex flex-col gap-4"
                 >
-                  <div className="flex items-center justify-between gap-3">
-                    <h2 className="text-base font-bold text-slate-900">
-                      Outbound LLM Settings
-                    </h2>
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex flex-col gap-0.5 min-w-0">
+                      <h2 className="text-base font-bold text-slate-900">
+                        Outbound LLM Settings
+                      </h2>
+                      <p className="text-xs text-slate-600">
+                        {OUTBOUND_PROVIDER_ORDER.filter((id) => outboundDraft[id].enabled).length} of {OUTBOUND_PROVIDER_ORDER.length} providers enabled
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setOutboundSettingsOpen((prev) => !prev)}
+                      aria-expanded={outboundSettingsOpen}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl glass-subpanel hover:bg-white/80 text-xs font-semibold text-slate-800 cursor-pointer whitespace-nowrap"
+                    >
+                      <span>{outboundSettingsOpen ? 'Shrink' : 'Expand'}</span>
+                      {outboundSettingsOpen ? (
+                        <ChevronUp className="w-3.5 h-3.5" aria-hidden="true" />
+                      ) : (
+                        <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
+                      )}
+                    </button>
                   </div>
 
+                  {outboundSettingsOpen && (
+                    <>
                   <div className="flex flex-col gap-3">
                     {OUTBOUND_PROVIDER_ORDER.map((providerId) => {
                       const meta = OUTBOUND_PROVIDER_CATALOG[providerId];
@@ -5612,8 +5698,6 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                           ? 'border-teal-300/80 bg-teal-50/65 text-teal-950'
                           : 'border-indigo-300/80 bg-indigo-50/65 text-indigo-950';
 
-                      const ProviderIcon = providerId === 'gemini' ? Zap : Brain;
-
                       return (
                         <div
                           key={providerId}
@@ -5621,9 +5705,8 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                         >
                           <div className="flex flex-wrap items-center justify-between gap-3">
                             <div className="flex flex-wrap items-center gap-2 min-w-0">
-                              <span className="inline-flex items-center gap-1.5 text-sm font-bold text-slate-900">
-                                <ProviderIcon className="w-4 h-4 text-teal-800 shrink-0" aria-hidden="true" />
-                                <span>{meta.name}</span>
+                              <span className="text-sm font-bold text-slate-900">
+                                {meta.name}
                               </span>
                               <span
                                 className={`text-[11px] font-mono font-semibold px-2 py-0.5 rounded-md border ${categoryAccent}`}
@@ -5855,6 +5938,8 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                       <span>{savingVault ? 'Encrypting & Saving...' : 'Save Outbound Settings'}</span>
                     </button>
                   </div>
+                    </>
+                  )}
                 </form>
 
 
