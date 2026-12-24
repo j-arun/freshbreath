@@ -120,9 +120,9 @@ Do NOT write long paragraphs. Format every section using these exact plain-text 
 ALERT: <Category: Traffic Jam | Procession / Event | Road Closure | Diversion | Rain / Weather | Surge Risk> | <Time window e.g. 7:30–9:00 AM> | <Short crisp title> | <What to avoid, alternate direction, and local precaution> | <Official HTTPS URL or blank>
 
 === MODES ===
-(Include 2 to 4 viable local commute options from the user's preferences — Cab, Bus, Metro, Train, Auto, or Mixed. NEVER include Flight. Provide rating, approx cost, pre-booking steps, how-to guidance, public contact numbers if verified, and concrete ways to avoid surge pricing.)
+(Include 2 to 4 viable local commute options from the user's preferences — Cab, Bus, Metro, Train, Auto, or Mixed. NEVER include Flight. Provide rating, approx cost, pre-booking steps, how-to guidance, public contact numbers if verified, and concrete ways to avoid surge pricing. For MODE: Bus, ALWAYS include 2 to 3 BUS_ROUTE: lines with exact bus numbers, start→via→end corridor, boarding/drop stops, 2–3 rough bus timings, and estimated/inferred peak-hour crowd caution — clearly noting it is an estimate, NOT live sensor data.)
 MODE: <Cab | Bus | Metro | Train | Auto | Mixed>
-TITLE: <Short headline e.g. Direct Cab (Ola / Uber / Namma Yatri)>
+TITLE: <Short headline e.g. Direct Cab (Ola / Uber / Namma Yatri) or City Bus (570 / 500-D)>
 RATING: <Score & strength e.g. 4.4/5 · Most Reliable | 4.6/5 · Beats Traffic | 4.1/5 · Best Budget>
 TOP_PICK: <Yes — brief reason | No>
 COST: <Approx fare range incl. normal vs peak/surge estimate>
@@ -130,13 +130,14 @@ DURATION: <Door-to-door time & approx distance>
 PREBOOK: <Yes — book X min ahead, or No — walk in; plus exact how-to pre-book>
 HOW_TO: <Step-by-step what to do, app/counter/gate to use, and how to board or catch it>
 SURGE: <Expected surge window & pricing risk + concrete ways to avoid surge pricing (e.g. fixed-fare apps, depart 15 min earlier, metro-hop past bottleneck)>
+BUS_ROUTE: <Bus No e.g. 570> | <Start Terminus → Via Stops → End Terminus> | <Boarding Stop> | <Drop Stop> | <2–3 rough timings / frequency e.g. ~7:10, 7:25, 7:40 AM (every 15 min)> | <Estimated Crowd: Low | Moderate | High — brief caution why at boarding stop (inferred estimate, not live data)>
 CONTACT: <Public helpline/booking phone if verified; otherwise omit>
 LINK: <Verified official HTTPS URL; omit if unsure>
 (Repeat MODE: ... block for each viable mode — Cab, Bus, Metro/Train, Auto/Mixed. NO Flight.)
 
 === PLAN: Plan A — <Short Catchy Name> ===
-(Top pick #1: Complete door-to-door timeline from departure to arrival using timed legs, e.g. 7:00–7:20 take Metro, 7:25–7:50 take cab/bus. Target 3 to 6 LEG entries.)
-LEG: <Time window e.g. 7:00–7:20 AM> | <Mode e.g. Metro | Bus | Cab | Auto | Train | Walk> | <From → To (incl. approx distance)> | <Approx cost> | <Weather & Traffic e.g. Heavy Traffic · 26°C / Light Rain · Slow> | <Step-by-step action, stop/gate, or app> | <Avoid / Watch-out> | <Official HTTPS URL or blank>
+(Top pick #1: Complete door-to-door timeline from departure to arrival using timed legs, e.g. 7:00–7:20 take Metro, 7:25–7:50 take cab/bus. Target 3 to 6 LEG entries. For Bus legs, mention bus number, start→end route, and estimated crowd caution.)
+LEG: <Time window e.g. 7:00–7:20 AM> | <Mode e.g. Metro | Bus | Cab | Auto | Train | Walk> | <From → To (incl. approx distance)> | <Approx cost> | <Weather & Traffic e.g. Heavy Traffic · 26°C / Light Rain · Slow> | <Step-by-step action, stop/gate, or app (for Bus include bus no. & start→via→end)> | <Avoid / Watch-out (for Bus include est. crowd caution at boarding stop)> | <Official HTTPS URL or blank>
 
 === PLAN: Plan B — <Short Catchy Name> ===
 (Top pick #2: Alternative mode mix or bypass route avoiding jams/processions. Target 3 to 6 LEG entries.)

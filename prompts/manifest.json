@@ -82,8 +82,8 @@
       "id": "commute",
       "label": "Personal Commute",
       "category": "Daily Travel",
-      "defaultVersion": "v1",
-      "latestVersion": "v1",
+      "defaultVersion": "v2",
+      "latestVersion": "v2",
       "versions": [
         {
           "version": "v1",
@@ -91,6 +91,13 @@
           "createdAt": "2026-12-10",
           "changelog": "Includes traffic/procession Alerts, local mode tabs (no flights), surge avoidance, timed Plan A/B/C legs, and Contacts & Links.",
           "file": "commute/v1.md"
+        },
+        {
+          "version": "v2",
+          "name": "Bus Route Corridors & Boarding Crowd Estimates",
+          "createdAt": "2026-12-23",
+          "changelog": "Adds BUS_ROUTE lines with exact bus numbers, start-to-end route corridors, boarding/drop stops, 2–3 rough bus timings, and inferred peak-hour crowd caution (not live sensor data).",
+          "file": "commute/v2.md"
         }
       ]
     },

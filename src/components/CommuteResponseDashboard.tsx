@@ -31,6 +31,7 @@ import {
   Sunset,
   TrainFront,
   TrendingDown,
+  Users,
   Wallet,
   X,
 } from 'lucide-react';
@@ -51,6 +52,18 @@ export interface CommuteAlertItem {
 
 export type CommuteOptionModeKey = 'cab' | 'bus' | 'metro' | 'train' | 'auto' | 'mixed';
 
+export type CrowdLevel = 'low' | 'moderate' | 'high' | 'unknown';
+
+export interface CommuteBusRoute {
+  busNumber: string;
+  stops: string[];
+  boardStop: string;
+  dropStop: string;
+  timings: string;
+  crowdLevel: CrowdLevel;
+  crowdNote: string;
+}
+
 export interface CommuteModeOption {
   modeKey: CommuteOptionModeKey;
   modeLabel: string;
@@ -63,6 +76,7 @@ export interface CommuteModeOption {
   prebook: string;
   howTo: string;
   surge: string;
+  busRoutes?: CommuteBusRoute[];
   contact?: {
     raw: string;
     telHref: string;
@@ -220,6 +234,137 @@ function extractUrlsAndCountBlocked(
   return blocked;
 }
 
+function detectCrowdLevel(raw: string): CrowdLevel {
+  const lower = raw.toLowerCase();
+  if (!lower.trim()) return 'unknown';
+  if (
+    lower.includes('high') ||
+    lower.includes('heavy') ||
+    lower.includes('very crowded') ||
+    lower.includes('packed') ||
+    lower.includes('crush') ||
+    lower.includes('full') ||
+    lower.includes('crowded')
+  ) {
+    if (lower.includes('less crowded') || lower.includes('not crowded') || lower.includes('lightly crowded')) {
+      return 'low';
+    }
+    return 'high';
+  }
+  if (
+    lower.includes('moderate') ||
+    lower.includes('medium') ||
+    lower.includes('busy') ||
+    lower.includes('partial') ||
+    lower.includes('standing')
+  ) {
+    return 'moderate';
+  }
+  if (
+    lower.includes('low') ||
+    lower.includes('light') ||
+    lower.includes('less') ||
+    lower.includes('quiet') ||
+    lower.includes('empty') ||
+    lower.includes('seat')
+  ) {
+    return 'low';
+  }
+  return 'unknown';
+}
+
+function getCrowdBadgeMeta(level: CrowdLevel): {
+  label: string;
+  pillClass: string;
+  pinClass: string;
+  noteClass: string;
+} {
+  if (level === 'high') {
+    return {
+      label: 'High Crowd · Est.',
+      pillClass: 'bg-rose-100 text-rose-900 border-rose-300',
+      pinClass: 'bg-rose-600 text-white border-rose-700 shadow-sm',
+      noteClass: 'bg-rose-50/90 border-rose-200/90 text-rose-950',
+    };
+  }
+  if (level === 'moderate') {
+    return {
+      label: 'Moderate Crowd · Est.',
+      pillClass: 'bg-amber-100 text-amber-900 border-amber-300',
+      pinClass: 'bg-amber-500 text-white border-amber-600 shadow-sm',
+      noteClass: 'bg-amber-50/90 border-amber-200/90 text-amber-950',
+    };
+  }
+  if (level === 'low') {
+    return {
+      label: 'Less Crowded · Est.',
+      pillClass: 'bg-emerald-100 text-emerald-900 border-emerald-300',
+      pinClass: 'bg-emerald-600 text-white border-emerald-700 shadow-sm',
+      noteClass: 'bg-emerald-50/90 border-emerald-200/90 text-emerald-950',
+    };
+  }
+  return {
+    label: 'Crowd Est.',
+    pillClass: 'bg-slate-100 text-slate-800 border-slate-300',
+    pinClass: 'bg-slate-800 text-white border-slate-900 shadow-sm',
+    noteClass: 'bg-slate-50/90 border-slate-200/90 text-slate-800',
+  };
+}
+
+function parseBusRouteLine(raw: string): CommuteBusRoute | null {
+  const parts = splitPipeFields(raw);
+  if (parts.length < 2) return null;
+  const [busRaw, corridorRaw, boardStop = '', dropStop = '', timings = '', crowdRaw = ''] = parts;
+  const busNumber = busRaw
+    .replace(/^(?:bus|route|no\.?)\s*[:#-]?\s*/i, '')
+    .trim();
+  if (!busNumber && !corridorRaw) return null;
+
+  const stops = corridorRaw
+    .split(/\s*(?:→|->|–>|⇒|>)\s*/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  const crowdNote = crowdRaw
+    .replace(/^(?:estimated\s*crowd|crowd\s*estimate|est\.?\s*crowd|crowd)\s*[:—–-]\s*/i, '')
+    .trim();
+
+  return {
+    busNumber: busNumber || 'Bus',
+    stops: stops.length > 0 ? stops : [corridorRaw].filter(Boolean),
+    boardStop: boardStop.replace(/^(?:board(?:\s*at)?|boarding)\s*[:—–-]\s*/i, '').trim(),
+    dropStop: dropStop.replace(/^(?:drop(?:\s*at)?|alight(?:\s*at)?)\s*[:—–-]\s*/i, '').trim(),
+    timings: timings.replace(/^(?:timings?|rough\s*timings?|frequency)\s*[:—–-]\s*/i, '').trim(),
+    crowdLevel: detectCrowdLevel(crowdRaw),
+    crowdNote: crowdNote || crowdRaw.trim(),
+  };
+}
+
+function matchesStopName(stop: string, target: string): boolean {
+  if (!target) return false;
+  const s = stop.toLowerCase().replace(/[^a-z0-9\s]/g, '').trim();
+  const t = target.toLowerCase().replace(/[^a-z0-9\s]/g, '').trim();
+  if (!s || !t) return false;
+  return s === t || s.includes(t) || t.includes(s);
+}
+
+function detectLegBusBadge(leg: CommuteTimelineLeg): {
+  busNumber?: string;
+  crowdLevel: CrowdLevel;
+} | null {
+  if (leg.modeKey !== 'bus') return null;
+  const combined = `${leg.route} ${leg.action} ${leg.condition} ${leg.watchOut}`;
+  const busMatch = combined.match(
+    /\b(?:bus|route|bmtc|ksrtc|mtc|dtcb|tsrtc|tgsrtc|pmpml)\s*(?:no\.?|#|:|-)?\s*([A-Z]{0,4}\d{1,4}(?:-[A-Z0-9]{1,3}|[A-Z]{0,2})?)\b/i,
+  );
+  const crowdLevel = detectCrowdLevel(`${leg.condition} ${leg.watchOut} ${leg.action}`);
+  if (!busMatch && crowdLevel === 'unknown') return null;
+  return {
+    busNumber: busMatch?.[1]?.toUpperCase(),
+    crowdLevel,
+  };
+}
+
 function parseModeBlock(block: string): {
   option: CommuteModeOption | null;
   blocked: number;
@@ -227,6 +372,7 @@ function parseModeBlock(block: string): {
   rawPhone?: { label: string; raw: string; telHref: string; waHref: string | null };
 } {
   const fields: Record<string, string> = {};
+  const busRouteLines: string[] = [];
   const lines = block.split('\n');
   let lastKey = '';
 
@@ -237,8 +383,20 @@ function parseModeBlock(block: string): {
     const m = cleaned.match(/^([A-Z_ ]{3,22}):\s*(.*)$/);
     if (m) {
       const key = m[1].trim().toUpperCase().replace(/\s+/g, '_');
-      fields[key] = m[2].trim();
-      lastKey = key;
+      if (key === 'BUS_ROUTE' || key === 'BUS_ROUTES') {
+        const val = m[2].trim();
+        if (val) busRouteLines.push(val);
+        lastKey = key;
+      } else {
+        fields[key] = m[2].trim();
+        lastKey = key;
+      }
+    } else if (lastKey === 'BUS_ROUTE' || lastKey === 'BUS_ROUTES') {
+      if (busRouteLines.length > 0 && line.includes('|')) {
+        busRouteLines.push(line);
+      } else if (busRouteLines.length > 0) {
+        busRouteLines[busRouteLines.length - 1] = `${busRouteLines[busRouteLines.length - 1]} ${line}`;
+      }
     } else if (lastKey && fields[lastKey]) {
       fields[lastKey] = `${fields[lastKey]} ${line}`;
     } else if (lastKey) {
@@ -304,6 +462,10 @@ function parseModeBlock(block: string): {
     return { option: null, blocked };
   }
 
+  const busRoutes = busRouteLines
+    .map(parseBusRouteLine)
+    .filter((r): r is CommuteBusRoute => r !== null);
+
   return {
     option: {
       modeKey: normalized.key as CommuteOptionModeKey,
@@ -317,6 +479,7 @@ function parseModeBlock(block: string): {
       prebook,
       howTo,
       surge,
+      busRoutes: busRoutes.length > 0 ? busRoutes : undefined,
       contact,
       link,
     },
@@ -939,6 +1102,29 @@ export const CommuteResponseDashboard: React.FC<CommuteResponseDashboardProps> =
 
           {/* Route headline + Cost & Weather/Traffic */}
           <div>
+            {(() => {
+              const busBadge = detectLegBusBadge(leg);
+              if (!busBadge) return null;
+              const crowdMeta = getCrowdBadgeMeta(busBadge.crowdLevel);
+              return (
+                <div className="flex flex-wrap items-center gap-1.5 mb-1.5">
+                  {busBadge.busNumber && (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-slate-900 text-amber-300 text-[10.5px] font-extrabold font-mono tracking-tight shadow-xs">
+                      <Bus className="w-3 h-3 shrink-0" aria-hidden="true" />
+                      <span>BUS {busBadge.busNumber}</span>
+                    </span>
+                  )}
+                  {busBadge.crowdLevel !== 'unknown' && (
+                    <span
+                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[10px] font-bold ${crowdMeta.pillClass}`}
+                    >
+                      <Users className="w-2.5 h-2.5 shrink-0" aria-hidden="true" />
+                      <span>{crowdMeta.label}</span>
+                    </span>
+                  )}
+                </div>
+              );
+            })()}
             <h4 className={`text-[15px] font-extrabold leading-snug ${primaryInk}`}>
               {leg.route}
             </h4>
@@ -1183,6 +1369,120 @@ export const CommuteResponseDashboard: React.FC<CommuteResponseDashboardProps> =
                 </div>
               </div>
             </div>
+
+            {/* Highlighted Bus Routes & Estimated Boarding Crowd (only when Bus mode provides routes) */}
+            {activeMode.busRoutes && activeMode.busRoutes.length > 0 && (
+              <div className="rounded-2xl bg-gradient-to-br from-amber-50/90 via-white/95 to-teal-50/70 border border-amber-200/85 p-4 flex flex-col gap-3 shadow-[0_10px_24px_-16px_rgba(180,83,9,0.28),inset_0_1px_0_rgba(255,255,255,0.95)]">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="inline-flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider text-slate-900">
+                    <span className="w-5 h-5 rounded-md bg-slate-900 text-amber-300 flex items-center justify-center">
+                      <Bus className="w-3 h-3" aria-hidden="true" />
+                    </span>
+                    <span>Bus Routes &amp; Boarding Crowd</span>
+                  </div>
+                  <span className="text-[10.5px] font-medium text-slate-500">
+                    Estimated from typical peak patterns · not live sensor data
+                  </span>
+                </div>
+
+                <div className="flex flex-col gap-3">
+                  {activeMode.busRoutes.map((route, rIdx) => {
+                    const crowdMeta = getCrowdBadgeMeta(route.crowdLevel);
+                    return (
+                      <div
+                        key={`${route.busNumber}-${rIdx}`}
+                        className="rounded-2xl bg-white/92 border border-slate-200/85 p-3.5 flex flex-col gap-2.5 shadow-xs"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-slate-900 text-amber-300 text-xs font-extrabold font-mono tracking-tight">
+                              <Bus className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                              <span>BUS {route.busNumber}</span>
+                            </span>
+                            {route.timings && (
+                              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-slate-100 border border-slate-200/80 text-[11px] font-semibold text-slate-800 font-mono">
+                                <Clock className="w-3 h-3 text-slate-500 shrink-0" aria-hidden="true" />
+                                <span>{route.timings}</span>
+                              </span>
+                            )}
+                          </div>
+                          <span
+                            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full border text-[11px] font-bold ${crowdMeta.pillClass}`}
+                          >
+                            <Users className="w-3 h-3 shrink-0" aria-hidden="true" />
+                            <span>{crowdMeta.label}</span>
+                          </span>
+                        </div>
+
+                        {/* Visual Route Strip: Start → Intermediate Stops → Board Highlight → Drop → End */}
+                        {route.stops.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                            {route.stops.map((stop, sIdx) => {
+                              const isFirst = sIdx === 0;
+                              const isLast = sIdx === route.stops.length - 1;
+                              const isBoard = matchesStopName(stop, route.boardStop);
+                              const isDrop = !isBoard && matchesStopName(stop, route.dropStop);
+
+                              return (
+                                <React.Fragment key={`${stop}-${sIdx}`}>
+                                  <span
+                                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-xl border text-[11px] font-semibold ${
+                                      isBoard
+                                        ? crowdMeta.pinClass
+                                        : isDrop
+                                          ? 'bg-teal-700 text-white border-teal-800 shadow-xs'
+                                          : isFirst || isLast
+                                            ? 'bg-slate-100 text-slate-900 border-slate-300 font-bold'
+                                            : 'bg-white text-slate-700 border-slate-200'
+                                    }`}
+                                  >
+                                    {isBoard && (
+                                      <span className="text-[9.5px] uppercase tracking-wider font-extrabold opacity-90">
+                                        Board:
+                                      </span>
+                                    )}
+                                    {isDrop && (
+                                      <span className="text-[9.5px] uppercase tracking-wider font-extrabold opacity-90">
+                                        Drop:
+                                      </span>
+                                    )}
+                                    {!isBoard && !isDrop && isFirst && (
+                                      <span className="text-[9.5px] uppercase tracking-wider text-slate-500 font-bold">
+                                        Start:
+                                      </span>
+                                    )}
+                                    {!isBoard && !isDrop && isLast && (
+                                      <span className="text-[9.5px] uppercase tracking-wider text-slate-500 font-bold">
+                                        End:
+                                      </span>
+                                    )}
+                                    <span>{stop}</span>
+                                  </span>
+                                  {sIdx < route.stops.length - 1 && (
+                                    <span className="text-slate-400 text-xs font-bold" aria-hidden="true">
+                                      →
+                                    </span>
+                                  )}
+                                </React.Fragment>
+                              );
+                            })}
+                          </div>
+                        )}
+
+                        {route.crowdNote && (
+                          <div
+                            className={`rounded-xl border px-3 py-2 flex items-start gap-2 text-[11.5px] font-medium leading-snug ${crowdMeta.noteClass}`}
+                          >
+                            <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" aria-hidden="true" />
+                            <span>{route.crowdNote}</span>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             {/* How-To & Surge Avoidance Grid */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -1626,6 +1926,27 @@ export const CommuteResponseDashboard: React.FC<CommuteResponseDashboardProps> =
                                   </div>
                                 </div>
                                 <div className="flex-1 rounded-xl bg-slate-50/90 border border-slate-200/80 p-3 flex flex-col gap-1.5">
+                                  {(() => {
+                                    const busBadge = detectLegBusBadge(leg);
+                                    if (!busBadge) return null;
+                                    const crowdMeta = getCrowdBadgeMeta(busBadge.crowdLevel);
+                                    return (
+                                      <div className="flex flex-wrap items-center gap-1">
+                                        {busBadge.busNumber && (
+                                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-slate-900 text-amber-300 text-[9.5px] font-extrabold font-mono">
+                                            <span>BUS {busBadge.busNumber}</span>
+                                          </span>
+                                        )}
+                                        {busBadge.crowdLevel !== 'unknown' && (
+                                          <span
+                                            className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full border text-[9.5px] font-bold ${crowdMeta.pillClass}`}
+                                          >
+                                            <span>{crowdMeta.label}</span>
+                                          </span>
+                                        )}
+                                      </div>
+                                    );
+                                  })()}
                                   <div className="text-xs font-bold text-slate-900 leading-snug">
                                     {leg.route}
                                   </div>
