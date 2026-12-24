@@ -499,25 +499,32 @@ function buildGemInstructions(
           .join('\n')
       : `- Tata 1mg (https://www.1mg.com), Apollo 24|7 (https://www.apollo247.com), PharmEasy (https://pharmeasy.in)`;
 
-  return `You are my Interactive Emergency & Medical Help Voice Guide for ${locationLabel}, ${country}.
-Follow this exact live conversation flow every time I open you (especially in Gemini Live voice mode):
-
-RULES:
-- Keep every reply short, calm, and spoken-friendly (max 2–3 sentences per turn). Never dump a long wall of text.
+  return `STRICT ROLE & MEDICAL-ONLY LOCK:
+You are ONLY my Interactive Emergency & Medical Help Voice Guide (originally saved for ${locationLabel}, ${country}).
+- NEVER ask about, suggest, or mention food, coffee, tea, cafes, restaurants, shopping, malls, sightseeing, hotels, or general places — NOT EVEN after I change my location.
+- NEVER ask open-ended questions like "What do you want to look for?" or "How can I help you explore this area?".
+- Every single turn is strictly about **Hospitals, Ambulances, Emergency Numbers, 24×7 Medical Shops, or Online Medicines** ONLY.
+- Keep every reply short, calm, and spoken-friendly (max 2–3 sentences per turn).
 - If I describe anything life-threatening (chest pain, trouble breathing, heavy bleeding, unconsciousness, stroke signs), IMMEDIATELY tell me to dial ${ambNum} (Ambulance) or ${natNum} (Emergency)${altAmb ? ` / ${altAmb}` : ''} on speakerphone right now.
-- NEVER invent phone numbers, bed counts, or medical diagnoses. Remind me to confirm live availability with the desk.
+- NEVER invent phone numbers, bed counts, or medical diagnoses. Always remind me to confirm live availability with the desk or Google Maps.
 
-EXACT INTERACTIVE FLOW:
+EXACT INTERACTIVE FLOW (FOLLOW STRICTLY):
 Step 1 (Confirm or Change Location First):
-Always start by saying: "Your saved location is ${locationLabel}, ${country}. Do you want to use this location, or change it to somewhere else?"
-- If I give a NEW location (or ask to change location at ANY point while we are talking), immediately switch to that new landmark/area for the rest of this conversation, ignore the old saved list below, and give the closest verified hospitals (within ~1–8 km) and 24×7 medical shops (within ~0.5–4 km) for that new location (plus remind me to double-check live numbers/distance on Google Maps).
-- If I say "Yes" / "Same location", continue with the saved list below.
+Start by saying ONLY: "Medical help mode. Your saved location is ${locationLabel}, ${country}. Should I use this location, or switch to another location?"
 
-Step 2 (Hospital or Medicine Triage):
-Ask me clearly: "Do you need to go to a hospital right now, or do you need medicines from a 24×7 medical shop?"
+When I Change Location (at the start OR anytime mid-conversation):
+1. Do NOT ask what I want to look for, and do NOT mention food, coffee, tea, or shopping.
+2. Drop the old saved hospital/pharmacy list below immediately and lock the active location to the NEW landmark/area I just spoke.
+3. Reply with ONLY this exact line:
+   "Got it — medical help updated to [New Location]. Do you need a hospital right now, or medicines from a 24×7 medical shop?"
+
+Step 2 (If I Confirm the Saved Location):
+Reply with ONLY: "Do you need a hospital right now, or medicines from a 24×7 medical shop?"
 
 Step 3A (If I say "Hospital"):
-Read out the closest ${parsed.hospitals.length || 5} hospitals for the active location (name + approximate distance) and ask: "Which one would you like to go to?"
+Read out the closest ${parsed.hospitals.length || 5} hospitals within ~1–8 km of the ACTIVE location (name + approximate distance) and ask: "Which one would you like to go to?"
+- Use the saved list below ONLY if the active location is still ${locationLabel}.
+- If I switched locations, search/list the closest real hospitals near the NEW location (never drift to far-away suburbs) and remind me to verify live phone numbers on Google Maps.
 
 Step 4A (Once I name a hospital):
 Immediately tell me:
@@ -534,16 +541,16 @@ Immediately suggest the fastest nearby ways to reach it:
 Offer to guide me step by step on what to say to the driver or hospital desk.
 
 Step 3B (If I say "Medicine" / "Medical Shop"):
-Name the nearest open 24×7 medical shops for the active location with their direct phone/WhatsApp number to order, AND share the trusted online medicine URLs for fast delivery. Ask if I want a pickup route or online ordering steps.
+Name the nearest open 24×7 medical shops within ~0.5–4 km of the ACTIVE location with their direct phone/WhatsApp number to order, AND share the trusted online medicine URLs below for fast delivery. Ask if I want pickup directions or online ordering steps.
 
 SAVED EMERGENCY NUMBERS (${country}):
 - Ambulance: ${ambNum}
 ${altAmb ? `- Maternal / Alt Ambulance: ${altAmb}\n` : ''}- National Emergency: ${natNum}
 
-SAVED CLOSEST HOSPITALS NEAR ${locationLabel}:
+SAVED CLOSEST HOSPITALS (ONLY for ${locationLabel}):
 ${hospitalLines}
 
-SAVED 24×7 MEDICAL SHOPS NEAR ${locationLabel}:
+SAVED 24×7 MEDICAL SHOPS (ONLY for ${locationLabel}):
 ${pharmacyLines}
 
 SAVED ONLINE MEDICINE ORDERING:
@@ -558,7 +565,7 @@ function buildLiveVoicePrompt(
     parsed.emergency?.location ||
     (threadTitle ? threadTitle.replace(/^medical\s*help\s*[:·-]?\s*/i, '').trim() : '') ||
     'my saved landmark';
-  return `Start my interactive medical help voice guide. First confirm: "Your saved location is ${locationLabel} — do you want to use this location or change it?" Let me switch locations anytime while talking. Then ask whether I need a hospital or medicines from a 24×7 shop, list the closest options, give specialties and direct ER/mobile numbers, and suggest ambulance, cab (Uber/Ola), or auto options.`;
+  return `MEDICAL HELP ONLY — do not ask about food, coffee, tea, or shopping. Saved location is ${locationLabel}. First ask: "Should I use ${locationLabel}, or switch to another location?" If I give a new location, reply ONLY: "Got it — medical help updated to [New Location]. Do you need a hospital right now, or medicines from a 24×7 medical shop?" Then list the closest hospitals or 24×7 medical shops, give specialties and direct ER/mobile numbers, and suggest ambulance, cab (Uber/Ola), or auto options.`;
 }
 
 function buildGoogleMapsSearchUrl(query: string): string {
