@@ -30,6 +30,7 @@ import {
 } from './TripsResponseDashboard';
 import { CommuteResponseDashboard } from './CommuteResponseDashboard';
 import { BuyerChoiceDashboard } from './BuyerChoiceDashboard';
+import { MedicalHelpDashboard } from './MedicalHelpDashboard';
 import {
   estimateRunCostInr,
   estimateTokensFromText,
@@ -630,7 +631,7 @@ function getScenarioBriefTitle(
     case 'gifts':
       return `${providerName}'s Gift Picks`;
     case 'medicines':
-      return `${providerName}'s Pharmacy Check`;
+      return `${providerName}'s Medical Help`;
     case 'grocery':
       return `${providerName}'s Grocery Plan`;
     case 'diet':
@@ -759,7 +760,10 @@ export function looksLikeTripsDashboard(
       /^\s*(?:[-*•]\s+)?STOP:\s+/im.test(normalized));
   return (
     (templateId === 'trips' && hasTripsMarkers) ||
-    (templateId !== 'commute' && templateId !== 'shopping' && looksLikeTripsBlueprint)
+    (templateId !== 'commute' &&
+      templateId !== 'shopping' &&
+      templateId !== 'medicines' &&
+      looksLikeTripsBlueprint)
   );
 }
 
@@ -889,16 +893,39 @@ export const PublicResponseCard: React.FC<PublicResponseCardProps> = ({
         /\b(?:ONLINE_WEIGHT|OFFLINE_WEIGHT)\s*:/i.test(normalizedMarkerText)),
     [normalizedMarkerText],
   );
+  const hasMedicalHelpMarkers = useMemo(
+    () =>
+      /^===\s*(?:EMERGENCY|HOSPITALS|PHARMACIES|ONLINE_PHARMACY)\b/im.test(
+        normalizedMarkerText,
+      ),
+    [normalizedMarkerText],
+  );
   const useTripsDashboard =
     (templateId === 'trips' && hasTripsMarkers) ||
-    (templateId !== 'commute' && templateId !== 'shopping' && looksLikeTripsBlueprint);
+    (templateId !== 'commute' &&
+      templateId !== 'shopping' &&
+      templateId !== 'medicines' &&
+      looksLikeTripsBlueprint);
   const useCommuteDashboard =
     (templateId === 'commute' && hasCommuteMarkers) ||
-    (!useTripsDashboard && templateId !== 'shopping' && looksLikeCommuteBlueprint);
+    (!useTripsDashboard &&
+      templateId !== 'shopping' &&
+      templateId !== 'medicines' &&
+      looksLikeCommuteBlueprint);
   const useBuyerChoiceDashboard =
     (templateId === 'shopping' && hasBuyerChoiceMarkers) ||
     (!useTripsDashboard && !useCommuteDashboard && !templateId && looksLikeBuyerChoice);
-  const useDashboard = useTripsDashboard || useCommuteDashboard || useBuyerChoiceDashboard;
+  const useMedicalHelpDashboard =
+    (templateId === 'medicines' && hasMedicalHelpMarkers) ||
+    (!useTripsDashboard &&
+      !useCommuteDashboard &&
+      !useBuyerChoiceDashboard &&
+      /^===\s*(?:HOSPITALS|ONLINE_PHARMACY)\b/im.test(normalizedMarkerText));
+  const useDashboard =
+    useTripsDashboard ||
+    useCommuteDashboard ||
+    useBuyerChoiceDashboard ||
+    useMedicalHelpDashboard;
 
   const parsed = useMemo(() => parseQuickReadResponse(record.responseText), [record.responseText]);
   const providerName = formatProviderDisplayName(record.provider);
@@ -919,6 +946,9 @@ export const PublicResponseCard: React.FC<PublicResponseCardProps> = ({
   const formattedShoppingItem = threadTitle
     ? threadTitle.replace(/^buyer'?s?\s*choice\s*[:·-]?\s*/i, '').trim()
     : '';
+  const formattedMedicalLocation = threadTitle
+    ? threadTitle.replace(/^medical\s*help\s*[:·-]?\s*/i, '').trim()
+    : '';
   const displayTitle = useTripsDashboard
     ? formattedTripRoute
       ? `Real-Time Intelligence Trip Plan: ${formattedTripRoute}`
@@ -931,9 +961,13 @@ export const PublicResponseCard: React.FC<PublicResponseCardProps> = ({
         ? formattedShoppingItem
           ? `Real-Time Buyer's Choice: ${formattedShoppingItem}`
           : "Real-Time Buyer's Choice"
-        : threadTitle
-          ? `${briefTitle}: ${threadTitle}`
-          : briefTitle;
+        : useMedicalHelpDashboard
+          ? formattedMedicalLocation
+            ? `Real-Time Medical Help: ${formattedMedicalLocation}`
+            : 'Real-Time Medical Help'
+          : threadTitle
+            ? `${briefTitle}: ${threadTitle}`
+            : briefTitle;
 
   const activePromptText = promptText?.trim() || record.responseText;
 
@@ -948,7 +982,13 @@ export const PublicResponseCard: React.FC<PublicResponseCardProps> = ({
       modelId: 'gemini-3.5-flash-lite',
       provider: 'gemini',
       useSearchGrounding: false,
-      templateId: useTripsDashboard ? 'trips' : useCommuteDashboard ? 'commute' : templateId,
+      templateId: useTripsDashboard
+        ? 'trips'
+        : useCommuteDashboard
+          ? 'commute'
+          : useMedicalHelpDashboard
+            ? 'medicines'
+            : templateId,
     });
     const receivedTextTokens = estimateTokensFromText(record.responseText);
     const tokenDetail = liteEstimate.outputTokensExact
@@ -964,6 +1004,7 @@ export const PublicResponseCard: React.FC<PublicResponseCardProps> = ({
     record.tokensEstimated,
     templateId,
     useCommuteDashboard,
+    useMedicalHelpDashboard,
     useTripsDashboard,
   ]);
 
@@ -1108,7 +1149,7 @@ export const PublicResponseCard: React.FC<PublicResponseCardProps> = ({
         </p>
       )}
 
-      {/* Quick-Read Card Dashboard OR Dedicated Trips / Commute / Buyer's Choice Blueprint */}
+      {/* Quick-Read Card Dashboard OR Dedicated Trips / Commute / Buyer's Choice / Medical Help Blueprint */}
       {useTripsDashboard ? (
         <TripsResponseDashboard
           record={record}
@@ -1150,6 +1191,8 @@ export const PublicResponseCard: React.FC<PublicResponseCardProps> = ({
           existingDigDeepLabels={existingDigDeepLabels}
           onSelectDigDeepRecord={onSelectDigDeepRecord}
         />
+      ) : useMedicalHelpDashboard ? (
+        <MedicalHelpDashboard record={record} threadTitle={threadTitle} />
       ) : (
         <div className="flex flex-col gap-4">
           {/* At-a-Glance Elevated Hero Stage */}

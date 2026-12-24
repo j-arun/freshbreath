@@ -124,21 +124,21 @@ export const LIFE_PROJECT_TEMPLATES: LifeProjectTemplate[] = [
   },
   {
     id: 'medicines',
-    label: 'Medicines',
-    shortTag: 'Stock & Timing',
+    label: 'Medical Help',
+    shortTag: 'Hospitals & 24×7',
     description:
-      'Discreet check on trusted pharmacies with public URLs, 24×7 hours, contact/WhatsApp details, and how to approach.',
-    suggestedTitle: 'Medicine Availability & Pharmacy Check',
+      'Top 3 nearby hospitals (with ambulance & specialties), 24/7 medical shops, online medicine ordering, and a ready-to-use Gemini Live Gem.',
+    suggestedTitle: 'Medical Help: Hospitals, Ambulance & 24×7 Pharmacies',
     starterPrompt:
-      'I need to source [medicine names / wellness refills] around [City / Neighborhood] by [timeframe]. Check nearby trusted pharmacies (including 24×7 stores or verified delivery options) with public URLs, shop/branch details, opening & closing hours, contact/WhatsApp numbers if publicly listed, how to approach (walk-in counter, call ahead to reserve, prescription upload, doorstep delivery), and practical refill reminders without exposing private details.',
+      'I need location-specific medical help around [Exact Location / Landmark], Pincode [Pincode], [India]. Provide: (1) Emergency & ambulance numbers for this location, (2) Top 3 nearby hospitals with ambulance availability (Yes/No/via 108), emergency & reception phone numbers, how to contact/reach, and what they are good at, (3) 24/7 medical shops nearby with phone numbers and how to order online, and (4) trusted online medicine ordering platforms delivering to this pincode.',
     realTimeFocus:
-      'Locate nearby reputable pharmacies, 24×7 branches, verified public URLs, exact branch locations, opening & closing hours, phone/WhatsApp contact info, and step-by-step approach (reserve by phone, prescription check, authorized delivery) while keeping health notes strictly private.',
+      'Locate exact nearby hospitals (ER/ambulance availability, specialties, contact numbers), 24×7 medical shops, and online medicine platforms serving the given pincode.',
     explorationGuide:
-      'Confirm general city/area, urgency (today vs routine refill), and pickup vs doorstep delivery preference—without ever exporting private medical history.',
+      'Confirm exact location/landmark, pincode, country (default India), urgency, and optional specialty focus.',
     escalationStructure:
-      'Ask Gemini strictly (zero health history or personal details) for trusted major or 24x7 pharmacy branches and authorized delivery platforms operating in that neighborhood/city. For EACH pharmacy/service include: verified public URL (official store/app page), exact location/area details, opening & closing hours (marking 24x7 branches clearly), public contact phone or WhatsApp number if listed, how to approach (call desk to confirm stock, bring/upload prescription, express pickup vs doorstep delivery window), and general availability tips. Never fabricate URLs or phone numbers.',
+      'Return structured location-specific Medical Help sections: === EMERGENCY ===, === HOSPITALS === (top 3 nearby with ambulance status, phones, how to contact, and specialties), === PHARMACIES === (24×7 nearby branches with contact & ordering steps), === ONLINE_PHARMACY === (authorized online ordering platforms for this pincode), === ALERTS ===, and === CONTACTS & LINKS ===. Strictly trusted HTTPS URLs only; never fabricate phone numbers or URLs.',
     embeddingFormat:
-      'Format appliedNarrative with clean section headings:\n- Trusted Nearby & 24x7 Pharmacies (Public URLs, Locations, Hours & Contact/WhatsApp)\n- How to Approach & Verified Delivery Windows (Backup Stores Included)\n- Refill & Pickup Checklist (Private Locally)',
+      'Format appliedNarrative with clean sections: Emergency Helplines, Top 3 Nearby Hospitals (Ambulance & Specialties), 24×7 Medical Shops, and Online Medicine Ordering.',
   },
   {
     id: 'grocery',

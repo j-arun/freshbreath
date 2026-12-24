@@ -43,6 +43,8 @@ export function appendQuickReadFormat(basePrompt: string): string {
     trimmed.includes('=== CHANNEL_NOTE ===') ||
     (trimmed.includes('=== VERDICT ===') &&
       (trimmed.includes('=== ONLINE ===') || trimmed.includes('=== OFFLINE ==='))) ||
+    (trimmed.includes('=== HOSPITALS ===') ||
+      (trimmed.includes('=== PHARMACIES ===') && trimmed.includes('=== ONLINE_PHARMACY ==='))) ||
     (trimmed.includes('=== ALERTS ===') &&
       (trimmed.includes('=== MODES ===') ||
         trimmed.includes('=== TRANSIT ===') ||

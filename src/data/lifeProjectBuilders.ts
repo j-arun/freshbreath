@@ -640,55 +640,65 @@ const GIFTS_FIELDS: BuilderFieldDef[] = [
 ];
 
 // ---------------------------------------------------------------------------
-// 7. MEDICINES (medicines)
+// 7. MEDICAL HELP (internal id: 'medicines' kept for saved thread compatibility)
 // ---------------------------------------------------------------------------
 const MEDICINES_FIELDS: BuilderFieldDef[] = [
   {
     key: 'area',
-    label: 'City / Neighborhood',
+    label: 'Exact Location / Landmark',
     kind: 'text',
     required: true,
-    placeholder: 'e.g., Jayanagar 4th Block',
+    placeholder: 'e.g., Jayanagar 4th Block, near Cool Joint',
     defaultValue: '',
   },
   {
-    key: 'items',
-    label: 'General Item Type (Optional)',
+    key: 'pincode',
+    label: 'Pincode / Postal Code',
     kind: 'text',
-    placeholder: 'e.g., standard refill, OTC essentials',
-    hint: 'Keep descriptions generic — avoid health history or personal identifiers.',
+    required: true,
+    placeholder: 'e.g., 560011',
+    hint: 'Used for exact nearby hospitals, ambulances & 24×7 shops',
     defaultValue: '',
+  },
+  {
+    key: 'country',
+    label: 'Country / Region (default India)',
+    kind: 'text',
+    placeholder: 'India (override if searching elsewhere)',
+    defaultValue: 'India',
   },
   {
     key: 'urgency',
-    label: 'Timeframe',
-    kind: 'cards',
-    fullWidth: true,
+    label: 'Urgency',
+    kind: 'segmented',
     options: [
-      { id: 'urgent', label: 'Needed Today', subtitle: 'Focus on open-now & 24×7 trusted branches' },
-      { id: 'routine', label: 'Routine Refill', subtitle: 'Compare stock, hours & convenient pickup' },
+      { id: 'emergency', label: 'Emergency / Now' },
+      { id: 'today', label: 'Needed Today' },
+      { id: 'routine', label: 'Keep Handy / Refill' },
     ],
-    defaultValue: 'routine',
+    defaultValue: 'today',
   },
   {
-    key: 'channel',
-    label: 'Preferred Fulfillment',
+    key: 'specialties',
+    label: 'Hospital Focus (Optional)',
     kind: 'chips',
     fullWidth: true,
     options: [
-      { id: 'walkin', label: 'Walk-in counter' },
-      { id: 'call_reserve', label: 'Call ahead to reserve' },
-      { id: 'delivery', label: 'Authorized delivery' },
-      { id: 'open_24x7', label: '24×7 branch' },
+      { id: 'er_trauma', label: '24×7 ER & Trauma' },
+      { id: 'cardiac', label: 'Cardiac' },
+      { id: 'maternity_peds', label: 'Maternity & Pediatrics' },
+      { id: 'ortho', label: 'Orthopedics' },
+      { id: 'neuro', label: 'Neurology' },
+      { id: 'pharmacy_only', label: '24×7 Medical Shops' },
     ],
-    defaultValue: ['call_reserve', 'open_24x7'],
+    defaultValue: ['er_trauma', 'pharmacy_only'],
   },
   {
     key: 'note',
-    label: 'Generic logistics note',
+    label: 'Extra note / generic item (optional)',
     kind: 'text',
     fullWidth: true,
-    placeholder: 'e.g., Prefer branches with parking or WhatsApp confirmation',
+    placeholder: 'e.g., Need ambulance availability confirmed, wheelchair access, online medicine delivery',
     defaultValue: '',
   },
 ];
@@ -1502,50 +1512,54 @@ Only include verified official/trusted HTTPS URLs (no shorteners, http://, affil
 
   medicines: {
     id: 'medicines',
-    heading: 'Shape Pharmacy Lookup',
-    privacyNote: 'Zero health history—keep descriptions strictly generic.',
-    missingRequiredMessage: 'Enter the city or neighborhood to build your narrative.',
+    heading: 'Shape Medical Help Lookup',
+    privacyNote: 'Location-specific directory — India by default (override country above if needed).',
+    missingRequiredMessage: 'Enter both exact location and pincode to find nearby hospitals, ambulances, and 24×7 medical shops.',
     fields: MEDICINES_FIELDS,
-    isReady: (v) => Boolean(getStr(v, 'area')),
+    isReady: (v) => Boolean(getStr(v, 'area') && getStr(v, 'pincode')),
     buildTitle: (v) => {
       const area = getStr(v, 'area');
-      return area ? `Pharmacy Check: ${area.slice(0, 38)}` : 'Pharmacy Check';
+      const pin = getStr(v, 'pincode');
+      if (area && pin) return `Medical Help: ${area.slice(0, 28)} (${pin})`;
+      return area ? `Medical Help: ${area.slice(0, 36)}` : 'Medical Help';
     },
     buildNarrative: (v) => {
-      const area = getStr(v, 'area') || 'my neighborhood';
-      const items = getStr(v, 'items');
-      const urgency = labelFor(MEDICINES_FIELDS, 'urgency', getStr(v, 'urgency')).toLowerCase();
-      const channels = labelsFor(MEDICINES_FIELDS, 'channel', getArr(v, 'channel'));
+      const area = getStr(v, 'area') || 'my area';
+      const pincode = getStr(v, 'pincode');
+      const country = getStr(v, 'country') || 'India';
+      const urgency = labelFor(MEDICINES_FIELDS, 'urgency', getStr(v, 'urgency'));
+      const specialties = labelsFor(MEDICINES_FIELDS, 'specialties', getArr(v, 'specialties'));
       const note = getStr(v, 'note');
       return [
-        `I need to locate trusted pharmacies around ${area}${items ? ` for ${items}` : ''} (${urgency}).`,
-        channels.length > 0 ? `Preferred fulfillment: ${channels.join(', ')}.` : '',
-        note ? `Logistics note: ${note.replace(/\.$/, '')}.` : '',
+        `I need location-specific medical help around ${area}${pincode ? `, Pincode ${pincode}` : ''}, ${country}.`,
+        urgency ? `Urgency: ${urgency}.` : '',
+        specialties.length > 0 ? `Focus areas: ${specialties.join(', ')}.` : '',
+        note ? `Additional note: ${note.replace(/\.$/, '')}.` : '',
       ]
         .filter(Boolean)
         .join(' ');
     },
     templates: [
       {
-        id: 'trusted_24x7',
-        label: 'Trusted & 24×7 Check',
-        shortHint: 'Branches, hours, WhatsApp/phone & delivery',
+        id: 'full_medical_help',
+        label: 'Hospitals, Ambulance & 24×7',
+        shortHint: 'Top 3 hospitals · 24×7 shops · Online ordering',
         buildPrompt: (n) =>
-          `${n}\n\nStrictly without assuming any personal health details, list trusted major and 24×7 pharmacy branches plus authorized delivery platforms in that neighborhood. Include verified public URLs, exact branch locations, opening & closing hours, public phone/WhatsApp contacts if listed, and step-by-step approach (call ahead, prescription upload if applicable, pickup/delivery window).`,
+          `${n}\n\nProvide location-specific Medical Help (India-first defaults 108/102/112 unless another country is specified above). Include === EMERGENCY === (COUNTRY, LOCATION, AMBULANCE_NUMBER, ALT_AMBULANCE, NATIONAL_EMERGENCY, NOTE), === HOSPITALS === (top 3 nearby with NAME, AMBULANCE, EMERGENCY_PHONE, PHONE, HOW_TO_CONTACT, GOOD_AT, AREA, HOURS, LINK), === PHARMACIES === (3–4 open 24×7 shops with NAME, HOURS, AREA, PHONE, HOW_TO_ORDER, DELIVERY, LINK), === ONLINE_PHARMACY === (3–5 platforms with PLATFORM, DELIVERY, PRESCRIPTION, HOW_TO_ORDER, OFFER, LINK), === ALERTS ===, and === CONTACTS & LINKS ===. Use only verified official HTTPS links and real public numbers.`,
       },
       {
-        id: 'fastest_pickup',
-        label: 'Open-Now Priority',
-        shortHint: 'Fastest stock confirmation & backups',
+        id: 'emergency_first',
+        label: 'Emergency & Ambulance First',
+        shortHint: 'Fastest ER access, direct phone & ambulance check',
         buildPrompt: (n) =>
-          `${n}\n\nPrioritize branches most likely to be open right now with reliable stock confirmation by phone, plus two backup branches nearby.`,
+          `${n}\n\nPrioritize fastest emergency access, confirmed ambulance availability, and direct ER contact numbers near this pincode (default India 108/102/112 unless overridden). Use the exact markers: === EMERGENCY ===, === HOSPITALS === (top 3), === PHARMACIES === (24×7 nearby), === ONLINE_PHARMACY ===, === ALERTS ===, and === CONTACTS & LINKS ===. Strictly trusted HTTPS URLs only.`,
       },
       {
-        id: 'delivery_focus',
-        label: 'Authorized Delivery',
-        shortHint: 'App/WhatsApp ordering & delivery windows',
+        id: 'pharmacy_online',
+        label: '24×7 Shops & Online Ordering',
+        shortHint: 'Open-anytime pharmacies & fastest app delivery',
         buildPrompt: (n) =>
-          `${n}\n\nCompare verified authorized delivery options operating in that neighborhood, covering ordering approach, typical delivery windows, public URLs, and fallback walk-in branches.`,
+          `${n}\n\nFocus on open-24×7 medical shops around this pincode and trusted online medicine ordering platforms, while still listing the top 3 nearby hospitals with ambulance status for safety. Use the exact markers: === EMERGENCY ===, === HOSPITALS ===, === PHARMACIES ===, === ONLINE_PHARMACY ===, === ALERTS ===, and === CONTACTS & LINKS ===. Strictly trusted HTTPS URLs only.`,
       },
     ],
   },

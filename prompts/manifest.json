@@ -151,10 +151,10 @@
     },
     {
       "id": "medicines",
-      "label": "Medicines & Pharmacy",
+      "label": "Medical Help",
       "category": "Essentials",
-      "defaultVersion": "v1",
-      "latestVersion": "v1",
+      "defaultVersion": "v2",
+      "latestVersion": "v2",
       "versions": [
         {
           "version": "v1",
@@ -162,6 +162,13 @@
           "createdAt": "2026-12-05",
           "changelog": "Non-health-identifying lookup of trusted 24×7 branches and authorized delivery platforms.",
           "file": "medicines/v1.md"
+        },
+        {
+          "version": "v2",
+          "name": "Hospitals, Ambulance, 24×7 Shops & Live Gem",
+          "createdAt": "2026-12-23",
+          "changelog": "Location + pincode Medical Help (India-first with country override): emergency numbers, top 3 nearby hospitals with ambulance status & specialties, 24×7 medical shops, online medicine ordering, and Gemini Live Gem ready prompt.",
+          "file": "medicines/v2.md"
         }
       ]
     },
