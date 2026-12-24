@@ -127,18 +127,18 @@ export const LIFE_PROJECT_TEMPLATES: LifeProjectTemplate[] = [
     label: 'Medical Help',
     shortTag: 'Hospitals & 24×7',
     description:
-      'Top 3 nearby hospitals (with ambulance & specialties), 24/7 medical shops, online medicine ordering, and a ready-to-use Gemini Live Gem.',
+      'Top 5 nearby hospitals (with ambulance, mobile/ER numbers & specialties), 24/7 medical shops, online medicine ordering, and an interactive Gemini Live voice guide.',
     suggestedTitle: 'Medical Help: Hospitals, Ambulance & 24×7 Pharmacies',
     starterPrompt:
-      'I need location-specific medical help strictly around [Exact Registered Landmark / Mall / Street Address], [Neighborhood & City], [India]. Stay within ~1–8 km for hospitals and ~0.5–4 km for 24×7 pharmacies (include ~km distance, never jump to distant suburbs). Provide: (1) Emergency & ambulance numbers, (2) Top 3 closest hospitals with ambulance availability (Yes/No/via 108), emergency & reception phone numbers, how to contact/reach, and what they are good at, (3) 24/7 medical shops nearby with phone numbers and how to order online, and (4) trusted online medicine ordering platforms.',
+      'I need location-specific medical help strictly around [Exact Registered Landmark / Mall / Street Address], [Neighborhood & City], [India]. Stay within ~1–8 km for hospitals and ~0.5–4 km for 24×7 pharmacies (include ~km distance, never jump to distant suburbs). Provide: (1) Emergency & ambulance numbers, (2) Top 5 closest hospitals with ambulance availability (Yes/No/via 108), verified ER/reception/mobile numbers, how to contact/reach, and what they are good at, (3) 4–5 24/7 medical shops nearby with phone/WhatsApp numbers and how to order online, and (4) trusted online medicine ordering platforms.',
     realTimeFocus:
-      'Locate the closest nearby hospitals (within ~1–8 km, ER/ambulance availability, specialties, contact numbers), 24×7 medical shops (within ~0.5–4 km), and online medicine platforms around the exact registered landmark.',
+      'Locate the 5 closest nearby hospitals (within ~1–8 km, ER/ambulance availability, specialties, verified landline & mobile/WhatsApp numbers), 4–5 24×7 medical shops (within ~0.5–4 km), and online medicine platforms around the exact registered landmark.',
     explorationGuide:
       'Confirm exact Google Maps–recognized landmark/mall/street address, neighborhood & city, country (default India), urgency, and optional specialty focus.',
     escalationStructure:
-      'Return structured landmark-anchored Medical Help sections (include ~km distance from the exact landmark, never drift to distant suburbs): === EMERGENCY ===, === HOSPITALS === (top 3 closest with ambulance status, phones, how to contact, and specialties), === PHARMACIES === (24×7 nearby branches with contact & ordering steps), === ONLINE_PHARMACY === (authorized online ordering platforms), === ALERTS ===, and === CONTACTS & LINKS ===. Strictly trusted HTTPS URLs only; never fabricate phone numbers or URLs.',
+      'Return structured landmark-anchored Medical Help sections (include ~km distance from the exact landmark, never drift to distant suburbs, never fabricate phone digits): === EMERGENCY ===, === HOSPITALS === (top 5 closest with ambulance status, EMERGENCY_PHONE, MOBILE, PHONE, how to contact, and specialties), === PHARMACIES === (4–5 24×7 nearby branches with MOBILE/PHONE & ordering steps), === ONLINE_PHARMACY === (4–5 authorized online ordering platforms), === ALERTS ===, and === CONTACTS & LINKS ===. Strictly trusted HTTPS URLs only.',
     embeddingFormat:
-      'Format appliedNarrative with clean sections: Emergency Helplines, Top 3 Closest Hospitals (Ambulance & Specialties), 24×7 Medical Shops, and Online Medicine Ordering.',
+      'Format appliedNarrative with clean sections: Emergency Helplines, Top 5 Closest Hospitals (Ambulance, Numbers & Specialties), 24×7 Medical Shops, and Online Medicine Ordering.',
   },
   {
     id: 'grocery',

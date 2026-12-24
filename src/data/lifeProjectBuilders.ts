@@ -1532,7 +1532,7 @@ Only include verified official/trusted HTTPS URLs (no shorteners, http://, affil
       const note = getStr(v, 'note');
       return [
         `I need location-specific medical help strictly around this exact registered landmark/address: "${area}"${city ? `, ${city}` : ''}, ${country}.`,
-        'Proximity rule: Do NOT jump to distant hubs or suburbs 15–30 km away — list only the truly closest hospitals (within ~1–8 km) and 24×7 medical shops (within ~0.5–4 km), showing approximate distance in km from this landmark.',
+        'Proximity & phone accuracy rule: Do NOT jump to distant hubs or suburbs 15–30 km away — list the 5 truly closest reputable hospitals (within ~1–8 km) and 4–5 closest 24×7 medical shops (within ~0.5–4 km), showing approximate distance in km. Provide ONLY real, verified public landline (with STD code) AND mobile/WhatsApp numbers (with +91) — never fabricate or guess digits.',
         urgency ? `Urgency: ${urgency}.` : '',
         specialties.length > 0 ? `Focus areas: ${specialties.join(', ')}.` : '',
         note ? `Additional note: ${note.replace(/\.$/, '')}.` : '',
@@ -1544,23 +1544,23 @@ Only include verified official/trusted HTTPS URLs (no shorteners, http://, affil
       {
         id: 'full_medical_help',
         label: 'Hospitals, Ambulance & 24×7',
-        shortHint: 'Closest 3 hospitals · 24×7 shops · Online ordering',
+        shortHint: 'Closest 5 hospitals · Mobile & ER numbers · 24×7 shops',
         buildPrompt: (n) =>
-          `${n}\n\nProvide location-specific Medical Help (India-first defaults 108/102/112 unless another country is specified above). Strictly keep hospitals within ~1–8 km and 24×7 medical shops within ~0.5–4 km of the exact landmark, stating ~km distance in every AREA line. Include === EMERGENCY === (COUNTRY, LOCATION, AMBULANCE_NUMBER, ALT_AMBULANCE, NATIONAL_EMERGENCY, NOTE), === HOSPITALS === (top 3 closest with NAME, AMBULANCE, EMERGENCY_PHONE, PHONE, HOW_TO_CONTACT, GOOD_AT, AREA, HOURS, LINK), === PHARMACIES === (3–4 open 24×7 shops with NAME, HOURS, AREA, PHONE, HOW_TO_ORDER, DELIVERY, LINK), === ONLINE_PHARMACY === (3–5 platforms with PLATFORM, DELIVERY, PRESCRIPTION, HOW_TO_ORDER, OFFER, LINK), === ALERTS ===, and === CONTACTS & LINKS ===. Use only verified official HTTPS links and real public numbers.`,
+          `${n}\n\nProvide location-specific Medical Help (India-first defaults 108/102/112 unless another country is specified above). Strictly keep hospitals within ~1–8 km and 24×7 medical shops within ~0.5–4 km of the exact landmark, stating ~km distance in every AREA line. Include === EMERGENCY === (COUNTRY, LOCATION, AMBULANCE_NUMBER, ALT_AMBULANCE, NATIONAL_EMERGENCY, NOTE), === HOSPITALS === (top 5 closest with NAME, AMBULANCE, EMERGENCY_PHONE, MOBILE, PHONE, HOW_TO_CONTACT, GOOD_AT, AREA, HOURS, LINK), === PHARMACIES === (4–5 open 24×7 shops with NAME, HOURS, AREA, MOBILE, PHONE, HOW_TO_ORDER, DELIVERY, LINK), === ONLINE_PHARMACY === (4–5 platforms with PLATFORM, DELIVERY, PRESCRIPTION, HOW_TO_ORDER, OFFER, LINK), === ALERTS ===, and === CONTACTS & LINKS ===. Use only verified official HTTPS links and real public landline/mobile numbers.`,
       },
       {
         id: 'emergency_first',
         label: 'Emergency & Ambulance First',
-        shortHint: 'Closest ER access, direct phone & ambulance check',
+        shortHint: 'Closest 5 ERs, direct phone/mobile & ambulance check',
         buildPrompt: (n) =>
-          `${n}\n\nPrioritize the 3 physically CLOSEST emergency hospitals (within ~1–8 km, state ~km distance from landmark), confirmed ambulance availability, and direct ER contact numbers (default India 108/102/112 unless overridden). Never return hospitals from distant suburbs 15–30 km away. Use the exact markers: === EMERGENCY ===, === HOSPITALS === (top 3), === PHARMACIES === (24×7 nearby), === ONLINE_PHARMACY ===, === ALERTS ===, and === CONTACTS & LINKS ===. Strictly trusted HTTPS URLs only.`,
+          `${n}\n\nPrioritize the 5 physically CLOSEST emergency hospitals (within ~1–8 km, state ~km distance from landmark), confirmed ambulance availability, and verified direct ER, mobile/WhatsApp, and reception numbers (default India 108/102/112 unless overridden). Never return hospitals from distant suburbs 15–30 km away or guess phone digits. Use the exact markers: === EMERGENCY ===, === HOSPITALS === (top 5), === PHARMACIES === (4–5 nearby 24×7), === ONLINE_PHARMACY ===, === ALERTS ===, and === CONTACTS & LINKS ===. Strictly trusted HTTPS URLs only.`,
       },
       {
         id: 'pharmacy_online',
         label: '24×7 Shops & Online Ordering',
         shortHint: 'Nearest open-anytime pharmacies & fastest app delivery',
         buildPrompt: (n) =>
-          `${n}\n\nFocus on open-24×7 medical shops closest to this exact landmark (within ~0.5–4 km, state ~km distance) and trusted online medicine ordering platforms delivering here, while still listing the 3 closest nearby hospitals with ambulance status for safety. Use the exact markers: === EMERGENCY ===, === HOSPITALS ===, === PHARMACIES ===, === ONLINE_PHARMACY ===, === ALERTS ===, and === CONTACTS & LINKS ===. Strictly trusted HTTPS URLs only.`,
+          `${n}\n\nFocus on 4–5 open-24×7 medical shops closest to this exact landmark (within ~0.5–4 km, state ~km distance, verified mobile/WhatsApp & landline) and 4–5 trusted online medicine ordering platforms delivering here, while still listing the 5 closest nearby hospitals with ambulance status for safety. Use the exact markers: === EMERGENCY ===, === HOSPITALS === (top 5), === PHARMACIES ===, === ONLINE_PHARMACY ===, === ALERTS ===, and === CONTACTS & LINKS ===. Strictly trusted HTTPS URLs only.`,
       },
     ],
   },

@@ -153,8 +153,8 @@
       "id": "medicines",
       "label": "Medical Help",
       "category": "Essentials",
-      "defaultVersion": "v3",
-      "latestVersion": "v3",
+      "defaultVersion": "v4",
+      "latestVersion": "v4",
       "versions": [
         {
           "version": "v1",
@@ -176,6 +176,13 @@
           "createdAt": "2026-12-23",
           "changelog": "Removes pincode field to stop distant suburb drift; anchors strictly to a registered Google Maps landmark/mall/street address + optional city with 1–8 km hospital proximity rules, Google Maps verify links, and WhatsApp/Email/Share/offline card export.",
           "file": "medicines/v3.md"
+        },
+        {
+          "version": "v4",
+          "name": "Top 5 Hospitals, Verified Mobile Numbers & Interactive Live Guide",
+          "createdAt": "2026-12-23",
+          "changelog": "Expands to 5 closest hospitals and 4–5 24×7 medical shops with separate verified MOBILE/WhatsApp numbers, moving marquee cards with Browse toggle, and a step-by-step interactive Gemini Live emergency voice triage guide.",
+          "file": "medicines/v4.md"
         }
       ]
     },

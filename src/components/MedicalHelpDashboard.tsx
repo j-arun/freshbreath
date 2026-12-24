@@ -1,10 +1,12 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Ambulance,
   Building2,
   Check,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   ChevronUp,
   Clock,
   Compass,
@@ -12,17 +14,21 @@ import {
   Download,
   ExternalLink,
   FileText,
+  LayoutGrid,
   Mail,
   MapPin,
   MessageCircle,
   Mic,
   Navigation,
+  Pause,
   Phone,
   Pill,
+  Play,
   Share2,
   ShieldAlert,
   ShieldCheck,
   ShoppingBag,
+  Smartphone,
   Sparkles,
   Stethoscope,
   Tag,
@@ -49,6 +55,7 @@ export interface MedicalHospitalItem {
   ambulanceStatus: 'yes' | 'partner' | 'no' | 'unknown';
   ambulanceText: string;
   emergencyPhone?: { raw: string; telHref: string; waHref: string | null };
+  mobilePhone?: { raw: string; telHref: string; waHref: string | null };
   phone?: { raw: string; telHref: string; waHref: string | null };
   howToContact: string;
   goodAt: string[];
@@ -62,6 +69,7 @@ export interface MedicalPharmacyItem {
   hours: string;
   is24x7: boolean;
   area: string;
+  mobilePhone?: { raw: string; telHref: string; waHref: string | null };
   contact?: { raw: string; telHref: string; waHref: string | null };
   howToOrder: string;
   delivery: string;
@@ -154,10 +162,25 @@ function parseKeyValueFields(block: string): Record<string, string> {
   return fields;
 }
 
+function isLikelyPlaceholderPhone(raw: string): boolean {
+  const digits = raw.replace(/\D/g, '');
+  if (digits.length < 7) return true;
+  const tail = digits.slice(-8);
+  if (/^(\d)\1+$/.test(tail)) return true; // e.g., 99999999, 00000000
+  if (/1234567|7654321|0123456|xxxxxxxx/i.test(raw.replace(/\D/g, ''))) return true;
+  return false;
+}
+
 function toPhoneObject(raw: string | undefined) {
   if (!raw) return undefined;
   const trimmed = raw.trim();
-  if (!trimmed || /^(none|n\/a|omit|blank|-|not listed)$/i.test(trimmed)) return undefined;
+  if (
+    !trimmed ||
+    /^(none|n\/a|omit|blank|-|not listed|not verified|verify|tbd|unverified)/i.test(trimmed) ||
+    isLikelyPlaceholderPhone(trimmed)
+  ) {
+    return undefined;
+  }
   const telHref = sanitizePhoneHref(trimmed);
   if (!telHref) return undefined;
   return {
@@ -259,13 +282,21 @@ export function parseMedicalHelpBlueprint(
       if (upper.startsWith('HOSPITAL')) {
         const chunks = body.split(/(?=^(?:[-*•]\s*)?(?:\*\*)?NAME\s*:)/im).filter((c) => c.trim());
         for (const chunk of chunks) {
-          if (result.hospitals.length >= 3) break;
+          if (result.hospitals.length >= 5) break;
           const f = parseKeyValueFields(chunk);
           if (!f.NAME) continue;
           const ambRaw = f.AMBULANCE || '';
           const emergencyPhone = toPhoneObject(f.EMERGENCY_PHONE || f.AMBULANCE_PHONE);
+          const rawMobile = toPhoneObject(f.MOBILE || f.WHATSAPP || f.CELL);
           const phone = toPhoneObject(f.PHONE || f.CONTACT);
+          const mobilePhone =
+            rawMobile &&
+            rawMobile.telHref !== emergencyPhone?.telHref &&
+            rawMobile.telHref !== phone?.telHref
+              ? rawMobile
+              : undefined;
           if (emergencyPhone) pushSafePhone(`${f.NAME} (ER)`, emergencyPhone.raw);
+          if (mobilePhone) pushSafePhone(`${f.NAME} (Mobile)`, mobilePhone.raw);
           if (phone) pushSafePhone(f.NAME, phone.raw);
           const urlMatch = (f.LINK || f.URL || '').match(/https?:\/\/[^\s<>"')\]]+/);
           const safe = urlMatch ? pushSafeLink(f.NAME, urlMatch[0]) : undefined;
@@ -281,6 +312,7 @@ export function parseMedicalHelpBlueprint(
             ambulanceStatus: detectAmbulanceStatus(ambRaw),
             ambulanceText: ambRaw || 'Confirm directly / call 108',
             emergencyPhone,
+            mobilePhone,
             phone,
             howToContact: f.HOW_TO_CONTACT || f.HOW_TO || '',
             goodAt,
@@ -300,7 +332,11 @@ export function parseMedicalHelpBlueprint(
           const f = parseKeyValueFields(chunk);
           if (!f.NAME) continue;
           const hours = f.HOURS || '';
+          const rawMobile = toPhoneObject(f.MOBILE || f.WHATSAPP || f.CELL);
           const contact = toPhoneObject(f.PHONE || f.CONTACT);
+          const mobilePhone =
+            rawMobile && rawMobile.telHref !== contact?.telHref ? rawMobile : undefined;
+          if (mobilePhone) pushSafePhone(`${f.NAME} (Mobile)`, mobilePhone.raw);
           if (contact) pushSafePhone(f.NAME, contact.raw);
           const urlMatch = (f.LINK || f.URL || '').match(/https?:\/\/[^\s<>"')\]]+/);
           const safe = urlMatch ? pushSafeLink(f.NAME, urlMatch[0]) : undefined;
@@ -312,6 +348,7 @@ export function parseMedicalHelpBlueprint(
             hours,
             is24x7: /24\s*[×x/]\s*7|open\s*24|round[- ]the[- ]clock/i.test(hours),
             area: f.AREA || f.LOCATION || '',
+            mobilePhone,
             contact,
             howToOrder: f.HOW_TO_ORDER || f.HOW_TO || '',
             delivery: f.DELIVERY || '',
@@ -429,8 +466,9 @@ function buildGemInstructions(
             (h, i) =>
               `${i + 1}. ${h.name} — Ambulance: ${h.ambulanceText}` +
               `${h.emergencyPhone ? ` | ER: ${h.emergencyPhone.raw}` : ''}` +
+              `${h.mobilePhone ? ` | Mobile: ${h.mobilePhone.raw}` : ''}` +
               `${h.phone ? ` | Desk: ${h.phone.raw}` : ''}` +
-              `${h.area ? ` | Area: ${h.area}` : ''}` +
+              `${h.area ? ` | Distance/Area: ${h.area}` : ''}` +
               `${h.goodAt.length > 0 ? ` | Good at: ${h.goodAt.join(', ')}` : ''}`,
           )
           .join('\n')
@@ -442,29 +480,74 @@ function buildGemInstructions(
           .map(
             (p, i) =>
               `${i + 1}. ${p.name} (${p.hours || 'Check hours'})` +
+              `${p.mobilePhone ? ` | Mobile/WhatsApp: ${p.mobilePhone.raw}` : ''}` +
               `${p.contact ? ` | Phone: ${p.contact.raw}` : ''}` +
-              `${p.area ? ` | ${p.area}` : ''}`,
+              `${p.area ? ` | ${p.area}` : ''}` +
+              `${p.link ? ` | Link: ${p.link.href}` : ''}`,
           )
           .join('\n')
       : `- Check nearby 24×7 pharmacies around ${locationLabel}.`;
 
-  return `You are my Calm Emergency & Medical Help Navigator for ${locationLabel}, ${country}.
-When I talk to you (especially via Gemini Live voice):
-1. Reply in short, calm, spoken-friendly steps (max 2–3 sentences per turn). Never ramble.
-2. First check urgency: if it sounds life-threatening, IMMEDIATELY tell me to dial ${ambNum} (Ambulance) or ${natNum} (Emergency)${altAmb ? ` / ${altAmb}` : ''}, put the phone on speaker, and guide me to the closest nearby ER below.
-3. Ask my exact current street/landmark only if needed to give turn-by-turn directions, and tell me who to call first and what to say on the call.
-4. For medicines or non-emergency needs, direct me to the closest open 24×7 medical shop or authorized online pharmacy below and remind me to verify stock/prescription before paying.
-5. Never invent phone numbers, bed counts, or diagnoses. Remind me to confirm live distance and availability directly with the hospital desk.
+  const onlineLines =
+    parsed.onlinePharmacies.length > 0
+      ? parsed.onlinePharmacies
+          .slice(0, 5)
+          .map(
+            (op) =>
+              `- ${op.platform}${op.delivery ? ` (${op.delivery})` : ''}${op.link ? ` — ${op.link.href}` : ''}`,
+          )
+          .join('\n')
+      : `- Tata 1mg (https://www.1mg.com), Apollo 24|7 (https://www.apollo247.com), PharmEasy (https://pharmeasy.in)`;
 
-Saved Emergency Numbers (${country}):
+  return `You are my Interactive Emergency & Medical Help Voice Guide for ${locationLabel}, ${country}.
+Follow this exact live conversation flow every time I open you (especially in Gemini Live voice mode):
+
+RULES:
+- Keep every reply short, calm, and spoken-friendly (max 2–3 sentences per turn). Never dump a long wall of text.
+- If I describe anything life-threatening (chest pain, trouble breathing, heavy bleeding, unconsciousness, stroke signs), IMMEDIATELY tell me to dial ${ambNum} (Ambulance) or ${natNum} (Emergency)${altAmb ? ` / ${altAmb}` : ''} on speakerphone right now.
+- NEVER invent phone numbers, bed counts, or medical diagnoses. Remind me to confirm live availability with the desk.
+
+EXACT INTERACTIVE FLOW:
+Step 1 (Confirm or Change Location First):
+Always start by saying: "Your saved location is ${locationLabel}, ${country}. Do you want to use this location, or change it to somewhere else?"
+- If I give a NEW location (or ask to change location at ANY point while we are talking), immediately switch to that new landmark/area for the rest of this conversation, ignore the old saved list below, and give the closest verified hospitals (within ~1–8 km) and 24×7 medical shops (within ~0.5–4 km) for that new location (plus remind me to double-check live numbers/distance on Google Maps).
+- If I say "Yes" / "Same location", continue with the saved list below.
+
+Step 2 (Hospital or Medicine Triage):
+Ask me clearly: "Do you need to go to a hospital right now, or do you need medicines from a 24×7 medical shop?"
+
+Step 3A (If I say "Hospital"):
+Read out the closest ${parsed.hospitals.length || 5} hospitals for the active location (name + approximate distance) and ask: "Which one would you like to go to?"
+
+Step 4A (Once I name a hospital):
+Immediately tell me:
+- What that hospital is good at (specialties)
+- Whether it has its own ambulance
+- Its direct ER / mobile / reception phone number right away so I can call immediately.
+Then ask: "Do you want to go to this hospital now?"
+
+Step 5A (When I say "Go to this hospital" / "Yes"):
+Immediately suggest the fastest nearby ways to reach it:
+- Hospital Ambulance (call its ER/ambulance line) or ${ambNum} if critical
+- Cab (Uber / Ola) — remind me which gate/landmark to enter as pickup
+- Auto-rickshaw — fastest for short distance / narrow lanes
+Offer to guide me step by step on what to say to the driver or hospital desk.
+
+Step 3B (If I say "Medicine" / "Medical Shop"):
+Name the nearest open 24×7 medical shops for the active location with their direct phone/WhatsApp number to order, AND share the trusted online medicine URLs for fast delivery. Ask if I want a pickup route or online ordering steps.
+
+SAVED EMERGENCY NUMBERS (${country}):
 - Ambulance: ${ambNum}
-${altAmb ? `- Alternate / Maternal-Infant Ambulance: ${altAmb}\n` : ''}- National Emergency: ${natNum}
+${altAmb ? `- Maternal / Alt Ambulance: ${altAmb}\n` : ''}- National Emergency: ${natNum}
 
-Saved Closest 3 Hospitals Near ${locationLabel}:
+SAVED CLOSEST HOSPITALS NEAR ${locationLabel}:
 ${hospitalLines}
 
-Saved 24×7 Medical Shops Near ${locationLabel}:
-${pharmacyLines}`;
+SAVED 24×7 MEDICAL SHOPS NEAR ${locationLabel}:
+${pharmacyLines}
+
+SAVED ONLINE MEDICINE ORDERING:
+${onlineLines}`;
 }
 
 function buildLiveVoicePrompt(
@@ -475,7 +558,7 @@ function buildLiveVoicePrompt(
     parsed.emergency?.location ||
     (threadTitle ? threadTitle.replace(/^medical\s*help\s*[:·-]?\s*/i, '').trim() : '') ||
     'my saved landmark';
-  return `I need quick medical help right now near ${locationLabel}. Give me the shortest calm steps: which emergency number or closest hospital ER to call first, whether they have an ambulance, and how to reach or find the nearest 24×7 medical shop right now.`;
+  return `Start my interactive medical help voice guide. First confirm: "Your saved location is ${locationLabel} — do you want to use this location or change it?" Let me switch locations anytime while talking. Then ask whether I need a hospital or medicines from a 24×7 shop, list the closest options, give specialties and direct ER/mobile numbers, and suggest ambulance, cab (Uber/Ola), or auto options.`;
 }
 
 function buildGoogleMapsSearchUrl(query: string): string {
@@ -501,10 +584,11 @@ function buildShareableEmergencyCard(
   if (natNum) lines.push(`• National Emergency: ${natNum}`);
 
   if (parsed.hospitals.length > 0) {
-    lines.push('', '*Closest Hospitals:*');
+    lines.push('', `*Closest ${parsed.hospitals.length} Hospitals:*`);
     parsed.hospitals.forEach((h, idx) => {
       const phones = [
         h.emergencyPhone ? `ER ${h.emergencyPhone.raw}` : '',
+        h.mobilePhone ? `Mob ${h.mobilePhone.raw}` : '',
         h.phone ? `Desk ${h.phone.raw}` : '',
       ]
         .filter(Boolean)
@@ -522,8 +606,9 @@ function buildShareableEmergencyCard(
   if (parsed.pharmacies.length > 0) {
     lines.push('', '*24×7 Medical Shops:*');
     parsed.pharmacies.forEach((p, idx) => {
+      const phNums = [p.mobilePhone?.raw, p.contact?.raw].filter(Boolean).join(' / ');
       lines.push(
-        `${idx + 1}. ${p.name} — ${p.hours || 'Check hours'}${p.contact ? ` | ${p.contact.raw}` : ''}${p.area ? ` (${p.area})` : ''}`,
+        `${idx + 1}. ${p.name} — ${p.hours || 'Check hours'}${phNums ? ` | ${phNums}` : ''}${p.area ? ` (${p.area})` : ''}`,
       );
     });
   }
@@ -534,10 +619,81 @@ function buildShareableEmergencyCard(
     `• Hospitals: ${mapsHospitalsUrl}`,
     `• 24×7 Pharmacies: ${mapsPharmaciesUrl}`,
     '',
-    '_Verify live ER/ambulance & stock status by phone before leaving._',
+    '_Verify live ER/ambulance, phone & stock status before leaving._',
   );
   return lines.join('\n');
 }
+
+interface MovingCardStripProps {
+  playing: boolean;
+  direction: 'left' | 'right';
+  itemCount: number;
+  renderItems: (duplicate: boolean) => React.ReactNode;
+  ariaLabel: string;
+}
+
+const MovingCardStrip: React.FC<MovingCardStripProps> = ({
+  playing,
+  direction,
+  itemCount,
+  renderItems,
+  ariaLabel,
+}) => {
+  const stripRef = useRef<HTMLDivElement>(null);
+
+  const scrollStrip = (dir: 'left' | 'right') => {
+    const el = stripRef.current;
+    if (!el) return;
+    el.scrollBy({ left: dir === 'left' ? -340 : 340, behavior: 'smooth' });
+  };
+
+  if (playing && itemCount >= 2) {
+    return (
+      <div className="fb-marquee-viewport py-2" aria-label={ariaLabel}>
+        <div
+          className={
+            direction === 'right' ? 'fb-marquee-track-right' : 'fb-marquee-track-left'
+          }
+        >
+          {renderItems(false)}
+          {renderItems(true)}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="relative">
+      <div
+        ref={stripRef}
+        aria-label={ariaLabel}
+        className="flex gap-4 overflow-x-auto pb-2 pt-1 snap-x snap-mandatory"
+      >
+        {renderItems(false)}
+      </div>
+      {itemCount > 1 && (
+        <div className="flex items-center justify-end gap-2 mt-1">
+          <button
+            type="button"
+            aria-label={`Scroll ${ariaLabel} left`}
+            onClick={() => scrollStrip('left')}
+            className="w-8 h-8 rounded-full bg-white/85 hover:bg-white border border-slate-200 flex items-center justify-center text-slate-800 cursor-pointer shadow-sm"
+          >
+            <ChevronLeft className="w-4 h-4" aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            aria-label={`Scroll ${ariaLabel} right`}
+            onClick={() => scrollStrip('right')}
+            className="w-8 h-8 rounded-full bg-white/85 hover:bg-white border border-slate-200 flex items-center justify-center text-slate-800 cursor-pointer shadow-sm"
+          >
+            <ChevronRight className="w-4 h-4" aria-hidden="true" />
+          </button>
+        </div>
+      )}
+    </div>
+  );
+};
 
 interface MedicalHelpDashboardProps {
   record: EscalationRecord;
@@ -558,6 +714,8 @@ export const MedicalHelpDashboard: React.FC<MedicalHelpDashboardProps> = ({
   const [copiedCard, setCopiedCard] = useState(false);
   const [downloadedCard, setDownloadedCard] = useState(false);
   const [showGemGuide, setShowGemGuide] = useState(true);
+  const [hospitalViewMode, setHospitalViewMode] = useState<'moving' | 'browse' | 'grid'>('moving');
+  const [pharmacyViewMode, setPharmacyViewMode] = useState<'moving' | 'browse' | 'grid'>('moving');
 
   const emergency = parsed.emergency || {
     country: 'India',
@@ -790,28 +948,73 @@ export const MedicalHelpDashboard: React.FC<MedicalHelpDashboardProps> = ({
         </div>
       </section>
 
-      {/* 2. Top 3 Nearby Hospitals (Ambulance status, contacts, how to reach, specialties) */}
+      {/* 2. Top 5 Nearby Hospitals (Moving cards + Browse + Grid) */}
       {parsed.hospitals.length > 0 && (
         <section className="flex flex-col gap-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <Building2 className="w-4.5 h-4.5 text-teal-800 shrink-0" aria-hidden="true" />
-              <h3 className="text-base font-bold text-slate-900">
-                Top {parsed.hospitals.length} Nearby Hospitals
-              </h3>
+            <div>
+              <div className="flex items-center gap-2">
+                <Building2 className="w-4.5 h-4.5 text-teal-800 shrink-0" aria-hidden="true" />
+                <h3 className="text-base font-bold text-slate-900">
+                  Top {parsed.hospitals.length} Closest Hospitals
+                </h3>
+              </div>
+              <p className="text-[11px] font-medium text-slate-600 mt-0.5">
+                Confirm live ER, mobile &amp; ambulance availability before leaving
+              </p>
             </div>
-            <span className="text-[11px] font-medium text-slate-600">
-              Confirm live ER / ambulance availability by phone before leaving
-            </span>
+
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() =>
+                  setHospitalViewMode((prev) => (prev === 'moving' ? 'browse' : 'moving'))
+                }
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/80 hover:bg-white border border-slate-200 text-xs font-semibold text-slate-800 cursor-pointer whitespace-nowrap shadow-sm"
+              >
+                {hospitalViewMode === 'moving' ? (
+                  <>
+                    <Pause className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Browse</span>
+                  </>
+                ) : (
+                  <>
+                    <Play className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Auto-scroll</span>
+                  </>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  setHospitalViewMode((prev) => (prev === 'grid' ? 'browse' : 'grid'))
+                }
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-semibold cursor-pointer whitespace-nowrap shadow-sm ${
+                  hospitalViewMode === 'grid'
+                    ? 'bg-slate-900 text-white border-slate-900'
+                    : 'bg-white/80 hover:bg-white text-slate-800 border-slate-200'
+                }`}
+              >
+                <LayoutGrid className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>{hospitalViewMode === 'grid' ? 'Cards' : 'View All'}</span>
+              </button>
+            </div>
           </div>
 
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-            {parsed.hospitals.map((h, idx) => {
+          {(() => {
+            const renderHospitalCard = (
+              h: MedicalHospitalItem,
+              idx: number,
+              key: string,
+              isMarquee: boolean,
+            ) => {
               const amb = getAmbulanceBadge(h.ambulanceStatus);
               return (
                 <article
-                  key={`${h.name}-${idx}`}
-                  className="glass-panel rounded-3xl p-4 sm:p-5 flex flex-col gap-3 border-white/90 shadow-[0_18px_40px_-22px_rgba(15,23,42,0.28),inset_0_1px_0_rgba(255,255,255,0.96)]"
+                  key={key}
+                  className={`glass-panel rounded-3xl p-4 sm:p-5 flex flex-col gap-3 border-white/90 shadow-[0_18px_40px_-22px_rgba(15,23,42,0.28),inset_0_1px_0_rgba(255,255,255,0.96)] ${
+                    isMarquee ? 'w-[310px] sm:w-[340px] shrink-0 snap-start' : ''
+                  }`}
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
@@ -881,7 +1084,7 @@ export const MedicalHelpDashboard: React.FC<MedicalHelpDashboardProps> = ({
                     </div>
                   )}
 
-                  {/* Tap-to-Call Contacts + Official Link */}
+                  {/* Tap-to-Call Contacts (ER, Mobile/WhatsApp, Desk) + Official Link */}
                   <div className="mt-auto pt-2 border-t border-slate-200/70 flex flex-wrap items-center gap-2">
                     {h.emergencyPhone && (
                       <a
@@ -892,6 +1095,29 @@ export const MedicalHelpDashboard: React.FC<MedicalHelpDashboardProps> = ({
                         <span className="font-mono tabular-nums">ER: {h.emergencyPhone.raw}</span>
                       </a>
                     )}
+                    {h.mobilePhone && (
+                      <>
+                        <a
+                          href={h.mobilePhone.telHref}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold transition-colors"
+                        >
+                          <Smartphone className="w-3 h-3 shrink-0" aria-hidden="true" />
+                          <span className="font-mono tabular-nums">{h.mobilePhone.raw}</span>
+                        </a>
+                        {h.mobilePhone.waHref && (
+                          <a
+                            href={h.mobilePhone.waHref}
+                            target="_blank"
+                            rel="noopener noreferrer nofollow"
+                            aria-label={`WhatsApp ${h.name}`}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-[11px] font-semibold text-emerald-900"
+                          >
+                            <MessageCircle className="w-3 h-3 shrink-0" aria-hidden="true" />
+                            <span>WhatsApp</span>
+                          </a>
+                        )}
+                      </>
+                    )}
                     {h.phone && (
                       <a
                         href={h.phone.telHref}
@@ -899,6 +1125,17 @@ export const MedicalHelpDashboard: React.FC<MedicalHelpDashboardProps> = ({
                       >
                         <Phone className="w-3 h-3 text-teal-700 shrink-0" aria-hidden="true" />
                         <span className="font-mono tabular-nums">{h.phone.raw}</span>
+                      </a>
+                    )}
+                    {!h.emergencyPhone && !h.mobilePhone && !h.phone && (
+                      <a
+                        href={buildGoogleMapsSearchUrl(`${h.name} ${emergency.location || emergency.country} phone number`)}
+                        target="_blank"
+                        rel="noopener noreferrer nofollow"
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-200 text-[11px] font-semibold text-amber-900"
+                      >
+                        <Phone className="w-3 h-3 shrink-0" aria-hidden="true" />
+                        <span>Verify number on Maps</span>
                       </a>
                     )}
                     {h.link && (
@@ -919,12 +1156,41 @@ export const MedicalHelpDashboard: React.FC<MedicalHelpDashboardProps> = ({
                   </div>
                 </article>
               );
-            })}
-          </div>
+            };
+
+            if (hospitalViewMode === 'grid') {
+              return (
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                  {parsed.hospitals.map((h, idx) =>
+                    renderHospitalCard(h, idx, `${h.name}-grid-${idx}`, false),
+                  )}
+                </div>
+              );
+            }
+
+            return (
+              <MovingCardStrip
+                playing={hospitalViewMode === 'moving'}
+                direction="left"
+                itemCount={parsed.hospitals.length}
+                ariaLabel="Closest Hospitals"
+                renderItems={(duplicate) =>
+                  parsed.hospitals.map((h, idx) =>
+                    renderHospitalCard(
+                      h,
+                      idx,
+                      `${h.name}-${duplicate ? 'dup' : 'orig'}-${idx}`,
+                      true,
+                    ),
+                  )
+                }
+              />
+            );
+          })()}
         </section>
       )}
 
-      {/* 3. Ready-to-Use Gemini Live / Emergency Gem Card */}
+      {/* 3. Ready-to-Use Gemini Live / Interactive Emergency Voice Guide */}
       <section
         aria-label="Gemini Live Emergency Gem Setup"
         className="rounded-3xl bg-gradient-to-br from-indigo-950 via-slate-900 to-teal-950 border border-indigo-300/30 text-white p-5 sm:p-6 shadow-[0_24px_54px_-22px_rgba(15,23,42,0.58),inset_0_1px_0_rgba(255,255,255,0.14)] flex flex-col gap-4"
@@ -936,10 +1202,13 @@ export const MedicalHelpDashboard: React.FC<MedicalHelpDashboardProps> = ({
             </span>
             <div>
               <h3 className="text-sm sm:text-base font-extrabold text-white">
-                Keep Ready in Google Gemini · Live Emergency Gem
+                Keep Ready in Google Gemini · Interactive Live Emergency Guide
               </h3>
               <p className="text-xs text-indigo-100/80 mt-0.5 leading-relaxed">
-                Save this location-specific brief once as a Gem in Gemini so you can tap it anytime and speak with <strong>Gemini Live</strong> for instant calm navigation.
+                First confirms your <strong>saved location</strong> (so you can change it live while talking), then asks <strong>Hospital or Medicine?</strong>, gives specialties + direct ER/mobile numbers, and suggests <strong>Ambulance / Cab (Uber, Ola) / Auto</strong> or 24×7 pharmacy links step by step.
+              </p>
+              <p className="text-[11px] text-amber-200/90 mt-1">
+                Open your saved Gem in the Gemini app and tap the <strong>Live</strong> mic icon once to start voice mode (websites cannot auto-open Gemini&apos;s mic).
               </p>
             </div>
           </div>
@@ -1096,21 +1365,64 @@ export const MedicalHelpDashboard: React.FC<MedicalHelpDashboardProps> = ({
         )}
       </section>
 
-      {/* 4. 24/7 Medical Shops Nearby */}
+      {/* 4. 24/7 Medical Shops Nearby (Moving cards + Browse + Grid) */}
       {parsed.pharmacies.length > 0 && (
         <section className="flex flex-col gap-3">
-          <div className="flex items-center gap-2">
-            <Pill className="w-4.5 h-4.5 text-emerald-700 shrink-0" aria-hidden="true" />
-            <h3 className="text-base font-bold text-slate-900">
-              24/7 Medical Shops Nearby ({parsed.pharmacies.length})
-            </h3>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Pill className="w-4.5 h-4.5 text-emerald-700 shrink-0" aria-hidden="true" />
+              <h3 className="text-base font-bold text-slate-900">
+                24/7 Medical Shops Nearby ({parsed.pharmacies.length})
+              </h3>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() =>
+                  setPharmacyViewMode((prev) => (prev === 'moving' ? 'browse' : 'moving'))
+                }
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/80 hover:bg-white border border-slate-200 text-xs font-semibold text-slate-800 cursor-pointer whitespace-nowrap shadow-sm"
+              >
+                {pharmacyViewMode === 'moving' ? (
+                  <>
+                    <Pause className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Browse</span>
+                  </>
+                ) : (
+                  <>
+                    <Play className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Auto-scroll</span>
+                  </>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  setPharmacyViewMode((prev) => (prev === 'grid' ? 'browse' : 'grid'))
+                }
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-semibold cursor-pointer whitespace-nowrap shadow-sm ${
+                  pharmacyViewMode === 'grid'
+                    ? 'bg-slate-900 text-white border-slate-900'
+                    : 'bg-white/80 hover:bg-white text-slate-800 border-slate-200'
+                }`}
+              >
+                <LayoutGrid className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>{pharmacyViewMode === 'grid' ? 'Cards' : 'View All'}</span>
+              </button>
+            </div>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
-            {parsed.pharmacies.map((ph, idx) => (
+          {(() => {
+            const renderPharmacyCard = (
+              ph: MedicalPharmacyItem,
+              key: string,
+              isMarquee: boolean,
+            ) => (
               <article
-                key={`${ph.name}-${idx}`}
-                className="glass-panel rounded-3xl p-4 flex flex-col gap-2.5 border-white/90"
+                key={key}
+                className={`glass-panel rounded-3xl p-4 flex flex-col gap-2.5 border-white/90 ${
+                  isMarquee ? 'w-[300px] sm:w-[330px] shrink-0 snap-start' : ''
+                }`}
               >
                 <div className="flex items-start justify-between gap-2">
                   <h4 className="text-sm font-extrabold text-slate-900 leading-snug">
@@ -1148,6 +1460,15 @@ export const MedicalHelpDashboard: React.FC<MedicalHelpDashboardProps> = ({
                 )}
 
                 <div className="mt-auto flex flex-wrap items-center gap-1.5 pt-1">
+                  {ph.mobilePhone && (
+                    <a
+                      href={ph.mobilePhone.telHref}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold"
+                    >
+                      <Smartphone className="w-3 h-3 shrink-0" aria-hidden="true" />
+                      <span className="font-mono tabular-nums">{ph.mobilePhone.raw}</span>
+                    </a>
+                  )}
                   {ph.contact && (
                     <a
                       href={ph.contact.telHref}
@@ -1157,15 +1478,26 @@ export const MedicalHelpDashboard: React.FC<MedicalHelpDashboardProps> = ({
                       <span className="font-mono tabular-nums">{ph.contact.raw}</span>
                     </a>
                   )}
-                  {ph.contact?.waHref && (
+                  {(ph.mobilePhone?.waHref || ph.contact?.waHref) && (
                     <a
-                      href={ph.contact.waHref}
+                      href={ph.mobilePhone?.waHref || ph.contact?.waHref || '#'}
                       target="_blank"
                       rel="noopener noreferrer nofollow"
                       className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-[11px] font-semibold text-emerald-900"
                     >
                       <MessageCircle className="w-3 h-3 shrink-0" aria-hidden="true" />
                       <span>WhatsApp</span>
+                    </a>
+                  )}
+                  {!ph.mobilePhone && !ph.contact && (
+                    <a
+                      href={buildGoogleMapsSearchUrl(`${ph.name} ${emergency.location || emergency.country} phone number`)}
+                      target="_blank"
+                      rel="noopener noreferrer nofollow"
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-200 text-[11px] font-semibold text-amber-900"
+                    >
+                      <Phone className="w-3 h-3 shrink-0" aria-hidden="true" />
+                      <span>Verify number on Maps</span>
                     </a>
                   )}
                   {ph.link && (
@@ -1185,8 +1517,36 @@ export const MedicalHelpDashboard: React.FC<MedicalHelpDashboardProps> = ({
                   )}
                 </div>
               </article>
-            ))}
-          </div>
+            );
+
+            if (pharmacyViewMode === 'grid') {
+              return (
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
+                  {parsed.pharmacies.map((ph, idx) =>
+                    renderPharmacyCard(ph, `${ph.name}-grid-${idx}`, false),
+                  )}
+                </div>
+              );
+            }
+
+            return (
+              <MovingCardStrip
+                playing={pharmacyViewMode === 'moving'}
+                direction="right"
+                itemCount={parsed.pharmacies.length}
+                ariaLabel="24/7 Medical Shops"
+                renderItems={(duplicate) =>
+                  parsed.pharmacies.map((ph, idx) =>
+                    renderPharmacyCard(
+                      ph,
+                      `${ph.name}-${duplicate ? 'dup' : 'orig'}-${idx}`,
+                      true,
+                    ),
+                  )
+                }
+              />
+            );
+          })()}
         </section>
       )}
 
