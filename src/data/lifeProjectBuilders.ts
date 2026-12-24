@@ -645,19 +645,19 @@ const GIFTS_FIELDS: BuilderFieldDef[] = [
 const MEDICINES_FIELDS: BuilderFieldDef[] = [
   {
     key: 'area',
-    label: 'Exact Location / Landmark',
+    label: 'Exact Landmark / Mall / Street Address',
     kind: 'text',
     required: true,
-    placeholder: 'e.g., Jayanagar 4th Block, near Cool Joint',
+    placeholder: 'e.g., Gopalan Innovation Mall, BTM Layout 2nd Stage',
+    hint: 'Enter a Google Maps–registered mall, street name, junction, or full address (no pincode needed)',
     defaultValue: '',
   },
   {
-    key: 'pincode',
-    label: 'Pincode / Postal Code',
+    key: 'city',
+    label: 'Neighborhood & City',
     kind: 'text',
-    required: true,
-    placeholder: 'e.g., 560011',
-    hint: 'Used for exact nearby hospitals, ambulances & 24×7 shops',
+    placeholder: 'e.g., BTM Layout, Bengaluru',
+    hint: 'Keeps hospitals & pharmacies strictly within a few km of you',
     defaultValue: '',
   },
   {
@@ -1513,25 +1513,26 @@ Only include verified official/trusted HTTPS URLs (no shorteners, http://, affil
   medicines: {
     id: 'medicines',
     heading: 'Shape Medical Help Lookup',
-    privacyNote: 'Location-specific directory — India by default (override country above if needed).',
-    missingRequiredMessage: 'Enter both exact location and pincode to find nearby hospitals, ambulances, and 24×7 medical shops.',
+    privacyNote: 'Anchored to your exact Google Maps landmark/address — India by default (override country above if needed).',
+    missingRequiredMessage: 'Enter an exact registered landmark, mall, or street address to find truly nearby hospitals and 24×7 medical shops.',
     fields: MEDICINES_FIELDS,
-    isReady: (v) => Boolean(getStr(v, 'area') && getStr(v, 'pincode')),
+    isReady: (v) => Boolean(getStr(v, 'area')),
     buildTitle: (v) => {
       const area = getStr(v, 'area');
-      const pin = getStr(v, 'pincode');
-      if (area && pin) return `Medical Help: ${area.slice(0, 28)} (${pin})`;
-      return area ? `Medical Help: ${area.slice(0, 36)}` : 'Medical Help';
+      const city = getStr(v, 'city');
+      if (area && city) return `Medical Help: ${area.slice(0, 26)}, ${city.slice(0, 20)}`;
+      return area ? `Medical Help: ${area.slice(0, 38)}` : 'Medical Help';
     },
     buildNarrative: (v) => {
-      const area = getStr(v, 'area') || 'my area';
-      const pincode = getStr(v, 'pincode');
+      const area = getStr(v, 'area') || 'my landmark';
+      const city = getStr(v, 'city');
       const country = getStr(v, 'country') || 'India';
       const urgency = labelFor(MEDICINES_FIELDS, 'urgency', getStr(v, 'urgency'));
       const specialties = labelsFor(MEDICINES_FIELDS, 'specialties', getArr(v, 'specialties'));
       const note = getStr(v, 'note');
       return [
-        `I need location-specific medical help around ${area}${pincode ? `, Pincode ${pincode}` : ''}, ${country}.`,
+        `I need location-specific medical help strictly around this exact registered landmark/address: "${area}"${city ? `, ${city}` : ''}, ${country}.`,
+        'Proximity rule: Do NOT jump to distant hubs or suburbs 15–30 km away — list only the truly closest hospitals (within ~1–8 km) and 24×7 medical shops (within ~0.5–4 km), showing approximate distance in km from this landmark.',
         urgency ? `Urgency: ${urgency}.` : '',
         specialties.length > 0 ? `Focus areas: ${specialties.join(', ')}.` : '',
         note ? `Additional note: ${note.replace(/\.$/, '')}.` : '',
@@ -1543,23 +1544,23 @@ Only include verified official/trusted HTTPS URLs (no shorteners, http://, affil
       {
         id: 'full_medical_help',
         label: 'Hospitals, Ambulance & 24×7',
-        shortHint: 'Top 3 hospitals · 24×7 shops · Online ordering',
+        shortHint: 'Closest 3 hospitals · 24×7 shops · Online ordering',
         buildPrompt: (n) =>
-          `${n}\n\nProvide location-specific Medical Help (India-first defaults 108/102/112 unless another country is specified above). Include === EMERGENCY === (COUNTRY, LOCATION, AMBULANCE_NUMBER, ALT_AMBULANCE, NATIONAL_EMERGENCY, NOTE), === HOSPITALS === (top 3 nearby with NAME, AMBULANCE, EMERGENCY_PHONE, PHONE, HOW_TO_CONTACT, GOOD_AT, AREA, HOURS, LINK), === PHARMACIES === (3–4 open 24×7 shops with NAME, HOURS, AREA, PHONE, HOW_TO_ORDER, DELIVERY, LINK), === ONLINE_PHARMACY === (3–5 platforms with PLATFORM, DELIVERY, PRESCRIPTION, HOW_TO_ORDER, OFFER, LINK), === ALERTS ===, and === CONTACTS & LINKS ===. Use only verified official HTTPS links and real public numbers.`,
+          `${n}\n\nProvide location-specific Medical Help (India-first defaults 108/102/112 unless another country is specified above). Strictly keep hospitals within ~1–8 km and 24×7 medical shops within ~0.5–4 km of the exact landmark, stating ~km distance in every AREA line. Include === EMERGENCY === (COUNTRY, LOCATION, AMBULANCE_NUMBER, ALT_AMBULANCE, NATIONAL_EMERGENCY, NOTE), === HOSPITALS === (top 3 closest with NAME, AMBULANCE, EMERGENCY_PHONE, PHONE, HOW_TO_CONTACT, GOOD_AT, AREA, HOURS, LINK), === PHARMACIES === (3–4 open 24×7 shops with NAME, HOURS, AREA, PHONE, HOW_TO_ORDER, DELIVERY, LINK), === ONLINE_PHARMACY === (3–5 platforms with PLATFORM, DELIVERY, PRESCRIPTION, HOW_TO_ORDER, OFFER, LINK), === ALERTS ===, and === CONTACTS & LINKS ===. Use only verified official HTTPS links and real public numbers.`,
       },
       {
         id: 'emergency_first',
         label: 'Emergency & Ambulance First',
-        shortHint: 'Fastest ER access, direct phone & ambulance check',
+        shortHint: 'Closest ER access, direct phone & ambulance check',
         buildPrompt: (n) =>
-          `${n}\n\nPrioritize fastest emergency access, confirmed ambulance availability, and direct ER contact numbers near this pincode (default India 108/102/112 unless overridden). Use the exact markers: === EMERGENCY ===, === HOSPITALS === (top 3), === PHARMACIES === (24×7 nearby), === ONLINE_PHARMACY ===, === ALERTS ===, and === CONTACTS & LINKS ===. Strictly trusted HTTPS URLs only.`,
+          `${n}\n\nPrioritize the 3 physically CLOSEST emergency hospitals (within ~1–8 km, state ~km distance from landmark), confirmed ambulance availability, and direct ER contact numbers (default India 108/102/112 unless overridden). Never return hospitals from distant suburbs 15–30 km away. Use the exact markers: === EMERGENCY ===, === HOSPITALS === (top 3), === PHARMACIES === (24×7 nearby), === ONLINE_PHARMACY ===, === ALERTS ===, and === CONTACTS & LINKS ===. Strictly trusted HTTPS URLs only.`,
       },
       {
         id: 'pharmacy_online',
         label: '24×7 Shops & Online Ordering',
-        shortHint: 'Open-anytime pharmacies & fastest app delivery',
+        shortHint: 'Nearest open-anytime pharmacies & fastest app delivery',
         buildPrompt: (n) =>
-          `${n}\n\nFocus on open-24×7 medical shops around this pincode and trusted online medicine ordering platforms, while still listing the top 3 nearby hospitals with ambulance status for safety. Use the exact markers: === EMERGENCY ===, === HOSPITALS ===, === PHARMACIES ===, === ONLINE_PHARMACY ===, === ALERTS ===, and === CONTACTS & LINKS ===. Strictly trusted HTTPS URLs only.`,
+          `${n}\n\nFocus on open-24×7 medical shops closest to this exact landmark (within ~0.5–4 km, state ~km distance) and trusted online medicine ordering platforms delivering here, while still listing the 3 closest nearby hospitals with ambulance status for safety. Use the exact markers: === EMERGENCY ===, === HOSPITALS ===, === PHARMACIES ===, === ONLINE_PHARMACY ===, === ALERTS ===, and === CONTACTS & LINKS ===. Strictly trusted HTTPS URLs only.`,
       },
     ],
   },

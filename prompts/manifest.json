@@ -153,8 +153,8 @@
       "id": "medicines",
       "label": "Medical Help",
       "category": "Essentials",
-      "defaultVersion": "v2",
-      "latestVersion": "v2",
+      "defaultVersion": "v3",
+      "latestVersion": "v3",
       "versions": [
         {
           "version": "v1",
@@ -169,6 +169,13 @@
           "createdAt": "2026-12-23",
           "changelog": "Location + pincode Medical Help (India-first with country override): emergency numbers, top 3 nearby hospitals with ambulance status & specialties, 24×7 medical shops, online medicine ordering, and Gemini Live Gem ready prompt.",
           "file": "medicines/v2.md"
+        },
+        {
+          "version": "v3",
+          "name": "Landmark-First Proximity & Multi-Channel Share",
+          "createdAt": "2026-12-23",
+          "changelog": "Removes pincode field to stop distant suburb drift; anchors strictly to a registered Google Maps landmark/mall/street address + optional city with 1–8 km hospital proximity rules, Google Maps verify links, and WhatsApp/Email/Share/offline card export.",
+          "file": "medicines/v3.md"
         }
       ]
     },

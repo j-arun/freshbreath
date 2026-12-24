@@ -9,14 +9,17 @@ import {
   Clock,
   Compass,
   Copy,
+  Download,
   ExternalLink,
   FileText,
+  Mail,
   MapPin,
   MessageCircle,
   Mic,
   Navigation,
   Phone,
   Pill,
+  Share2,
   ShieldAlert,
   ShieldCheck,
   ShoppingBag,
@@ -413,7 +416,7 @@ function buildGemInstructions(
   const locationLabel =
     parsed.emergency?.location ||
     (threadTitle ? threadTitle.replace(/^medical\s*help\s*[:·-]?\s*/i, '').trim() : '') ||
-    'my saved area & pincode';
+    'my saved landmark & area';
   const country = parsed.emergency?.country || 'India';
   const ambNum = parsed.emergency?.ambulanceNumber || '108';
   const altAmb = parsed.emergency?.altAmbulance || '102';
@@ -448,16 +451,16 @@ function buildGemInstructions(
   return `You are my Calm Emergency & Medical Help Navigator for ${locationLabel}, ${country}.
 When I talk to you (especially via Gemini Live voice):
 1. Reply in short, calm, spoken-friendly steps (max 2–3 sentences per turn). Never ramble.
-2. First check urgency: if it sounds life-threatening, IMMEDIATELY tell me to dial ${ambNum} (Ambulance) or ${natNum} (Emergency)${altAmb ? ` / ${altAmb}` : ''}, put the phone on speaker, and guide me to the fastest nearby ER below.
+2. First check urgency: if it sounds life-threatening, IMMEDIATELY tell me to dial ${ambNum} (Ambulance) or ${natNum} (Emergency)${altAmb ? ` / ${altAmb}` : ''}, put the phone on speaker, and guide me to the closest nearby ER below.
 3. Ask my exact current street/landmark only if needed to give turn-by-turn directions, and tell me who to call first and what to say on the call.
 4. For medicines or non-emergency needs, direct me to the closest open 24×7 medical shop or authorized online pharmacy below and remind me to verify stock/prescription before paying.
-5. Never invent phone numbers, bed counts, or diagnoses. Remind me to confirm live availability directly with the hospital desk.
+5. Never invent phone numbers, bed counts, or diagnoses. Remind me to confirm live distance and availability directly with the hospital desk.
 
 Saved Emergency Numbers (${country}):
 - Ambulance: ${ambNum}
 ${altAmb ? `- Alternate / Maternal-Infant Ambulance: ${altAmb}\n` : ''}- National Emergency: ${natNum}
 
-Saved Top 3 Hospitals Near ${locationLabel}:
+Saved Closest 3 Hospitals Near ${locationLabel}:
 ${hospitalLines}
 
 Saved 24×7 Medical Shops Near ${locationLabel}:
@@ -471,8 +474,69 @@ function buildLiveVoicePrompt(
   const locationLabel =
     parsed.emergency?.location ||
     (threadTitle ? threadTitle.replace(/^medical\s*help\s*[:·-]?\s*/i, '').trim() : '') ||
-    'my saved pincode';
-  return `I need quick medical help right now near ${locationLabel}. Give me the shortest calm steps: which emergency number or hospital ER to call first, whether they have an ambulance, and how to reach or find the nearest 24×7 medical shop right now.`;
+    'my saved landmark';
+  return `I need quick medical help right now near ${locationLabel}. Give me the shortest calm steps: which emergency number or closest hospital ER to call first, whether they have an ambulance, and how to reach or find the nearest 24×7 medical shop right now.`;
+}
+
+function buildGoogleMapsSearchUrl(query: string): string {
+  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(query)}`;
+}
+
+function buildShareableEmergencyCard(
+  parsed: ParsedMedicalHelpBlueprint,
+  locationLabel: string,
+  country: string,
+  ambNum: string,
+  altAmb: string,
+  natNum: string,
+  mapsHospitalsUrl: string,
+  mapsPharmaciesUrl: string,
+): string {
+  const lines: string[] = [
+    `*MEDICAL HELP CARD — ${locationLabel || country}*`,
+    `Emergency Numbers (${country}):`,
+    `• Ambulance: ${ambNum}`,
+  ];
+  if (altAmb) lines.push(`• Maternal / Alt Ambulance: ${altAmb}`);
+  if (natNum) lines.push(`• National Emergency: ${natNum}`);
+
+  if (parsed.hospitals.length > 0) {
+    lines.push('', '*Closest Hospitals:*');
+    parsed.hospitals.forEach((h, idx) => {
+      const phones = [
+        h.emergencyPhone ? `ER ${h.emergencyPhone.raw}` : '',
+        h.phone ? `Desk ${h.phone.raw}` : '',
+      ]
+        .filter(Boolean)
+        .join(' | ');
+      lines.push(
+        `${idx + 1}. ${h.name}${h.area ? ` (${h.area})` : ''}`,
+        `   Ambulance: ${h.ambulanceText}${phones ? ` | ${phones}` : ''}`,
+      );
+      if (h.goodAt.length > 0) {
+        lines.push(`   Good at: ${h.goodAt.slice(0, 4).join(', ')}`);
+      }
+    });
+  }
+
+  if (parsed.pharmacies.length > 0) {
+    lines.push('', '*24×7 Medical Shops:*');
+    parsed.pharmacies.forEach((p, idx) => {
+      lines.push(
+        `${idx + 1}. ${p.name} — ${p.hours || 'Check hours'}${p.contact ? ` | ${p.contact.raw}` : ''}${p.area ? ` (${p.area})` : ''}`,
+      );
+    });
+  }
+
+  lines.push(
+    '',
+    '*Verify Live Distance on Google Maps:*',
+    `• Hospitals: ${mapsHospitalsUrl}`,
+    `• 24×7 Pharmacies: ${mapsPharmaciesUrl}`,
+    '',
+    '_Verify live ER/ambulance & stock status by phone before leaving._',
+  );
+  return lines.join('\n');
 }
 
 interface MedicalHelpDashboardProps {
@@ -491,7 +555,26 @@ export const MedicalHelpDashboard: React.FC<MedicalHelpDashboardProps> = ({
 
   const [copiedGem, setCopiedGem] = useState(false);
   const [copiedLive, setCopiedLive] = useState(false);
+  const [copiedCard, setCopiedCard] = useState(false);
+  const [downloadedCard, setDownloadedCard] = useState(false);
   const [showGemGuide, setShowGemGuide] = useState(true);
+
+  const emergency = parsed.emergency || {
+    country: 'India',
+    location: threadTitle ? threadTitle.replace(/^medical\s*help\s*[:·-]?\s*/i, '').trim() : '',
+    ambulanceNumber: '108',
+    altAmbulance: '102',
+    nationalEmergency: '112',
+    note: 'Dial immediately for emergencies and share your exact street landmark or nearby mall.',
+  };
+
+  const mapsQueryBase = [emergency.location, emergency.country].filter(Boolean).join(', ').trim();
+  const mapsHospitalsUrl = buildGoogleMapsSearchUrl(
+    mapsQueryBase ? `24x7 emergency hospitals near ${mapsQueryBase}` : '24x7 emergency hospitals near me',
+  );
+  const mapsPharmaciesUrl = buildGoogleMapsSearchUrl(
+    mapsQueryBase ? `24x7 medical store pharmacy near ${mapsQueryBase}` : '24x7 pharmacy near me',
+  );
 
   const gemInstructions = useMemo(
     () => buildGemInstructions(parsed, threadTitle),
@@ -501,29 +584,91 @@ export const MedicalHelpDashboard: React.FC<MedicalHelpDashboardProps> = ({
     () => buildLiveVoicePrompt(parsed, threadTitle),
     [parsed, threadTitle],
   );
+  const shareableCard = useMemo(
+    () =>
+      buildShareableEmergencyCard(
+        parsed,
+        emergency.location || 'My Area',
+        emergency.country || 'India',
+        emergency.ambulanceNumber || '108',
+        emergency.altAmbulance || '',
+        emergency.nationalEmergency || '112',
+        mapsHospitalsUrl,
+        mapsPharmaciesUrl,
+      ),
+    [
+      parsed,
+      emergency.location,
+      emergency.country,
+      emergency.ambulanceNumber,
+      emergency.altAmbulance,
+      emergency.nationalEmergency,
+      mapsHospitalsUrl,
+      mapsPharmaciesUrl,
+    ],
+  );
 
-  const handleCopy = async (text: string, which: 'gem' | 'live') => {
+  const whatsappShareUrl = `https://wa.me/?text=${encodeURIComponent(shareableCard)}`;
+  const mailtoShareUrl = `mailto:?subject=${encodeURIComponent(
+    `Medical Help Card — ${emergency.location || emergency.country}`,
+  )}&body=${encodeURIComponent(shareableCard.replace(/\*/g, ''))}`;
+
+  const handleCopy = async (text: string, which: 'gem' | 'live' | 'card') => {
     try {
       await navigator.clipboard.writeText(text);
       if (which === 'gem') {
         setCopiedGem(true);
         window.setTimeout(() => setCopiedGem(false), 1800);
-      } else {
+      } else if (which === 'live') {
         setCopiedLive(true);
         window.setTimeout(() => setCopiedLive(false), 1800);
+      } else {
+        setCopiedCard(true);
+        window.setTimeout(() => setCopiedCard(false), 1800);
       }
     } catch {
       // Ignore clipboard restrictions inside embedded frames
     }
   };
 
-  const emergency = parsed.emergency || {
-    country: 'India',
-    location: threadTitle ? threadTitle.replace(/^medical\s*help\s*[:·-]?\s*/i, '').trim() : '',
-    ambulanceNumber: '108',
-    altAmbulance: '102',
-    nationalEmergency: '112',
-    note: 'Dial immediately for emergencies and share your exact street landmark & pincode.',
+  const handleNativeShare = async () => {
+    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+      try {
+        await navigator.share({
+          title: `Medical Help — ${emergency.location || emergency.country}`,
+          text: shareableCard.replace(/\*/g, ''),
+        });
+        return;
+      } catch {
+        // User cancelled or share blocked — fallback to copy
+      }
+    }
+    await handleCopy(shareableCard.replace(/\*/g, ''), 'card');
+  };
+
+  const handleDownloadCard = () => {
+    try {
+      const cleanName = (emergency.location || 'medical-help')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '')
+        .slice(0, 40);
+      const blob = new Blob([shareableCard.replace(/\*/g, '')], {
+        type: 'text/plain;charset=utf-8',
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `medical-help-${cleanName || 'card'}.txt`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      setDownloadedCard(true);
+      window.setTimeout(() => setDownloadedCard(false), 1800);
+    } catch {
+      // Ignore download restrictions
+    }
   };
 
   const emergencyNumbers = [
@@ -616,6 +761,33 @@ export const MedicalHelpDashboard: React.FC<MedicalHelpDashboardProps> = ({
             {emergency.note}
           </p>
         )}
+
+        {/* Quick Real-Time Distance Verification on Google Maps */}
+        <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-white/15">
+          <span className="text-[10.5px] font-semibold uppercase tracking-wider text-rose-100/80">
+            Verify live distance:
+          </span>
+          <a
+            href={mapsHospitalsUrl}
+            target="_blank"
+            rel="noopener noreferrer nofollow"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/12 hover:bg-white/22 border border-white/20 text-[11px] font-semibold text-white transition-colors"
+          >
+            <MapPin className="w-3.5 h-3.5 text-emerald-300 shrink-0" aria-hidden="true" />
+            <span>Hospitals near landmark</span>
+            <ExternalLink className="w-3 h-3 opacity-75 shrink-0" aria-hidden="true" />
+          </a>
+          <a
+            href={mapsPharmaciesUrl}
+            target="_blank"
+            rel="noopener noreferrer nofollow"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/12 hover:bg-white/22 border border-white/20 text-[11px] font-semibold text-white transition-colors"
+          >
+            <Pill className="w-3.5 h-3.5 text-teal-200 shrink-0" aria-hidden="true" />
+            <span>24×7 shops near landmark</span>
+            <ExternalLink className="w-3 h-3 opacity-75 shrink-0" aria-hidden="true" />
+          </a>
+        </div>
       </section>
 
       {/* 2. Top 3 Nearby Hospitals (Ambulance status, contacts, how to reach, specialties) */}
@@ -822,6 +994,80 @@ export const MedicalHelpDashboard: React.FC<MedicalHelpDashboardProps> = ({
               </>
             )}
           </button>
+        </div>
+
+        {/* Share Anywhere Strip: WhatsApp, Email, Native Share (Telegram/SMS/Notes), Offline Download */}
+        <div className="rounded-2xl bg-slate-950/45 border border-white/12 p-3.5 flex flex-col gap-2.5">
+          <div className="text-[11px] font-extrabold uppercase tracking-wider text-emerald-300">
+            Send or Save This Emergency Card
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <a
+              href={whatsappShareUrl}
+              target="_blank"
+              rel="noopener noreferrer nofollow"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition-colors shadow-sm"
+            >
+              <MessageCircle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span>Send to WhatsApp</span>
+            </a>
+
+            <a
+              href={mailtoShareUrl}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/12 hover:bg-white/20 border border-white/20 text-white text-xs font-semibold transition-colors"
+            >
+              <Mail className="w-3.5 h-3.5 text-sky-200 shrink-0" aria-hidden="true" />
+              <span>Email</span>
+            </a>
+
+            <button
+              type="button"
+              onClick={() => void handleNativeShare()}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/12 hover:bg-white/20 border border-white/20 text-white text-xs font-semibold cursor-pointer transition-colors"
+            >
+              <Share2 className="w-3.5 h-3.5 text-indigo-200 shrink-0" aria-hidden="true" />
+              <span>Share (SMS / Telegram / Notes)</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void handleCopy(shareableCard.replace(/\*/g, ''), 'card')}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/12 hover:bg-white/20 border border-white/20 text-white text-xs font-semibold cursor-pointer transition-colors"
+            >
+              {copiedCard ? (
+                <>
+                  <Check className="w-3.5 h-3.5 text-emerald-300 shrink-0" aria-hidden="true" />
+                  <span>Card Copied</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="w-3.5 h-3.5 text-white/80 shrink-0" aria-hidden="true" />
+                  <span>Copy Summary</span>
+                </>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={handleDownloadCard}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/12 hover:bg-white/20 border border-white/20 text-white text-xs font-semibold cursor-pointer transition-colors"
+            >
+              {downloadedCard ? (
+                <>
+                  <Check className="w-3.5 h-3.5 text-emerald-300 shrink-0" aria-hidden="true" />
+                  <span>Saved Offline</span>
+                </>
+              ) : (
+                <>
+                  <Download className="w-3.5 h-3.5 text-amber-200 shrink-0" aria-hidden="true" />
+                  <span>Save Offline (.txt)</span>
+                </>
+              )}
+            </button>
+          </div>
+          <p className="text-[11px] text-white/65">
+            Tip: Send to your own WhatsApp chat or family group so everyone can tap emergency numbers &amp; Google Maps links instantly even in a rush.
+          </p>
         </div>
 
         {showGemGuide && (
