@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  BookOpen,
   Bus,
   Car,
   Check,
@@ -41,6 +42,7 @@ import {
   ShoppingBag,
   Snowflake,
   Sparkles,
+  Square,
   Star,
   Sun,
   Sunrise,
@@ -51,6 +53,7 @@ import {
   TrainFront,
   Trees,
   Utensils,
+  Volume2,
   Waves,
   X,
 } from 'lucide-react';
@@ -1945,15 +1948,42 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
   const [showTimelineModal, setShowTimelineModal] = useState(false);
   const [tourGuardianPlanIndex, setTourGuardianPlanIndex] = useState<number | null>(null);
   const [timelineCompareMode, setTimelineCompareMode] = useState<'all' | number>('all');
+  const [showTimelineSummary, setShowTimelineSummary] = useState(false);
+  const [isSpeakingSummary, setIsSpeakingSummary] = useState(false);
+
+  const stopTimelineSpeech = () => {
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+    }
+    setIsSpeakingSummary(false);
+  };
 
   useEffect(() => {
-    if (!showTimelineModal) return;
+    if (!showTimelineModal) {
+      stopTimelineSpeech();
+      return;
+    }
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setShowTimelineModal(false);
+      if (e.key === 'Escape') {
+        stopTimelineSpeech();
+        setShowTimelineModal(false);
+      }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [showTimelineModal]);
+
+  useEffect(() => {
+    stopTimelineSpeech();
+  }, [timelineCompareMode]);
+
+  useEffect(() => {
+    return () => {
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+    };
+  }, []);
 
   const [activePlanIndex, setActivePlanIndex] = useState(0);
 
@@ -4186,11 +4216,282 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
           );
         };
 
+        const summarizePlanData = (plan: TripTourPlan, planIdx: number) => {
+          const shortLabel = getPlanShortLabel(plan, planIdx);
+          const cleanName = plan.name.replace(/^Plan\s+[A-Z]\s*[—–:-]\s*/i, '').trim() || shortLabel;
+          const filtered = plan.stops.filter((s) => !isBreakOrFillerStop(s));
+          const stops = filtered.length > 0 ? filtered : plan.stops;
+
+          const dayGroups: Array<{
+            dayKey: string;
+            label: string;
+            stops: Array<{ stop: TripTimelineStop; catLabel: string; catKey: string; timeSlot: string }>;
+          }> = [];
+          const dayMap = new Map<string, (typeof dayGroups)[number]>();
+          let totalMinutes = 0;
+          let totalKm = 0;
+          let longLegCount = 0;
+          let walkLegs = 0;
+          let cabLegs = 0;
+          const categoryCounts = new Map<string, { label: string; count: number }>();
+
+          stops.forEach((stop, idx) => {
+            const cat = pickTimelineCategory(stop);
+            if (cat.key !== 'place' && cat.key !== 'stay') {
+              const prev = categoryCounts.get(cat.key) || { label: cat.label, count: 0 };
+              prev.count += 1;
+              categoryCounts.set(cat.key, prev);
+            }
+            const dInfo = resolveStopDateInfo(stop.day, tripStartDate, idx);
+            const timeSlot = formatTimeSlotDisplay(stop.time, stop.duration);
+            const label = dInfo.dayShort && dInfo.dayShort !== dInfo.dateLabel
+              ? `${dInfo.dayShort}, ${dInfo.dateLabel}`
+              : dInfo.dateLabel;
+            let group = dayMap.get(dInfo.dayKey);
+            if (!group) {
+              group = { dayKey: dInfo.dayKey, label, stops: [] };
+              dayMap.set(dInfo.dayKey, group);
+              dayGroups.push(group);
+            }
+            group.stops.push({ stop, catLabel: cat.label, catKey: cat.key, timeSlot });
+
+            if (idx < stops.length - 1) {
+              const nextStop = stops[idx + 1];
+              const nextDate = resolveStopDateInfo(nextStop.day, tripStartDate, idx + 1);
+              const leg = buildLegCommute(stop, nextStop, dInfo, nextDate, tripDestHint);
+              if (leg && leg.kind !== 'next-day') {
+                totalMinutes += leg.durationMinutes || 0;
+                totalKm += leg.distanceKm || 0;
+                if (leg.durationMinutes && leg.durationMinutes >= 45) longLegCount += 1;
+                if (leg.kind === 'walk') walkLegs += 1;
+                else cabLegs += 1;
+              }
+            }
+          });
+
+          const firstStartTime = dayGroups[0]?.stops[0]?.timeSlot || '';
+          const firstStartClock = firstStartTime.split(/[–-]/)[0]?.trim() || firstStartTime;
+          const topCats = Array.from(categoryCounts.values())
+            .sort((a, b) => b.count - a.count)
+            .slice(0, 3)
+            .map((c) => c.label.toLowerCase());
+          const paidAttractions = stops.filter((s) => {
+            const k = pickTimelineCategory(s).key;
+            return k === 'ride' || k === 'ticket' || k === 'temple' || k === 'food' || k === 'market';
+          }).length;
+
+          return {
+            shortLabel,
+            cleanName,
+            stops,
+            dayGroups,
+            totalMinutes,
+            totalKm,
+            longLegCount,
+            walkLegs,
+            cabLegs,
+            firstStartClock,
+            topCats,
+            costScore: totalKm * 1.4 + stops.length * 4 + cabLegs * 3 + paidAttractions * 2,
+          };
+        };
+
+        const buildPlanAdvisorSummary = (plan: TripTourPlan, planIdx: number) => {
+          const info = summarizePlanData(plan, planIdx);
+          const paragraphs: string[] = [];
+
+          paragraphs.push(
+            `Here is your quick advisor walkthrough for ${info.shortLabel}, ${info.cleanName}.` +
+              (activeHotelName
+                ? ` Since your base stay is ${activeHotelName}, you can start calm and return smoothly to the same spot.`
+                : '') +
+              (info.topCats.length > 0
+                ? ` This route focuses nicely on ${info.topCats.join(', ')}.`
+                : ''),
+          );
+
+          info.dayGroups.forEach((group, dIdx) => {
+            const first = group.stops[0];
+            if (!first) return;
+            const startClock = first.timeSlot.split(/[–-]/)[0]?.trim() || '';
+            const dayHeader = group.label ? `On ${group.label}` : `On Day ${dIdx + 1}`;
+            const opening = startClock
+              ? `${dayHeader}, ease into your morning and plan to start around ${startClock} at ${first.stop.location}.`
+              : `${dayHeader}, begin at ${first.stop.location}.`;
+
+            const restSteps: string[] = [];
+            for (let i = 1; i < group.stops.length; i += 1) {
+              const prevItem = group.stops[i - 1];
+              const currItem = group.stops[i];
+              const leg = buildLegCommute(
+                prevItem.stop,
+                currItem.stop,
+                resolveStopDateInfo(prevItem.stop.day, tripStartDate, i - 1),
+                resolveStopDateInfo(currItem.stop.day, tripStartDate, i),
+                tripDestHint,
+              );
+              let movePhrase = 'head next to';
+              if (leg && leg.kind !== 'next-day') {
+                const dur = leg.durationLabel ? `${leg.durationLabel} ` : '';
+                if (leg.kind === 'walk') movePhrase = `take an easy ${dur}walk to`;
+                else if (leg.kind === 'boat') movePhrase = `take a ${dur}boat ride to`;
+                else if (leg.kind === 'train') movePhrase = `hop on a ${dur}train ride to`;
+                else if (leg.kind === 'bus') movePhrase = `take a ${dur}bus ride to`;
+                else movePhrase = `take a ${dur}cab ride to`;
+              }
+              const atTime = currItem.timeSlot ? ` (${currItem.timeSlot})` : '';
+              const bufferNote =
+                leg?.durationMinutes && leg.durationMinutes >= 45
+                  ? ' — give yourself a little extra buffer on that stretch'
+                  : '';
+              restSteps.push(`${movePhrase} ${currItem.stop.location}${atTime}${bufferNote}`);
+            }
+
+            if (restSteps.length === 0) {
+              paragraphs.push(opening);
+            } else {
+              paragraphs.push(`${opening} From there, ${restSteps.join('; then ')}.`);
+            }
+          });
+
+          const totalTravel = [
+            info.totalMinutes > 0 ? formatTotalTravelMinutes(info.totalMinutes) : '',
+            info.totalKm > 0 ? formatTotalDistanceKm(info.totalKm) : '',
+          ]
+            .filter(Boolean)
+            .join(' and ');
+
+          paragraphs.push(
+            `Altogether, ${info.shortLabel} covers ${info.stops.length} stop${info.stops.length === 1 ? '' : 's'} across ${info.dayGroups.length} day${info.dayGroups.length === 1 ? '' : 's'}` +
+              (totalTravel ? ` with about ${totalTravel} of on-ground travel.` : '.') +
+              (info.longLegCount > 0
+                ? ' Keep water and a light buffer for the longer cab stretch.'
+                : ' Everything stays fairly relaxed and well-paced.'),
+          );
+
+          const wordCount = paragraphs.join(' ').split(/\s+/).length;
+          const mins = Math.max(1, Math.round(wordCount / 145));
+
+          return {
+            title: `${info.shortLabel} Advisor Summary`,
+            subtitle: `${info.cleanName} · ~${mins} min listen`,
+            paragraphs,
+            speechText: paragraphs.join(' '),
+          };
+        };
+
+        const buildComparisonAdvisorSummary = () => {
+          const summaries = parsed.plans.map((pl, idx) => summarizePlanData(pl, idx));
+          const paragraphs: string[] = [];
+
+          paragraphs.push(
+            `Here is a quick side-by-side comparison of ${summaries.map((s) => s.shortLabel).join(' and ')}.` +
+              (activeHotelName
+                ? ` Both are anchored around your stay at ${activeHotelName}, making starts and returns easy to compare.`
+                : ''),
+          );
+
+          summaries.forEach((s) => {
+            const samplePlaces = s.stops
+              .slice(0, 4)
+              .map((st) => st.location)
+              .join(', ');
+            const travelStr = [
+              s.totalMinutes > 0 ? formatTotalTravelMinutes(s.totalMinutes) : '',
+              s.totalKm > 0 ? formatTotalDistanceKm(s.totalKm) : '',
+            ]
+              .filter(Boolean)
+              .join(' · ');
+            paragraphs.push(
+              `${s.shortLabel} (${s.cleanName})` +
+                (s.firstStartClock ? ` starts around ${s.firstStartClock}` : '') +
+                ` and covers ${s.stops.length} stops` +
+                (samplePlaces ? `, including ${samplePlaces}` : '') +
+                '.' +
+                (s.topCats.length > 0
+                  ? ` It is a great fit if you want more ${s.topCats.join(', ')}.`
+                  : '') +
+                (travelStr ? ` Expect roughly ${travelStr} of travel across the itinerary.` : ''),
+            );
+          });
+
+          if (summaries.length >= 2) {
+            const sortedByCost = [...summaries].sort((a, b) => b.costScore - a.costScore);
+            const higher = sortedByCost[0];
+            const lower = sortedByCost[sortedByCost.length - 1];
+            const gapRatio = lower.costScore > 0 ? (higher.costScore - lower.costScore) / lower.costScore : 0;
+
+            let costHint = `As a rough cost hint only, both plans look fairly similar overall — your exact spend will depend on the cab, tickets, and choices you make on the day.`;
+            if (gapRatio >= 0.14) {
+              const reasonBits: string[] = [];
+              if (higher.stops.length > lower.stops.length) reasonBits.push('more stops');
+              if (higher.totalKm > lower.totalKm + 4) reasonBits.push('longer road distance');
+              const reasonText =
+                reasonBits.length > 0 ? ` because of ${reasonBits.join(' and ')}` : '';
+              costHint = `As a gentle cost hint only, ${higher.shortLabel} will likely run a bit higher than ${lower.shortLabel}${reasonText} — no exact numbers here so you stay free to decide comfortably.`;
+            }
+
+            const sortedByStops = [...summaries].sort((a, b) => b.stops.length - a.stops.length);
+            const fuller = sortedByStops[0];
+            const lighter = sortedByStops[sortedByStops.length - 1];
+            const pickLine =
+              fuller.shortLabel !== lighter.shortLabel
+                ? `Pick ${fuller.shortLabel} if you want to explore more places, or ${lighter.shortLabel} if you prefer a lighter, calmer pace.`
+                : `Pick whichever mix of highlights excites you most — both move at a similar pace.`;
+
+            paragraphs.push(`${pickLine} ${costHint}`);
+          }
+
+          const wordCount = paragraphs.join(' ').split(/\s+/).length;
+          const mins = Math.max(1, Math.round(wordCount / 145));
+
+          return {
+            title: 'Comparison Advisor Summary',
+            subtitle: `Comparing ${summaries.map((s) => s.shortLabel).join(' & ')} · ~${mins} min listen`,
+            paragraphs,
+            speechText: paragraphs.join(' '),
+          };
+        };
+
+        const activeSummary =
+          timelineCompareMode === 'all' || parsed.plans.length === 1
+            ? parsed.plans.length > 1
+              ? buildComparisonAdvisorSummary()
+              : buildPlanAdvisorSummary(parsed.plans[0], 0)
+            : buildPlanAdvisorSummary(
+                parsed.plans[timelineCompareMode] || parsed.plans[0],
+                typeof timelineCompareMode === 'number' ? timelineCompareMode : 0,
+              );
+
+        const canSpeak = typeof window !== 'undefined' && 'speechSynthesis' in window;
+        const handleToggleSpeakSummary = () => {
+          if (!canSpeak) {
+            setShowTimelineSummary(true);
+            return;
+          }
+          if (isSpeakingSummary) {
+            stopTimelineSpeech();
+            return;
+          }
+          setShowTimelineSummary(true);
+          window.speechSynthesis.cancel();
+          const utterance = new SpeechSynthesisUtterance(activeSummary.speechText);
+          utterance.rate = 0.98;
+          utterance.pitch = 1.0;
+          utterance.onend = () => setIsSpeakingSummary(false);
+          utterance.onerror = () => setIsSpeakingSummary(false);
+          setIsSpeakingSummary(true);
+          window.speechSynthesis.speak(utterance);
+        };
+
         return (
           <div
             className="fb-timeline-backdrop fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-4"
             onClick={(e) => {
-              if (e.target === e.currentTarget) setShowTimelineModal(false);
+              if (e.target === e.currentTarget) {
+                stopTimelineSpeech();
+                setShowTimelineModal(false);
+              }
             }}
           >
             <div
@@ -4253,16 +4554,93 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
                       ))}
                     </div>
                   )}
+
+                  {/* Summary Toggle */}
+                  <button
+                    type="button"
+                    onClick={() => setShowTimelineSummary((prev) => !prev)}
+                    aria-expanded={showTimelineSummary}
+                    title="Show advisor summary for the active view"
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-[11px] font-bold cursor-pointer transition-colors whitespace-nowrap ${
+                      showTimelineSummary
+                        ? 'fb-theme-btn shadow-xs'
+                        : 'bg-white/60 hover:bg-white/90 border-white/85 text-slate-800'
+                    }`}
+                  >
+                    <BookOpen className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    <span>Summary</span>
+                  </button>
+
+                  {/* Window Speaker (Reads active Compare All / Plan A / Plan B summary aloud) */}
+                  <button
+                    type="button"
+                    onClick={handleToggleSpeakSummary}
+                    aria-pressed={isSpeakingSummary}
+                    title={
+                      isSpeakingSummary
+                        ? 'Stop spoken summary'
+                        : `Listen to ${activeSummary.title}`
+                    }
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-[11px] font-bold cursor-pointer transition-colors whitespace-nowrap ${
+                      isSpeakingSummary
+                        ? 'bg-rose-600 hover:bg-rose-700 border-rose-700 text-white shadow-xs'
+                        : 'fb-theme-btn shadow-xs hover:opacity-95'
+                    }`}
+                  >
+                    {isSpeakingSummary ? (
+                      <>
+                        <Square className="w-3 h-3 fill-current shrink-0" aria-hidden="true" />
+                        <span>Stop</span>
+                      </>
+                    ) : (
+                      <>
+                        <Volume2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                        <span>Speak</span>
+                      </>
+                    )}
+                  </button>
+
                   <button
                     type="button"
                     aria-label="Close Timeline View"
-                    onClick={() => setShowTimelineModal(false)}
+                    onClick={() => {
+                      stopTimelineSpeech();
+                      setShowTimelineModal(false);
+                    }}
                     className="w-8 h-8 rounded-full bg-white/65 hover:bg-white/95 border border-white/85 text-slate-700 flex items-center justify-center cursor-pointer transition-colors shadow-xs"
                   >
                     <X className="w-4 h-4" aria-hidden="true" />
                   </button>
                 </div>
               </div>
+
+              {/* Frosted Advisor Summary Drawer (matches active Compare All / Plan A / Plan B view) */}
+              {showTimelineSummary && (
+                <div className="px-5 sm:px-6 py-3 border-b border-white/65 bg-white/48 backdrop-blur-xl shrink-0 max-h-[210px] overflow-y-auto">
+                  <div className="flex flex-wrap items-start justify-between gap-2 mb-1.5">
+                    <div>
+                      <h4 className="text-sm font-extrabold text-slate-900">
+                        {activeSummary.title}
+                      </h4>
+                      <div className="text-[11px] text-slate-600 font-medium">
+                        {activeSummary.subtitle}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowTimelineSummary(false)}
+                      className="text-[11px] font-semibold text-slate-600 hover:text-slate-900 cursor-pointer px-2 py-0.5 rounded-lg hover:bg-white/60"
+                    >
+                      Hide
+                    </button>
+                  </div>
+                  <div className="space-y-1.5 text-xs text-slate-800 leading-relaxed max-w-5xl">
+                    {activeSummary.paragraphs.map((para, pIdx) => (
+                      <p key={pIdx}>{para}</p>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               {/* Single shared horizontal scroll container so Plan A & Plan B align and scroll together */}
               <div className="fb-timeline-glass-canvas flex-1 overflow-x-auto overflow-y-auto px-4 sm:px-6 py-4">
