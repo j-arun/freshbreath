@@ -348,6 +348,19 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
   const [escalationContentTab, setEscalationContentTab] = useState<
     Record<string, 'request' | 'response'>
   >({});
+  const [copiedEscalationKey, setCopiedEscalationKey] = useState<string | null>(null);
+
+  const handleCopyEscalationText = async (key: string, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedEscalationKey(key);
+      window.setTimeout(() => {
+        setCopiedEscalationKey((prev) => (prev === key ? null : prev));
+      }, 1800);
+    } catch {
+      // Ignore clipboard permission errors
+    }
+  };
 
   const handleBackToMainThread = () => {
     setConfirmDeleteThreadId(null);
@@ -6475,14 +6488,66 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                                 </div>
 
                                 {activeDetailTab === 'request' ? (
-                                  <pre className="rounded-xl bg-white/75 border border-white/85 p-3.5 text-xs font-mono text-slate-900 whitespace-pre-wrap break-words leading-relaxed max-h-[48vh] overflow-y-auto">
-                                    {record.literalPrompt}
-                                  </pre>
+                                  <div className="relative">
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        void handleCopyEscalationText(
+                                          `${record.id}:request`,
+                                          record.literalPrompt,
+                                        )
+                                      }
+                                      aria-label="Copy full request prompt"
+                                      title="Copy full prompt"
+                                      className="absolute top-2.5 right-2.5 z-10 inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white/90 hover:bg-white border border-slate-200/90 text-[11px] font-semibold text-slate-700 hover:text-[var(--fb-heading)] shadow-xs cursor-pointer"
+                                    >
+                                      {copiedEscalationKey === `${record.id}:request` ? (
+                                        <>
+                                          <Check className="w-3 h-3 text-emerald-700" aria-hidden="true" />
+                                          <span>Copied</span>
+                                        </>
+                                      ) : (
+                                        <>
+                                          <Copy className="w-3 h-3" aria-hidden="true" />
+                                          <span>Copy</span>
+                                        </>
+                                      )}
+                                    </button>
+                                    <pre className="rounded-xl bg-white/75 border border-white/85 p-3.5 pr-20 text-xs font-mono text-slate-900 whitespace-pre-wrap break-words leading-relaxed max-h-[48vh] overflow-y-auto">
+                                      {record.literalPrompt}
+                                    </pre>
+                                  </div>
                                 ) : (
                                   <div className="flex flex-col gap-3">
-                                    <pre className="rounded-xl bg-white/75 border border-white/85 p-3.5 text-xs text-slate-800 whitespace-pre-wrap break-words leading-relaxed max-h-[48vh] overflow-y-auto font-sans">
-                                      {record.responseText}
-                                    </pre>
+                                    <div className="relative">
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          void handleCopyEscalationText(
+                                            `${record.id}:response`,
+                                            record.responseText,
+                                          )
+                                        }
+                                        aria-label="Copy full response"
+                                        title="Copy full response"
+                                        className="absolute top-2.5 right-2.5 z-10 inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white/90 hover:bg-white border border-slate-200/90 text-[11px] font-semibold text-slate-700 hover:text-[var(--fb-heading)] shadow-xs cursor-pointer"
+                                      >
+                                        {copiedEscalationKey === `${record.id}:response` ? (
+                                          <>
+                                            <Check className="w-3 h-3 text-emerald-700" aria-hidden="true" />
+                                            <span>Copied</span>
+                                          </>
+                                        ) : (
+                                          <>
+                                            <Copy className="w-3 h-3" aria-hidden="true" />
+                                            <span>Copy</span>
+                                          </>
+                                        )}
+                                      </button>
+                                      <pre className="rounded-xl bg-white/75 border border-white/85 p-3.5 pr-20 text-xs text-slate-800 whitespace-pre-wrap break-words leading-relaxed max-h-[48vh] overflow-y-auto font-sans">
+                                        {record.responseText}
+                                      </pre>
+                                    </div>
                                     {record.groundingLinks && record.groundingLinks.length > 0 && (
                                       <div className="flex flex-col gap-1">
                                         <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">

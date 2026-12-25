@@ -378,6 +378,10 @@ const TRIPS_FIELDS: BuilderFieldDef[] = [
       { id: 'local_food', label: 'Iconic Local Food & Cafes' },
       { id: 'markets_shopping', label: 'Markets & Shopping' },
       { id: 'viewpoints_nature', label: 'Viewpoints & Nature' },
+      { id: 'scenic_valleys', label: 'Scenic Valleys' },
+      { id: 'waterfalls', label: 'Waterfalls' },
+      { id: 'trekking', label: 'Trekking & Trails' },
+      { id: 'special_attractions', label: 'Special Attractions (Toy Train, Ropeway, etc.)' },
       { id: 'live_music', label: 'Live Music, Lounges & Pubs' },
       { id: 'family_fun', label: 'Family / Group Fun Activities' },
       { id: 'sunset_relax', label: 'Sunset Spots & Relaxation' },
@@ -404,6 +408,8 @@ const TRIPS_FIELDS: BuilderFieldDef[] = [
       { id: 'stays', label: 'Stay ranges & market reality' },
       { id: 'weather', label: 'Weather & crowd odds' },
       { id: 'food', label: 'Food & dining watch-outs' },
+      { id: 'trails_waterfalls', label: 'Valleys, waterfalls & trek conditions' },
+      { id: 'special_attractions_focus', label: 'Special area attractions (booking & timings)' },
       { id: 'backup', label: 'Rain / delay backup' },
     ],
     defaultValue: ['live_alerts', 'transit', 'stays', 'weather', 'food'],
@@ -1007,7 +1013,11 @@ export const LIFE_PROJECT_BUILDERS: Record<
         /\b(food|veg|vegetarian|non[- ]?veg|restaurant|restaurants|hotel|dining|cafe|cafes|buffet|street food|eat)\b/i.test(
           exploreCustom,
         );
-      const priorities = labelsFor(TRIPS_FIELDS, 'priorities', getArr(v, 'priorities'));
+      const priorityIds = getArr(v, 'priorities');
+      const priorities = labelsFor(TRIPS_FIELDS, 'priorities', priorityIds);
+      const wantsSpecialAttractions =
+        exploreCategoryIds.includes('special_attractions') ||
+        priorityIds.includes('special_attractions_focus');
       const note = getStr(v, 'note');
       const checkedOn = new Date().toLocaleDateString('en-US', {
         month: 'long',
@@ -1036,6 +1046,9 @@ export const LIFE_PROJECT_BUILDERS: Record<
         stayAvoid.length > 0 ? `Do NOT prioritize / avoid at stay: ${stayAvoid.join(', ')}.` : '',
         stayRequirement ? `Extra stay requirement: ${stayRequirement.replace(/\.$/, '')}.` : '',
         exploreCategories.length > 0 ? `What to explore — prioritize these vibes & signature local experiences: ${exploreCategories.join(', ')}.` : '',
+        wantsSpecialAttractions
+          ? `SPECIAL ATTRACTIONS TO DISCOVER FOR ${dest.toUpperCase()}: Actively identify the unique, iconic attraction(s) this destination is specifically famous for (for example, a heritage toy train in Ooty/Darjeeling, cable car/ropeway, houseboat, boat cruise, safari, light show, or signature ride) — do not stop at generic sightseeing. Include exact timings, advance booking window, approximate ticket price, official booking link, and practical tips for each.`
+          : '',
         exploreCustom ? `Specific explore ideas to definitely cover: ${exploreCustom.replace(/\.$/, '')}.` : '',
         !wantsFoodInExplore
           ? 'Do NOT include food, restaurants, cafes, or dining spots in the EXPLORE section unless explicitly requested.'
