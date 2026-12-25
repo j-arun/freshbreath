@@ -182,7 +182,7 @@ interface PlannerWorkspaceProps {
   onDeleteVault: (code: string) => Promise<void>;
 }
 
-type WorkspaceView = 'challenges' | 'daily' | 'coach' | 'settings';
+type WorkspaceView = 'challenges' | 'daily' | 'coach' | 'settings' | 'threads' | 'escalations';
 
 const PENDING_INFER_ALERT_DAYS = 8;
 
@@ -344,16 +344,17 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
   const operatingMode: AppOperatingMode = 'normal';
   const [judgingRecordId, setJudgingRecordId] = useState<string | null>(null);
   const judgeAbortRef = useRef<AbortController | null>(null);
-  const [showEscalationsModal, setShowEscalationsModal] = useState(false);
   const [escalationsTab, setEscalationsTab] = useState<'gemini' | 'claude'>('gemini');
-  const [showThreadsModal, setShowThreadsModal] = useState(false);
+  const [escalationContentTab, setEscalationContentTab] = useState<
+    Record<string, 'request' | 'response'>
+  >({});
 
-  const handleCloseEscalationsModal = () => {
-    setShowEscalationsModal(false);
-    setEscalationsAuditUnlocked(false);
-    setEscalationsTotpCode('');
-    setEscalationsUnlockError(null);
-    setExpandedAuditIds([]);
+  const handleBackToMainThread = () => {
+    setConfirmDeleteThreadId(null);
+    navigateToView('challenges');
+    if (activeChallengeId) {
+      setCreatingNew(false);
+    }
   };
 
   // Manual Inference Pipeline: RAM cache + AES-256-GCM pre-encrypted offload buffer
@@ -2963,27 +2964,42 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
               </div>
             )}
 
-            {view === 'challenges' && !creatingNew && !activeChallenge && (() => {
+            {(view === 'threads' || (view === 'challenges' && !creatingNew && !activeChallenge)) && (() => {
               const sortedThreads = [...payload.challenges].sort(
                 (a, b) =>
                   new Date(b.createdAt || b.updatedAt).getTime() -
                   new Date(a.createdAt || a.updatedAt).getTime(),
               );
+              const canGoBackToThread = Boolean(activeChallengeId);
               return (
-                <div className="w-full max-w-4xl glass-panel rounded-3xl overflow-hidden flex flex-col">
+                <div className="w-full max-w-5xl glass-panel rounded-3xl overflow-hidden flex flex-col">
                   <div className="px-5 py-3.5 sm:px-6 bg-[var(--fb-heading-band)] border-b border-slate-300/45 flex items-center justify-between gap-4">
-                    <div className="flex items-baseline gap-2.5 min-w-0">
-                      <h1 className="text-lg font-bold text-[var(--fb-heading)] tracking-tight">
-                        Threads
-                      </h1>
-                      <span className="text-xs font-mono text-slate-600 tabular-nums">
-                        {sortedThreads.length}
-                      </span>
+                    <div className="flex items-center gap-3 min-w-0">
+                      {canGoBackToThread && (
+                        <button
+                          type="button"
+                          onClick={handleBackToMainThread}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-[var(--fb-heading)] bg-white/60 hover:bg-white/90 border border-slate-300/60 rounded-lg cursor-pointer whitespace-nowrap shrink-0"
+                        >
+                          <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>Back</span>
+                        </button>
+                      )}
+                      <div className="flex items-baseline gap-2 min-w-0">
+                        <h1 className="text-lg font-bold text-[var(--fb-heading)] tracking-tight">
+                          Threads
+                        </h1>
+                        <span className="text-xs font-mono text-slate-600 tabular-nums">
+                          {sortedThreads.length}
+                        </span>
+                      </div>
                     </div>
                     <button
                       type="button"
                       onClick={() => {
+                        navigateToView('challenges');
                         setCreatingNew(true);
+                        setActiveChallengeId(null);
                         setIntakeStage('pick');
                         setNewKind('project');
                         setNewTemplateId('custom');
@@ -3004,6 +3020,68 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                         Click New Thread on the right to start a thread.
                       </p>
                     </div>
+                  ) : lockedThreadIds.length > 0 &&
+                    sortedThreads.some((c) => lockedThreadIds.includes(c.id)) ? (
+                    <div className="max-w-md mx-auto w-full flex flex-col gap-4 py-8 px-6">
+                      <div className="flex items-start gap-3">
+                        <Lock className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" aria-hidden="true" />
+                        <div>
+                          <h3 className="text-sm font-bold text-slate-900">
+                            One-Time Unlock for All Threads
+                          </h3>
+                          <p className="text-xs text-slate-600 mt-1 leading-relaxed">
+                            Enter your 6-digit Authenticator code once to unlock all {sortedThreads.length} threads for this session.
+                          </p>
+                        </div>
+                      </div>
+
+                      {!totpEnabled || threadNeedsTotpSetup ? (
+                        <div className="flex flex-col gap-3">
+                          <div className="rounded-xl border border-amber-200/80 bg-amber-50/65 px-3.5 py-2.5 text-xs text-amber-950 leading-relaxed">
+                            <span className="font-semibold">Authenticator Setup Needed: </span>
+                            Pair your Authenticator app once below to unlock all threads.
+                          </div>
+                          <AuthenticatorEnrollmentPanel
+                            token={token}
+                            totpEnabled={totpEnabled}
+                            onEnrolled={() => {
+                              onTotpEnrolled();
+                              setThreadNeedsTotpSetup(false);
+                              setThreadUnlockError(null);
+                            }}
+                          />
+                        </div>
+                      ) : (
+                        <form onSubmit={handleUnlockThread} className="flex flex-col gap-3">
+                          <input
+                            type="text"
+                            inputMode="numeric"
+                            maxLength={6}
+                            autoFocus
+                            value={threadUnlockCode}
+                            onChange={(e) =>
+                              setThreadUnlockCode(e.target.value.replace(/\D/g, '').slice(0, 6))
+                            }
+                            placeholder="Enter 6-digit code"
+                            aria-label="6-digit Authenticator code"
+                            className="w-full rounded-xl glass-input px-3.5 py-2.5 text-center text-base font-mono tracking-[0.35em]"
+                          />
+                          {threadUnlockError && (
+                            <div className="rounded-xl bg-red-50/80 border border-red-200/80 px-3 py-2 text-xs text-red-800">
+                              {threadUnlockError}
+                            </div>
+                          )}
+                          <button
+                            type="submit"
+                            disabled={unlockingThread || threadUnlockCode.trim().length !== 6}
+                            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold fb-theme-btn disabled:opacity-50 rounded-xl cursor-pointer"
+                          >
+                            <ShieldCheck className="w-4 h-4" aria-hidden="true" />
+                            <span>{unlockingThread ? 'Verifying...' : 'Unlock All Threads'}</span>
+                          </button>
+                        </form>
+                      )}
+                    </div>
                   ) : (
                     <div role="list" className="divide-y divide-slate-300/35">
                       {sortedThreads.map((ch, idx) => {
@@ -3023,10 +3101,12 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                             role="listitem"
                             className="flex flex-col hover:bg-white/45 transition-colors"
                           >
-                            <div className="px-4 sm:px-5 py-3 flex items-center gap-3">
+                            <div className="px-4 sm:px-6 py-3 flex items-center gap-3">
                               <button
                                 type="button"
                                 onClick={() => {
+                                  navigateToView('challenges');
+                                  setCreatingNew(false);
                                   setActiveChallengeId(ch.id);
                                   setResolvedLockerOpen(false);
                                   setThreadUnlockCode('');
@@ -3084,7 +3164,7 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
                             </div>
 
                             {isConfirmingDelete && (
-                              <div className="mx-4 sm:mx-5 mb-3 px-3 py-2 rounded-xl bg-red-50/85 border border-red-200/80 flex items-center justify-between gap-2 text-[11px]">
+                              <div className="mx-4 sm:mx-6 mb-3 px-3 py-2 rounded-xl bg-red-50/85 border border-red-200/80 flex items-center justify-between gap-2 text-[11px]">
                                 <span className="text-red-900 font-medium">Delete thread?</span>
                                 <div className="flex items-center gap-1.5 shrink-0">
                                   <button
@@ -6143,6 +6223,299 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
               </div>
               );
             })()}
+
+            {view === 'escalations' && (() => {
+              const allAuditEntries = payload.challenges
+                .flatMap((ch) =>
+                  ch.escalationHistory.map((esc) => ({
+                    challengeId: ch.id,
+                    challengeTitle: ch.title,
+                    templateId: ch.templateId,
+                    kind: ch.kind,
+                    record: esc,
+                  })),
+                )
+                .sort(
+                  (a, b) =>
+                    new Date(b.record.createdAt).getTime() -
+                    new Date(a.record.createdAt).getTime(),
+                );
+
+              const geminiEntries = allAuditEntries.filter(
+                (item) => item.record.provider === 'gemini',
+              );
+              const claudeEntries = allAuditEntries.filter(
+                (item) => item.record.provider !== 'gemini',
+              );
+              const visibleEntries =
+                escalationsTab === 'gemini' ? geminiEntries : claudeEntries;
+
+              const tabTotalTokens = visibleEntries.reduce(
+                (sum, item) =>
+                  sum +
+                  (item.record.totalTokens ??
+                    (item.record.inputTokens ?? 0) + (item.record.outputTokens ?? 0)),
+                0,
+              );
+
+              return (
+                <div className="w-full max-w-5xl glass-panel rounded-3xl overflow-hidden flex flex-col">
+                  <div className="px-5 py-3.5 sm:px-6 bg-[var(--fb-heading-band)] border-b border-slate-300/45 flex items-center justify-between gap-4">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <button
+                        type="button"
+                        onClick={handleBackToMainThread}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-[var(--fb-heading)] bg-white/60 hover:bg-white/90 border border-slate-300/60 rounded-lg cursor-pointer whitespace-nowrap shrink-0"
+                      >
+                        <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>Back</span>
+                      </button>
+                      <div className="flex items-baseline gap-2 min-w-0">
+                        <h1 className="text-lg font-bold text-[var(--fb-heading)] tracking-tight">
+                          Escalations
+                        </h1>
+                        <span className="text-xs font-mono text-slate-600 tabular-nums">
+                          {allAuditEntries.length}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Inbox Tabs: Gemini vs Claude */}
+                  <div className="px-4 sm:px-6 border-b border-slate-300/40 bg-white/35 flex flex-wrap items-center justify-between gap-3">
+                    <div
+                      role="tablist"
+                      aria-label="Escalation provider tabs"
+                      className="flex items-center gap-1"
+                    >
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={escalationsTab === 'gemini'}
+                        onClick={() => {
+                          setEscalationsTab('gemini');
+                          setExpandedAuditIds([]);
+                        }}
+                        className={`px-4 py-2.5 text-xs font-semibold border-b-2 transition-colors cursor-pointer whitespace-nowrap ${
+                          escalationsTab === 'gemini'
+                            ? 'border-[var(--fb-btn-bg)] text-[var(--fb-heading)]'
+                            : 'border-transparent text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        Gemini ({geminiEntries.length})
+                      </button>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={escalationsTab === 'claude'}
+                        onClick={() => {
+                          setEscalationsTab('claude');
+                          setExpandedAuditIds([]);
+                        }}
+                        className={`px-4 py-2.5 text-xs font-semibold border-b-2 transition-colors cursor-pointer whitespace-nowrap ${
+                          escalationsTab === 'claude'
+                            ? 'border-[var(--fb-btn-bg)] text-[var(--fb-heading)]'
+                            : 'border-transparent text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        Claude ({claudeEntries.length})
+                      </button>
+                    </div>
+                    <span className="text-[11px] font-mono text-slate-600 tabular-nums py-2">
+                      {tabTotalTokens.toLocaleString()} tokens
+                    </span>
+                  </div>
+
+                  {visibleEntries.length === 0 ? (
+                    <div className="px-6 py-14 text-center flex flex-col items-center gap-2">
+                      <p className="text-sm font-semibold text-slate-800">
+                        No {escalationsTab === 'gemini' ? 'Gemini' : 'Claude'} escalations yet
+                      </p>
+                      <p className="text-xs text-slate-600 max-w-sm">
+                        Requests sent to {escalationsTab === 'gemini' ? 'Gemini' : 'Claude'} will appear in this inbox.
+                      </p>
+                    </div>
+                  ) : (
+                    <div role="list" className="divide-y divide-slate-300/35">
+                      {visibleEntries.map(({ challengeTitle, templateId, kind, record }) => {
+                        const isExpanded = expandedAuditIds.includes(record.id);
+                        const activeDetailTab =
+                          escalationContentTab[record.id] ?? 'request';
+                        const { Icon: GroupIcon, label: groupLabel, toneClass } =
+                          getThreadGroupMeta(templateId, kind);
+                        const hasTokenTelemetry =
+                          record.inputTokens !== undefined ||
+                          record.outputTokens !== undefined ||
+                          record.totalTokens !== undefined;
+                        const previewText = summarizeEscalationPreview(record.literalPrompt);
+
+                        return (
+                          <div
+                            key={record.id}
+                            role="listitem"
+                            className="flex flex-col hover:bg-white/45 transition-colors"
+                          >
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setExpandedAuditIds((prev) =>
+                                  prev.includes(record.id)
+                                    ? prev.filter((id) => id !== record.id)
+                                    : [...prev, record.id],
+                                )
+                              }
+                              aria-expanded={isExpanded}
+                              className="w-full px-4 sm:px-6 py-3 flex items-center gap-3 text-left cursor-pointer"
+                            >
+                              <span
+                                title={groupLabel}
+                                className={`w-8 h-8 rounded-lg border flex items-center justify-center shrink-0 ${toneClass}`}
+                              >
+                                <GroupIcon className="w-4 h-4" aria-hidden="true" />
+                              </span>
+
+                              <div className="min-w-0 flex-1">
+                                <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                                  <span className="text-sm font-semibold text-slate-900 truncate">
+                                    {challengeTitle}
+                                  </span>
+                                  {record.recordKind === 'stay_anchor' && (
+                                    <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-white/75 border border-slate-200 text-slate-700 whitespace-nowrap">
+                                      Stay Anchor
+                                    </span>
+                                  )}
+                                  {record.recordKind === 'explore_refresh' && (
+                                    <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-white/75 border border-slate-200 text-slate-700 whitespace-nowrap">
+                                      Explore Refresh
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="text-[11px] text-slate-600 truncate mt-0.5">
+                                  {previewText || formatProviderDisplayName(record.provider)}
+                                </div>
+                              </div>
+
+                              <div className="flex items-center gap-2.5 shrink-0">
+                                {record.model && (
+                                  <span className="hidden sm:inline-block font-mono text-[10px] px-1.5 py-0.5 rounded bg-white/65 border border-slate-200/80 text-slate-700">
+                                    {record.model}
+                                  </span>
+                                )}
+                                <span
+                                  title={formatInboxCreatedFull(record.createdAt)}
+                                  className="text-[11px] font-medium text-slate-600 tabular-nums whitespace-nowrap"
+                                >
+                                  {formatInboxDate(record.createdAt)}
+                                </span>
+                              </div>
+                            </button>
+
+                            {isExpanded && (
+                              <div className="px-4 sm:px-6 pb-4 pt-2 border-t border-slate-200/45 bg-white/35 flex flex-col gap-3 text-xs">
+                                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/50 pb-2">
+                                  <div
+                                    role="tablist"
+                                    aria-label="Request and Response tabs"
+                                    className="inline-flex items-center gap-1"
+                                  >
+                                    <button
+                                      type="button"
+                                      role="tab"
+                                      aria-selected={activeDetailTab === 'request'}
+                                      onClick={() =>
+                                        setEscalationContentTab((prev) => ({
+                                          ...prev,
+                                          [record.id]: 'request',
+                                        }))
+                                      }
+                                      className={`px-3 py-1.5 text-xs font-semibold rounded-t-lg border-b-2 transition-colors cursor-pointer whitespace-nowrap ${
+                                        activeDetailTab === 'request'
+                                          ? 'border-[var(--fb-btn-bg)] text-[var(--fb-heading)]'
+                                          : 'border-transparent text-slate-600 hover:text-slate-900'
+                                      }`}
+                                    >
+                                      Request
+                                    </button>
+                                    <button
+                                      type="button"
+                                      role="tab"
+                                      aria-selected={activeDetailTab === 'response'}
+                                      onClick={() =>
+                                        setEscalationContentTab((prev) => ({
+                                          ...prev,
+                                          [record.id]: 'response',
+                                        }))
+                                      }
+                                      className={`px-3 py-1.5 text-xs font-semibold rounded-t-lg border-b-2 transition-colors cursor-pointer whitespace-nowrap ${
+                                        activeDetailTab === 'response'
+                                          ? 'border-[var(--fb-btn-bg)] text-[var(--fb-heading)]'
+                                          : 'border-transparent text-slate-600 hover:text-slate-900'
+                                      }`}
+                                    >
+                                      Response
+                                    </button>
+                                  </div>
+
+                                  <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-600 tabular-nums">
+                                    <span>{new Date(record.createdAt).toLocaleString()}</span>
+                                    <span>
+                                      {record.latencyMs !== undefined
+                                        ? `${(record.latencyMs / 1000).toFixed(2)}s`
+                                        : '—'}
+                                    </span>
+                                    <span>
+                                      {hasTokenTelemetry
+                                        ? `${record.inputTokens ?? 0} in · ${record.outputTokens ?? 0} out (${
+                                            record.totalTokens ??
+                                            (record.inputTokens ?? 0) + (record.outputTokens ?? 0)
+                                          })${record.tokensEstimated ? ' est.' : ''}`
+                                        : 'No token data'}
+                                    </span>
+                                  </div>
+                                </div>
+
+                                {activeDetailTab === 'request' ? (
+                                  <pre className="rounded-xl bg-white/75 border border-white/85 p-3.5 text-xs font-mono text-slate-900 whitespace-pre-wrap break-words leading-relaxed max-h-[48vh] overflow-y-auto">
+                                    {record.literalPrompt}
+                                  </pre>
+                                ) : (
+                                  <div className="flex flex-col gap-3">
+                                    <pre className="rounded-xl bg-white/75 border border-white/85 p-3.5 text-xs text-slate-800 whitespace-pre-wrap break-words leading-relaxed max-h-[48vh] overflow-y-auto font-sans">
+                                      {record.responseText}
+                                    </pre>
+                                    {record.groundingLinks && record.groundingLinks.length > 0 && (
+                                      <div className="flex flex-col gap-1">
+                                        <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                                          Live Grounding Sources
+                                        </div>
+                                        <div className="flex flex-wrap gap-2">
+                                          {record.groundingLinks.map((link, idx) => (
+                                            <a
+                                              key={idx}
+                                              href={link.uri}
+                                              target="_blank"
+                                              rel="noopener noreferrer"
+                                              className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--fb-heading)] hover:underline bg-white/70 border border-white/80 rounded-md px-2 py-1"
+                                            >
+                                              <ExternalLink className="w-3 h-3 shrink-0" aria-hidden="true" />
+                                              <span className="truncate max-w-xs">{link.title || link.uri}</span>
+                                            </a>
+                                          ))}
+                                        </div>
+                                      </div>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
           </section>
         </div>
       </main>
@@ -6203,14 +6576,28 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
       <button
         type="button"
         onClick={() => {
-          setExpandedAuditIds([]);
-          setShowEscalationsModal(true);
+          if (view === 'escalations') {
+            handleBackToMainThread();
+          } else {
+            setExpandedAuditIds([]);
+            navigateToView('escalations');
+          }
         }}
         aria-label="Open Escalations Inbox"
-        title="Open Escalations Inbox"
-        className="fixed bottom-4 left-4 z-40 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl glass-panel hover:bg-white/90 text-xs font-semibold text-slate-800 shadow-[0_8px_22px_-8px_rgba(15,23,42,0.22)] transition-colors cursor-pointer"
+        aria-pressed={view === 'escalations'}
+        title={view === 'escalations' ? 'Back to Thread' : 'Open Escalations Inbox'}
+        className={`fixed bottom-4 left-4 z-40 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold shadow-[0_8px_22px_-8px_rgba(15,23,42,0.22)] transition-colors cursor-pointer ${
+          view === 'escalations'
+            ? 'fb-theme-btn'
+            : 'glass-panel hover:bg-white/90 text-slate-800'
+        }`}
       >
-        <History className="w-3.5 h-3.5 text-[var(--fb-heading)] shrink-0" aria-hidden="true" />
+        <History
+          className={`w-3.5 h-3.5 shrink-0 ${
+            view === 'escalations' ? 'text-white' : 'text-[var(--fb-heading)]'
+          }`}
+          aria-hidden="true"
+        />
         <span>Escalations</span>
       </button>
 
@@ -6218,522 +6605,30 @@ export const PlannerWorkspace: React.FC<PlannerWorkspaceProps> = ({
       <button
         type="button"
         onClick={() => {
-          setConfirmDeleteThreadId(null);
-          setShowThreadsModal(true);
+          if (view === 'threads') {
+            handleBackToMainThread();
+          } else {
+            setConfirmDeleteThreadId(null);
+            navigateToView('threads');
+          }
         }}
         aria-label="Open Threads Inbox"
-        title="Open Threads Inbox"
-        className="fixed bottom-4 right-4 z-40 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl glass-panel hover:bg-white/90 text-xs font-semibold text-slate-800 shadow-[0_8px_22px_-8px_rgba(15,23,42,0.22)] transition-colors cursor-pointer"
+        aria-pressed={view === 'threads'}
+        title={view === 'threads' ? 'Back to Thread' : 'Open Threads Inbox'}
+        className={`fixed bottom-4 right-4 z-40 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold shadow-[0_8px_22px_-8px_rgba(15,23,42,0.22)] transition-colors cursor-pointer ${
+          view === 'threads'
+            ? 'fb-theme-btn'
+            : 'glass-panel hover:bg-white/90 text-slate-800'
+        }`}
       >
-        <Layers className="w-3.5 h-3.5 text-[var(--fb-heading)] shrink-0" aria-hidden="true" />
+        <Layers
+          className={`w-3.5 h-3.5 shrink-0 ${
+            view === 'threads' ? 'text-white' : 'text-[var(--fb-heading)]'
+          }`}
+          aria-hidden="true"
+        />
         <span>Threads ({payload.challenges.length})</span>
       </button>
-
-      {/* Threads Inbox Modal Window */}
-      {showThreadsModal && (() => {
-        const sortedThreads = [...payload.challenges].sort(
-          (a, b) =>
-            new Date(b.createdAt || b.updatedAt).getTime() -
-            new Date(a.createdAt || a.updatedAt).getTime(),
-        );
-        return (
-          <div
-            className="fixed inset-0 z-50 glass-overlay flex items-center justify-center p-4"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="threads-modal-title"
-          >
-            <div className="w-full max-w-4xl glass-modal rounded-3xl overflow-hidden flex flex-col max-h-[88vh]">
-              <div className="px-5 py-3.5 sm:px-6 bg-[var(--fb-heading-band)] border-b border-slate-300/45 flex items-center justify-between gap-4">
-                <div className="flex items-baseline gap-2.5 min-w-0">
-                  <h2
-                    id="threads-modal-title"
-                    className="text-base font-bold text-[var(--fb-heading)] tracking-tight"
-                  >
-                    Threads
-                  </h2>
-                  <span className="text-xs font-mono text-slate-600 tabular-nums">
-                    {sortedThreads.length}
-                  </span>
-                </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      navigateToView('challenges');
-                      setCreatingNew(true);
-                      setActiveChallengeId(null);
-                      setIntakeStage('pick');
-                      setNewKind('project');
-                      setNewTemplateId('custom');
-                      setNewTitle('');
-                      setNewContext('');
-                      setShowThreadsModal(false);
-                    }}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold fb-theme-btn rounded-xl cursor-pointer whitespace-nowrap"
-                  >
-                    <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>New Thread</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setConfirmDeleteThreadId(null);
-                      setShowThreadsModal(false);
-                    }}
-                    aria-label="Close Threads window"
-                    className="p-1.5 text-slate-600 hover:text-slate-950 rounded-lg hover:bg-white/60 cursor-pointer"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                </div>
-              </div>
-
-              <div className="overflow-y-auto flex-1">
-                {sortedThreads.length === 0 ? (
-                  <div className="px-6 py-14 text-center flex flex-col items-center gap-2">
-                    <p className="text-sm font-semibold text-slate-800">Your inbox is empty</p>
-                    <p className="text-xs text-slate-600 max-w-sm">
-                      Click New Thread on the right to start a thread.
-                    </p>
-                  </div>
-                ) : lockedThreadIds.length > 0 &&
-                  sortedThreads.some((c) => lockedThreadIds.includes(c.id)) ? (
-                  <div className="max-w-md mx-auto w-full flex flex-col gap-4 py-8 px-6">
-                    <div className="flex items-start gap-3">
-                      <Lock className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" aria-hidden="true" />
-                      <div>
-                        <h3 className="text-sm font-bold text-slate-900">
-                          One-Time Unlock for All Threads
-                        </h3>
-                        <p className="text-xs text-slate-600 mt-1 leading-relaxed">
-                          Enter your 6-digit Authenticator code once to unlock all {sortedThreads.length} threads for this session.
-                        </p>
-                      </div>
-                    </div>
-
-                    {!totpEnabled || threadNeedsTotpSetup ? (
-                      <div className="flex flex-col gap-3">
-                        <div className="rounded-xl border border-amber-200/80 bg-amber-50/65 px-3.5 py-2.5 text-xs text-amber-950 leading-relaxed">
-                          <span className="font-semibold">Authenticator Setup Needed: </span>
-                          Pair your Authenticator app once below to unlock all threads.
-                        </div>
-                        <AuthenticatorEnrollmentPanel
-                          token={token}
-                          totpEnabled={totpEnabled}
-                          onEnrolled={() => {
-                            onTotpEnrolled();
-                            setThreadNeedsTotpSetup(false);
-                            setThreadUnlockError(null);
-                          }}
-                        />
-                      </div>
-                    ) : (
-                      <form onSubmit={handleUnlockThread} className="flex flex-col gap-3">
-                        <input
-                          type="text"
-                          inputMode="numeric"
-                          maxLength={6}
-                          autoFocus
-                          value={threadUnlockCode}
-                          onChange={(e) =>
-                            setThreadUnlockCode(e.target.value.replace(/\D/g, '').slice(0, 6))
-                          }
-                          placeholder="Enter 6-digit code"
-                          aria-label="6-digit Authenticator code"
-                          className="w-full rounded-xl glass-input px-3.5 py-2.5 text-center text-base font-mono tracking-[0.35em]"
-                        />
-                        {threadUnlockError && (
-                          <div className="rounded-xl bg-red-50/80 border border-red-200/80 px-3 py-2 text-xs text-red-800">
-                            {threadUnlockError}
-                          </div>
-                        )}
-                        <button
-                          type="submit"
-                          disabled={unlockingThread || threadUnlockCode.trim().length !== 6}
-                          className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold fb-theme-btn disabled:opacity-50 rounded-xl cursor-pointer"
-                        >
-                          <ShieldCheck className="w-4 h-4" aria-hidden="true" />
-                          <span>{unlockingThread ? 'Verifying...' : 'Unlock All Threads'}</span>
-                        </button>
-                      </form>
-                    )}
-                  </div>
-                ) : (
-                  <div role="list" className="divide-y divide-slate-300/35">
-                    {sortedThreads.map((ch, idx) => {
-                      const isLocked = lockedThreadIds.includes(ch.id);
-                      const isConfirmingDelete = confirmDeleteThreadId === ch.id;
-                      const isDeleting = deletingThreadId === ch.id;
-                      const displayTitle = isLocked
-                        ? `Encrypted Thread #${String(idx + 1).padStart(2, '0')}`
-                        : ch.title;
-                      const { Icon: GroupIcon, label: groupLabel, toneClass } =
-                        getThreadGroupMeta(ch.templateId, ch.kind);
-                      const madeAt = ch.createdAt || ch.updatedAt;
-
-                      return (
-                        <div
-                          key={ch.id}
-                          role="listitem"
-                          className="flex flex-col hover:bg-white/55 transition-colors"
-                        >
-                          <div className="px-4 sm:px-6 py-3 flex items-center gap-3">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                navigateToView('challenges');
-                                setCreatingNew(false);
-                                setActiveChallengeId(ch.id);
-                                setResolvedLockerOpen(false);
-                                setThreadUnlockCode('');
-                                setThreadUnlockError(null);
-                                setConfirmDeleteThreadId(null);
-                                setPausedNotice(null);
-                                setError(null);
-                                setShowThreadsModal(false);
-                              }}
-                              className="flex-1 min-w-0 flex items-center gap-3 text-left cursor-pointer"
-                            >
-                              <span
-                                title={ch.templateLabel || groupLabel}
-                                className={`w-8 h-8 rounded-lg border flex items-center justify-center shrink-0 ${
-                                  isLocked
-                                    ? 'bg-slate-100/85 border-slate-200 text-slate-700'
-                                    : toneClass
-                                }`}
-                              >
-                                {isLocked ? (
-                                  <Lock className="w-4 h-4" aria-hidden="true" />
-                                ) : (
-                                  <GroupIcon className="w-4 h-4" aria-hidden="true" />
-                                )}
-                              </span>
-                              <div className="min-w-0 flex-1">
-                                <div className="text-sm font-semibold text-slate-900 truncate">
-                                  {displayTitle}
-                                </div>
-                                <div className="text-[11px] text-slate-600 truncate mt-0.5">
-                                  {isLocked
-                                    ? 'Unlock required'
-                                    : ch.templateLabel || groupLabel}
-                                  {madeAt ? ` · Created ${formatInboxCreatedFull(madeAt)}` : ''}
-                                </div>
-                              </div>
-                              <span
-                                title={formatInboxCreatedFull(madeAt)}
-                                className="text-[11px] font-medium text-slate-600 tabular-nums whitespace-nowrap shrink-0"
-                              >
-                                {formatInboxDate(madeAt)}
-                              </span>
-                            </button>
-
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setConfirmDeleteThreadId(isConfirmingDelete ? null : ch.id)
-                              }
-                              aria-label={`Delete ${displayTitle}`}
-                              title="Delete"
-                              className="p-1.5 rounded-md text-slate-400 hover:text-red-700 hover:bg-red-50/80 transition-colors shrink-0 cursor-pointer"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                            </button>
-                          </div>
-
-                          {isConfirmingDelete && (
-                            <div className="mx-4 sm:mx-6 mb-3 px-3 py-2 rounded-xl bg-red-50/85 border border-red-200/80 flex items-center justify-between gap-2 text-[11px]">
-                              <span className="text-red-900 font-medium">Delete thread?</span>
-                              <div className="flex items-center gap-1.5 shrink-0">
-                                <button
-                                  type="button"
-                                  disabled={isDeleting}
-                                  onClick={() => setConfirmDeleteThreadId(null)}
-                                  className="px-2 py-0.5 text-slate-700 bg-white/85 rounded cursor-pointer"
-                                >
-                                  Cancel
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={isDeleting}
-                                  onClick={() => void handleDeleteThread(ch.id)}
-                                  className="px-2 py-0.5 font-semibold text-white bg-red-700 hover:bg-red-800 disabled:opacity-50 rounded cursor-pointer"
-                                >
-                                  {isDeleting ? 'Deleting...' : 'Delete'}
-                                </button>
-                              </div>
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            </div>
-          </div>
-        );
-      })()}
-
-      {/* Escalations Inbox Modal Window (Gemini & Claude Tabs) */}
-      {showEscalationsModal && (() => {
-        const allAuditEntries = payload.challenges
-          .flatMap((ch) =>
-            ch.escalationHistory.map((esc) => ({
-              challengeId: ch.id,
-              challengeTitle: ch.title,
-              templateId: ch.templateId,
-              kind: ch.kind,
-              record: esc,
-            })),
-          )
-          .sort(
-            (a, b) =>
-              new Date(b.record.createdAt).getTime() - new Date(a.record.createdAt).getTime(),
-          );
-
-        const geminiEntries = allAuditEntries.filter((item) => item.record.provider === 'gemini');
-        const claudeEntries = allAuditEntries.filter((item) => item.record.provider !== 'gemini');
-        const visibleEntries = escalationsTab === 'gemini' ? geminiEntries : claudeEntries;
-
-        const tabTotalTokens = visibleEntries.reduce(
-          (sum, item) =>
-            sum +
-            (item.record.totalTokens ??
-              (item.record.inputTokens ?? 0) + (item.record.outputTokens ?? 0)),
-          0,
-        );
-
-        return (
-          <div
-            className="fixed inset-0 z-50 glass-overlay flex items-center justify-center p-4"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="escalations-audit-modal-title"
-          >
-            <div className="w-full max-w-4xl glass-modal rounded-3xl overflow-hidden flex flex-col max-h-[88vh]">
-              <div className="px-5 py-3.5 sm:px-6 bg-[var(--fb-heading-band)] border-b border-slate-300/45 flex items-center justify-between gap-4">
-                <div className="flex items-baseline gap-2.5 min-w-0">
-                  <h2
-                    id="escalations-audit-modal-title"
-                    className="text-base font-bold text-[var(--fb-heading)] tracking-tight"
-                  >
-                    Escalations
-                  </h2>
-                  <span className="text-xs font-mono text-slate-600 tabular-nums">
-                    {allAuditEntries.length}
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={handleCloseEscalationsModal}
-                  aria-label="Close Escalations"
-                  className="p-1.5 text-slate-600 hover:text-slate-950 rounded-lg hover:bg-white/60 cursor-pointer"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-
-              {/* Inbox Tabs: Gemini vs Claude */}
-              <div className="px-4 sm:px-6 border-b border-slate-300/40 bg-white/35 flex flex-wrap items-center justify-between gap-3">
-                <div role="tablist" aria-label="Escalation provider tabs" className="flex items-center gap-1">
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={escalationsTab === 'gemini'}
-                    onClick={() => {
-                      setEscalationsTab('gemini');
-                      setExpandedAuditIds([]);
-                    }}
-                    className={`px-4 py-2.5 text-xs font-semibold border-b-2 transition-colors cursor-pointer whitespace-nowrap ${
-                      escalationsTab === 'gemini'
-                        ? 'border-[var(--fb-btn-bg)] text-[var(--fb-heading)]'
-                        : 'border-transparent text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    Gemini ({geminiEntries.length})
-                  </button>
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={escalationsTab === 'claude'}
-                    onClick={() => {
-                      setEscalationsTab('claude');
-                      setExpandedAuditIds([]);
-                    }}
-                    className={`px-4 py-2.5 text-xs font-semibold border-b-2 transition-colors cursor-pointer whitespace-nowrap ${
-                      escalationsTab === 'claude'
-                        ? 'border-[var(--fb-btn-bg)] text-[var(--fb-heading)]'
-                        : 'border-transparent text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    Claude ({claudeEntries.length})
-                  </button>
-                </div>
-                <span className="text-[11px] font-mono text-slate-600 tabular-nums py-2">
-                  {tabTotalTokens.toLocaleString()} tokens
-                </span>
-              </div>
-
-              <div className="overflow-y-auto flex-1">
-                {visibleEntries.length === 0 ? (
-                  <div className="px-6 py-14 text-center flex flex-col items-center gap-2">
-                    <p className="text-sm font-semibold text-slate-800">
-                      No {escalationsTab === 'gemini' ? 'Gemini' : 'Claude'} escalations yet
-                    </p>
-                    <p className="text-xs text-slate-600 max-w-sm">
-                      Requests sent to {escalationsTab === 'gemini' ? 'Gemini' : 'Claude'} will appear in this inbox.
-                    </p>
-                  </div>
-                ) : (
-                  <div role="list" className="divide-y divide-slate-300/35">
-                    {visibleEntries.map(({ challengeTitle, templateId, kind, record }) => {
-                      const isExpanded = expandedAuditIds.includes(record.id);
-                      const { Icon: GroupIcon, label: groupLabel, toneClass } =
-                        getThreadGroupMeta(templateId, kind);
-                      const hasTokenTelemetry =
-                        record.inputTokens !== undefined ||
-                        record.outputTokens !== undefined ||
-                        record.totalTokens !== undefined;
-                      const previewText = summarizeEscalationPreview(record.literalPrompt);
-
-                      return (
-                        <div
-                          key={record.id}
-                          role="listitem"
-                          className="flex flex-col hover:bg-white/50 transition-colors"
-                        >
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setExpandedAuditIds((prev) =>
-                                prev.includes(record.id)
-                                  ? prev.filter((id) => id !== record.id)
-                                  : [...prev, record.id],
-                              )
-                            }
-                            aria-expanded={isExpanded}
-                            className="w-full px-4 sm:px-6 py-3 flex items-center gap-3 text-left cursor-pointer"
-                          >
-                            <span
-                              title={groupLabel}
-                              className={`w-8 h-8 rounded-lg border flex items-center justify-center shrink-0 ${toneClass}`}
-                            >
-                              <GroupIcon className="w-4 h-4" aria-hidden="true" />
-                            </span>
-
-                            <div className="min-w-0 flex-1">
-                              <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-                                <span className="text-sm font-semibold text-slate-900 truncate">
-                                  {challengeTitle}
-                                </span>
-                                {record.recordKind === 'stay_anchor' && (
-                                  <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-white/75 border border-slate-200 text-slate-700 whitespace-nowrap">
-                                    Stay Anchor
-                                  </span>
-                                )}
-                                {record.recordKind === 'explore_refresh' && (
-                                  <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-white/75 border border-slate-200 text-slate-700 whitespace-nowrap">
-                                    Explore Refresh
-                                  </span>
-                                )}
-                              </div>
-                              <div className="text-[11px] text-slate-600 truncate mt-0.5">
-                                {previewText || formatProviderDisplayName(record.provider)}
-                              </div>
-                            </div>
-
-                            <div className="flex items-center gap-2.5 shrink-0">
-                              {record.model && (
-                                <span className="hidden sm:inline-block font-mono text-[10px] px-1.5 py-0.5 rounded bg-white/65 border border-slate-200/80 text-slate-700">
-                                  {record.model}
-                                </span>
-                              )}
-                              <span
-                                title={formatInboxCreatedFull(record.createdAt)}
-                                className="text-[11px] font-medium text-slate-600 tabular-nums whitespace-nowrap"
-                              >
-                                {formatInboxDate(record.createdAt)}
-                              </span>
-                            </div>
-                          </button>
-
-                          {isExpanded && (
-                            <div className="px-4 sm:px-6 pb-4 pt-2 border-t border-slate-200/45 bg-white/35 flex flex-col gap-3 text-xs">
-                              <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-600 tabular-nums">
-                                <span className="inline-flex items-center gap-1">
-                                  <Clock className="w-3 h-3 text-slate-400" aria-hidden="true" />
-                                  {new Date(record.createdAt).toLocaleString()}
-                                </span>
-                                <span>
-                                  Duration:{' '}
-                                  <span className="font-semibold text-slate-800">
-                                    {record.latencyMs !== undefined
-                                      ? `${(record.latencyMs / 1000).toFixed(2)}s`
-                                      : 'Not recorded'}
-                                  </span>
-                                </span>
-                                <span>
-                                  Tokens:{' '}
-                                  <span className="font-semibold text-slate-800">
-                                    {hasTokenTelemetry
-                                      ? `${record.inputTokens ?? 0} in · ${record.outputTokens ?? 0} out · ${
-                                          record.totalTokens ??
-                                          (record.inputTokens ?? 0) + (record.outputTokens ?? 0)
-                                        } total${record.tokensEstimated ? ' (est.)' : ''}`
-                                      : 'Not recorded'}
-                                  </span>
-                                </span>
-                              </div>
-                              <div>
-                                <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 mb-1">
-                                  Exact Prompt Sent
-                                </div>
-                                <pre className="rounded-xl bg-white/75 border border-white/85 p-3 text-xs font-mono text-slate-900 whitespace-pre-wrap break-words leading-relaxed max-h-56 overflow-y-auto">
-                                  {record.literalPrompt}
-                                </pre>
-                              </div>
-                              <div>
-                                <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 mb-1">
-                                  Response Received
-                                </div>
-                                <pre className="rounded-xl bg-white/75 border border-white/85 p-3 text-xs text-slate-800 whitespace-pre-wrap break-words leading-relaxed max-h-64 overflow-y-auto font-sans">
-                                  {record.responseText}
-                                </pre>
-                              </div>
-                              {record.groundingLinks && record.groundingLinks.length > 0 && (
-                                <div className="flex flex-col gap-1">
-                                  <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-                                    Live Grounding Sources
-                                  </div>
-                                  <div className="flex flex-wrap gap-2">
-                                    {record.groundingLinks.map((link, idx) => (
-                                      <a
-                                        key={idx}
-                                        href={link.uri}
-                                        target="_blank"
-                                        rel="noopener noreferrer"
-                                        className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--fb-heading)] hover:underline bg-white/70 border border-white/80 rounded-md px-2 py-1"
-                                      >
-                                        <ExternalLink className="w-3 h-3 shrink-0" aria-hidden="true" />
-                                        <span className="truncate max-w-xs">{link.title || link.uri}</span>
-                                      </a>
-                                    ))}
-                                  </div>
-                                </div>
-                              )}
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            </div>
-          </div>
-        );
-      })()}
 
       {/* Setup Guide Modal (opened from Settings last section link) */}
     </div>
