@@ -4216,6 +4216,46 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
           );
         };
 
+        const getOrdinalSuffix = (n: number): string => {
+          const mod100 = n % 100;
+          if (mod100 >= 11 && mod100 <= 13) return `${n}th`;
+          switch (n % 10) {
+            case 1:
+              return `${n}st`;
+            case 2:
+              return `${n}nd`;
+            case 3:
+              return `${n}rd`;
+            default:
+              return `${n}th`;
+          }
+        };
+
+        const formatSpokenDayLabel = (rawDateLabel: string, fallbackDayShort?: string | null): string => {
+          const cleaned = (rawDateLabel || '').trim();
+          let dt: Date | null = null;
+          const dmy = cleaned.match(/\b(\d{1,2})\/(\d{1,2})\/(\d{4})\b/);
+          if (dmy) {
+            const candidate = new Date(Number(dmy[3]), Number(dmy[2]) - 1, Number(dmy[1]));
+            if (!Number.isNaN(candidate.getTime())) dt = candidate;
+          } else {
+            const iso = cleaned.match(/\b(\d{4})-(\d{2})-(\d{2})\b/);
+            if (iso) {
+              const candidate = new Date(Number(iso[1]), Number(iso[2]) - 1, Number(iso[3]));
+              if (!Number.isNaN(candidate.getTime())) dt = candidate;
+            }
+          }
+          if (dt) {
+            const weekday = dt.toLocaleDateString('en-US', { weekday: 'long' });
+            return `${getOrdinalSuffix(dt.getDate())} ${weekday}`;
+          }
+          if (fallbackDayShort) return fallbackDayShort;
+          return cleaned;
+        };
+
+        const formatSpokenTimeSlot = (slot: string): string =>
+          slot.replace(/\s*[–—-]\s*/g, ' to ').trim();
+
         const summarizePlanData = (plan: TripTourPlan, planIdx: number) => {
           const shortLabel = getPlanShortLabel(plan, planIdx);
           const cleanName = plan.name.replace(/^Plan\s+[A-Z]\s*[—–:-]\s*/i, '').trim() || shortLabel;
@@ -4244,9 +4284,7 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
             }
             const dInfo = resolveStopDateInfo(stop.day, tripStartDate, idx);
             const timeSlot = formatTimeSlotDisplay(stop.time, stop.duration);
-            const label = dInfo.dayShort && dInfo.dayShort !== dInfo.dateLabel
-              ? `${dInfo.dayShort}, ${dInfo.dateLabel}`
-              : dInfo.dateLabel;
+            const label = formatSpokenDayLabel(dInfo.dateLabel, dInfo.dayShort);
             let group = dayMap.get(dInfo.dayKey);
             if (!group) {
               group = { dayKey: dInfo.dayKey, label, stops: [] };
@@ -4339,7 +4377,7 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
                 else if (leg.kind === 'bus') movePhrase = `take a ${dur}bus ride to`;
                 else movePhrase = `take a ${dur}cab ride to`;
               }
-              const atTime = currItem.timeSlot ? ` (${currItem.timeSlot})` : '';
+              const atTime = currItem.timeSlot ? ` from ${formatSpokenTimeSlot(currItem.timeSlot)}` : '';
               const bufferNote =
                 leg?.durationMinutes && leg.durationMinutes >= 45
                   ? ' — give yourself a little extra buffer on that stretch'
