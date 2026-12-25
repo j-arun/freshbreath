@@ -488,6 +488,302 @@
     background: var(--fb-glass-bg);
     border-color: var(--fb-glass-border);
   }
+
+  /* ── Frosted Glassy Timeline View (Gemini & Claude) ─────────────────── */
+  .fb-timeline-backdrop {
+    background:
+      radial-gradient(ellipse 68% 58% at 18% 18%, rgba(56, 189, 248, 0.28) 0%, transparent 65%),
+      radial-gradient(ellipse 60% 52% at 84% 22%, rgba(45, 212, 191, 0.24) 0%, transparent 62%),
+      radial-gradient(ellipse 72% 60% at 52% 92%, rgba(99, 102, 241, 0.22) 0%, transparent 64%),
+      rgba(15, 23, 42, 0.42);
+    backdrop-filter: blur(14px) saturate(1.25);
+    -webkit-backdrop-filter: blur(14px) saturate(1.25);
+  }
+
+  [data-theme='mono'] .fb-timeline-backdrop {
+    background:
+      radial-gradient(ellipse 66% 54% at 20% 20%, rgba(255, 255, 255, 0.26) 0%, transparent 65%),
+      radial-gradient(ellipse 62% 52% at 80% 78%, rgba(161, 161, 170, 0.24) 0%, transparent 65%),
+      rgba(10, 10, 10, 0.50);
+  }
+
+  [data-theme='mist-teal'] .fb-timeline-backdrop {
+    background:
+      radial-gradient(ellipse 68% 58% at 18% 18%, rgba(45, 212, 191, 0.30) 0%, transparent 65%),
+      radial-gradient(ellipse 60% 54% at 82% 24%, rgba(125, 211, 252, 0.26) 0%, transparent 62%),
+      radial-gradient(ellipse 70% 58% at 50% 92%, rgba(20, 184, 166, 0.22) 0%, transparent 64%),
+      rgba(12, 34, 42, 0.44);
+  }
+
+  .fb-timeline-glass-shell {
+    position: relative;
+    background: linear-gradient(
+      148deg,
+      rgba(255, 255, 255, 0.72) 0%,
+      rgba(240, 249, 255, 0.58) 46%,
+      rgba(236, 253, 245, 0.62) 100%
+    );
+    backdrop-filter: blur(30px) saturate(1.45);
+    -webkit-backdrop-filter: blur(30px) saturate(1.45);
+    border: 1px solid rgba(255, 255, 255, 0.85);
+    box-shadow:
+      0 0 0 1px rgba(15, 23, 42, 0.08),
+      0 36px 96px -24px rgba(15, 23, 42, 0.44),
+      0 10px 28px -10px rgba(15, 23, 42, 0.14),
+      inset 0 1.5px 0 rgba(255, 255, 255, 0.96),
+      inset 1px 0 0 rgba(255, 255, 255, 0.72),
+      inset 0 -1px 0 rgba(255, 255, 255, 0.35);
+  }
+
+  [data-theme='mono'] .fb-timeline-glass-shell {
+    background: linear-gradient(
+      148deg,
+      rgba(255, 255, 255, 0.80) 0%,
+      rgba(250, 250, 250, 0.66) 52%,
+      rgba(244, 244, 245, 0.72) 100%
+    );
+    border-color: rgba(255, 255, 255, 0.92);
+  }
+
+  [data-theme='mist-teal'] .fb-timeline-glass-shell {
+    background: linear-gradient(
+      148deg,
+      rgba(240, 253, 250, 0.74) 0%,
+      rgba(236, 254, 255, 0.60) 48%,
+      rgba(224, 242, 254, 0.64) 100%
+    );
+  }
+
+  .fb-timeline-glass-header {
+    background: linear-gradient(
+      180deg,
+      rgba(255, 255, 255, 0.62) 0%,
+      rgba(255, 255, 255, 0.28) 100%
+    );
+    border-bottom: 1px solid rgba(255, 255, 255, 0.76);
+    box-shadow: 0 1px 0 rgba(15, 23, 42, 0.06);
+  }
+
+  .fb-timeline-glass-canvas {
+    position: relative;
+    background:
+      radial-gradient(ellipse 46% 62% at 14% 18%, rgba(56, 189, 248, 0.16) 0%, transparent 70%),
+      radial-gradient(ellipse 44% 58% at 88% 72%, rgba(45, 212, 191, 0.16) 0%, transparent 70%),
+      radial-gradient(ellipse 52% 48% at 50% 45%, rgba(255, 255, 255, 0.28) 0%, transparent 72%);
+  }
+
+  [data-theme='mono'] .fb-timeline-glass-canvas {
+    background:
+      radial-gradient(ellipse 50% 60% at 16% 20%, rgba(255, 255, 255, 0.45) 0%, transparent 70%),
+      radial-gradient(ellipse 48% 58% at 84% 76%, rgba(212, 212, 216, 0.28) 0%, transparent 70%);
+  }
+
+  .fb-timeline-glass-track {
+    position: relative;
+    background: linear-gradient(
+      160deg,
+      rgba(255, 255, 255, 0.56) 0%,
+      rgba(255, 255, 255, 0.34) 52%,
+      rgba(240, 249, 255, 0.42) 100%
+    );
+    backdrop-filter: blur(20px) saturate(1.3);
+    -webkit-backdrop-filter: blur(20px) saturate(1.3);
+    border: 1px solid rgba(255, 255, 255, 0.82);
+    box-shadow:
+      0 0 0 1px rgba(15, 23, 42, 0.055),
+      0 18px 42px -24px rgba(15, 23, 42, 0.22),
+      inset 0 1.5px 0 rgba(255, 255, 255, 0.92),
+      inset 1px 0 0 rgba(255, 255, 255, 0.55);
+  }
+
+  .fb-timeline-glass-stop {
+    background: linear-gradient(
+      165deg,
+      rgba(255, 255, 255, 0.72) 0%,
+      rgba(255, 255, 255, 0.48) 100%
+    );
+    backdrop-filter: blur(14px) saturate(1.25);
+    -webkit-backdrop-filter: blur(14px) saturate(1.25);
+    border: 1px solid rgba(255, 255, 255, 0.88);
+    box-shadow:
+      0 0 0 1px rgba(15, 23, 42, 0.05),
+      0 10px 24px -14px rgba(15, 23, 42, 0.20),
+      inset 0 1px 0 rgba(255, 255, 255, 0.95);
+    transition: transform 200ms cubic-bezier(0.16, 1, 0.3, 1),
+      box-shadow 200ms cubic-bezier(0.16, 1, 0.3, 1),
+      background 200ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  .fb-timeline-glass-stop:hover {
+    transform: translateY(-2px);
+    background: linear-gradient(
+      165deg,
+      rgba(255, 255, 255, 0.88) 0%,
+      rgba(255, 255, 255, 0.68) 100%
+    );
+    box-shadow:
+      0 0 0 1px rgba(15, 23, 42, 0.08),
+      0 16px 32px -16px rgba(15, 23, 42, 0.26),
+      inset 0 1px 0 rgba(255, 255, 255, 1);
+  }
+
+  .fb-timeline-rail-bar {
+    position: relative;
+    overflow: hidden;
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.52),
+      0 4px 14px -6px rgba(15, 23, 42, 0.28);
+  }
+
+  .fb-timeline-rail-bar::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: linear-gradient(
+      90deg,
+      transparent 0%,
+      rgba(255, 255, 255, 0.48) 48%,
+      transparent 100%
+    );
+    transform: translate3d(-110%, 0, 0);
+    animation: fbRailShimmer 4.8s ease-in-out infinite;
+  }
+
+  .fb-timeline-node-orb {
+    box-shadow:
+      0 0 0 3px rgba(255, 255, 255, 0.68),
+      0 10px 22px -8px rgba(15, 23, 42, 0.42),
+      inset 0 1.5px 0 rgba(255, 255, 255, 0.55);
+    transition: transform 200ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  .fb-timeline-node-orb:hover {
+    transform: scale(1.12);
+  }
+
+  /* Animated transit lane between consecutive timeline stops */
+  .fb-transit-lane {
+    position: relative;
+    overflow: hidden;
+    width: 100%;
+    height: 28px;
+    border-radius: 9999px;
+    border: 1px solid rgba(255, 255, 255, 0.80);
+    background: linear-gradient(
+      180deg,
+      rgba(255, 255, 255, 0.55) 0%,
+      rgba(226, 232, 240, 0.38) 100%
+    );
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    box-shadow:
+      0 0 0 1px rgba(15, 23, 42, 0.05),
+      inset 0 1.5px 3px rgba(15, 23, 42, 0.06),
+      inset 0 -1px 0 rgba(255, 255, 255, 0.85);
+  }
+
+  .fb-transit-lane-walk {
+    background: linear-gradient(
+      180deg,
+      rgba(236, 253, 245, 0.68) 0%,
+      rgba(209, 250, 229, 0.40) 100%
+    );
+    border-color: rgba(110, 231, 183, 0.68);
+  }
+
+  .fb-transit-lane-long {
+    background: linear-gradient(
+      180deg,
+      rgba(255, 251, 235, 0.72) 0%,
+      rgba(254, 243, 199, 0.42) 100%
+    );
+    border-color: rgba(251, 191, 36, 0.65);
+  }
+
+  .fb-transit-lane-nextday {
+    background: linear-gradient(
+      90deg,
+      rgba(226, 232, 240, 0.42) 0%,
+      rgba(255, 255, 255, 0.68) 50%,
+      rgba(226, 232, 240, 0.42) 100%
+    );
+    border-style: dashed;
+    border-color: rgba(100, 116, 139, 0.42);
+  }
+
+  .fb-transit-dash-track {
+    position: absolute;
+    left: 0;
+    right: -28px;
+    top: 50%;
+    height: 2px;
+    transform: translateY(-50%);
+    background-image: repeating-linear-gradient(
+      90deg,
+      rgba(15, 23, 42, 0.24) 0px,
+      rgba(15, 23, 42, 0.24) 7px,
+      transparent 7px,
+      transparent 14px
+    );
+    will-change: transform;
+    animation: fbRoadDash 1.4s linear infinite;
+  }
+
+  .fb-transit-lane-walk .fb-transit-dash-track {
+    background-image: repeating-linear-gradient(
+      90deg,
+      rgba(5, 150, 105, 0.36) 0px,
+      rgba(5, 150, 105, 0.36) 4px,
+      transparent 4px,
+      transparent 10px
+    );
+    animation: fbRoadDash 2.2s linear infinite;
+  }
+
+  .fb-transit-lane-long .fb-transit-dash-track {
+    background-image: repeating-linear-gradient(
+      90deg,
+      rgba(217, 119, 6, 0.38) 0px,
+      rgba(217, 119, 6, 0.38) 8px,
+      transparent 8px,
+      transparent 15px
+    );
+  }
+
+  .fb-transit-mover {
+    position: absolute;
+    top: 50%;
+    left: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 22px;
+    border-radius: 9999px;
+    background: rgba(255, 255, 255, 0.94);
+    border: 1px solid rgba(255, 255, 255, 0.95);
+    box-shadow:
+      0 2px 8px -2px rgba(15, 23, 42, 0.35),
+      inset 0 1px 0 rgba(255, 255, 255, 1);
+    will-change: transform, opacity;
+  }
+
+  .fb-transit-mover-cab {
+    animation: fbVehicleDrive 3.8s cubic-bezier(0.35, 0, 0.65, 1) infinite;
+  }
+
+  .fb-transit-mover-walk {
+    animation: fbWalkerStep 5.2s linear infinite;
+  }
+
+  .fb-transit-mover-boat {
+    animation: fbBoatSail 4.8s ease-in-out infinite;
+  }
+
+  .fb-transit-mover-rail {
+    animation: fbVehicleDrive 3.2s linear infinite;
+  }
 }
 
 @keyframes fanCardGlide {
@@ -616,6 +912,94 @@
   }
 }
 
+@keyframes fbRailShimmer {
+  0% {
+    transform: translate3d(-110%, 0, 0);
+  }
+  55%, 100% {
+    transform: translate3d(125%, 0, 0);
+  }
+}
+
+@keyframes fbRoadDash {
+  0% {
+    transform: translate3d(-14px, -50%, 0);
+  }
+  100% {
+    transform: translate3d(0px, -50%, 0);
+  }
+}
+
+@keyframes fbVehicleDrive {
+  0% {
+    transform: translate3d(-22px, -50%, 0);
+    opacity: 0;
+  }
+  14% {
+    opacity: 1;
+  }
+  86% {
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(var(--fb-lane-end, 152px), -50%, 0);
+    opacity: 0;
+  }
+}
+
+@keyframes fbWalkerStep {
+  0% {
+    transform: translate3d(-20px, -50%, 0) rotate(-4deg);
+    opacity: 0;
+  }
+  12% {
+    opacity: 1;
+  }
+  25% {
+    transform: translate3d(calc(var(--fb-lane-end, 152px) * 0.16), calc(-50% - 1.5px), 0) rotate(5deg);
+  }
+  40% {
+    transform: translate3d(calc(var(--fb-lane-end, 152px) * 0.34), -50%, 0) rotate(-4deg);
+  }
+  55% {
+    transform: translate3d(calc(var(--fb-lane-end, 152px) * 0.52), calc(-50% - 1.5px), 0) rotate(5deg);
+  }
+  70% {
+    transform: translate3d(calc(var(--fb-lane-end, 152px) * 0.70), -50%, 0) rotate(-4deg);
+  }
+  86% {
+    transform: translate3d(calc(var(--fb-lane-end, 152px) * 0.88), calc(-50% - 1px), 0) rotate(4deg);
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(var(--fb-lane-end, 152px), -50%, 0) rotate(-2deg);
+    opacity: 0;
+  }
+}
+
+@keyframes fbBoatSail {
+  0% {
+    transform: translate3d(-22px, -50%, 0) rotate(-3deg);
+    opacity: 0;
+  }
+  14% {
+    opacity: 1;
+  }
+  35% {
+    transform: translate3d(calc(var(--fb-lane-end, 152px) * 0.30), calc(-50% - 2px), 0) rotate(3deg);
+  }
+  65% {
+    transform: translate3d(calc(var(--fb-lane-end, 152px) * 0.68), calc(-50% + 1.5px), 0) rotate(-3deg);
+  }
+  86% {
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(var(--fb-lane-end, 152px), -50%, 0) rotate(2deg);
+    opacity: 0;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .fan-card-sweep,
   .fan-box-sweep::before,
@@ -627,9 +1011,21 @@
   .fb-thumb-up,
   .fb-thumb-down,
   .fb-sparkle-glitter,
-  .fb-glitter-box::after {
+  .fb-glitter-box::after,
+  .fb-timeline-rail-bar::after,
+  .fb-transit-dash-track,
+  .fb-transit-mover-cab,
+  .fb-transit-mover-walk,
+  .fb-transit-mover-boat,
+  .fb-transit-mover-rail {
     animation: none;
     transform: none;
+  }
+
+  .fb-transit-mover {
+    left: 50%;
+    transform: translate(-50%, -50%);
+    opacity: 1;
   }
 
   .fb-marquee-viewport {

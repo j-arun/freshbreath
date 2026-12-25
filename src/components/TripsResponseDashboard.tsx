@@ -3864,24 +3864,24 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
             <section
               key={plan.id}
               aria-label={plan.name}
-              className={`rounded-2xl bg-white border ${accent.border} px-3.5 py-2.5 shadow-[0_4px_16px_-12px_rgba(15,23,42,0.16)] w-fit min-w-full`}
+              className="fb-timeline-glass-track rounded-3xl px-4 sm:px-5 py-3.5 w-fit min-w-full"
             >
               {/* Sticky Track Header stays visible while scrolling horizontally */}
-              <div className="sticky left-0 z-10 w-fit max-w-[calc(100vw-4rem)] flex flex-wrap items-center gap-x-2.5 gap-y-1 pb-2 border-b border-slate-100">
-                <span className={`px-2 py-0.5 rounded-md text-[10.5px] font-extrabold tracking-wide whitespace-nowrap ${accent.badge}`}>
+              <div className="sticky left-0 z-10 w-fit max-w-[calc(100vw-4.5rem)] flex flex-wrap items-center gap-x-3 gap-y-1.5 pb-2.5 border-b border-white/65">
+                <span className={`px-2.5 py-0.5 rounded-lg text-[10.5px] font-extrabold tracking-wide whitespace-nowrap shadow-xs ${accent.badge}`}>
                   {getPlanShortLabel(plan, planIdx)}
                 </span>
-                <span className="text-xs font-extrabold text-slate-900 truncate max-w-[280px] sm:max-w-md">
+                <span className="text-sm font-extrabold text-slate-900 truncate max-w-[280px] sm:max-w-md">
                   {plan.name.replace(/^Plan\s+[A-Z]\s*[—–:-]\s*/i, '')}
                 </span>
-                <span className="text-[11px] font-medium text-slate-500 whitespace-nowrap tabular-nums">
+                <span className="text-[11px] font-medium text-slate-600 whitespace-nowrap tabular-nums">
                   {timelineStops.length} stop{timelineStops.length === 1 ? '' : 's'}
-                  {hiddenBreakCount > 0 ? ` (${hiddenBreakCount} break${hiddenBreakCount === 1 ? '' : 's'} hidden)` : ''}
+                  {hiddenBreakCount > 0 ? ` · ${hiddenBreakCount} break${hiddenBreakCount === 1 ? '' : 's'} hidden` : ''}
                 </span>
                 {dayTransitTotals.length > 0 && (
-                  <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[10.5px] font-semibold text-teal-900 tabular-nums">
-                    <span className="inline-flex items-center gap-1 text-slate-400 font-medium">
-                      <Clock className="w-2.5 h-2.5" aria-hidden="true" />
+                  <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[10.5px] font-semibold text-slate-700 tabular-nums">
+                    <span className="inline-flex items-center gap-1 text-slate-500 font-medium">
+                      <Clock className="w-3 h-3" aria-hidden="true" />
                       <span>Transit:</span>
                     </span>
                     {dayTransitTotals.map((dt) => {
@@ -3900,36 +3900,41 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
                 <button
                   type="button"
                   onClick={() => setTourGuardianPlanIndex(planIdx)}
-                  className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-[10.5px] font-bold cursor-pointer transition-colors whitespace-nowrap"
+                  className="fb-theme-btn inline-flex items-center gap-1.5 px-3 py-1 rounded-lg border text-[10.5px] font-bold cursor-pointer transition-all hover:opacity-95 whitespace-nowrap shadow-xs"
                 >
                   <Radio className="w-3 h-3 shrink-0" aria-hidden="true" />
                   <span>{getPlanShortLabel(plan, planIdx)} Live Prompt</span>
                 </button>
               </div>
 
-              {/* Sleek Alternating Horizontal Ribbon */}
-              <div className="flex items-center w-max pt-1">
+              {/* Glassy Alternating Horizontal Ribbon with Animated Transit Connectors */}
+              <div className="flex items-center w-max pt-3 pb-1">
                 {/* Start Anchor */}
                 {activeHotelName ? (
-                  <div className="w-[112px] shrink-0 flex flex-col items-center">
-                    <div className="h-[96px] w-full flex flex-col items-center justify-end pb-1.5 px-1 text-center">
-                      <div className="w-7 h-7 rounded-xl bg-amber-500 text-white flex items-center justify-center shadow-sm mb-1">
-                        <Home className="w-3.5 h-3.5" aria-hidden="true" />
+                  <div className="w-[126px] shrink-0 flex flex-col items-center">
+                    <div className="h-[118px] w-full flex flex-col items-center justify-end pb-2 px-1 text-center">
+                      <div className="fb-timeline-glass-stop rounded-2xl px-2.5 py-2 flex flex-col items-center w-full">
+                        <div className="w-7 h-7 rounded-xl bg-amber-500 text-white flex items-center justify-center shadow-sm mb-1">
+                          <Home className="w-3.5 h-3.5" aria-hidden="true" />
+                        </div>
+                        <span className="text-[9px] font-bold tracking-wide text-amber-800 leading-none">
+                          Start Stay
+                        </span>
+                        <span className="text-[10.5px] font-bold text-slate-900 line-clamp-2 leading-tight mt-0.5">
+                          {activeHotelName}
+                        </span>
                       </div>
-                      <span className="text-[9px] font-bold uppercase tracking-wider text-amber-800 leading-none">
-                        Start Stay
-                      </span>
-                      <span className="text-[10px] font-bold text-slate-900 line-clamp-2 leading-tight mt-0.5">
-                        {activeHotelName}
-                      </span>
                     </div>
-                    <div className="w-full h-7 bg-gradient-to-r from-amber-500 to-teal-500 rounded-l-full flex items-center justify-center">
-                      <Star className="w-3.5 h-3.5 fill-white text-white" aria-hidden="true" />
+                    <div className="fb-timeline-rail-bar w-full h-7 bg-gradient-to-r from-amber-500/90 to-teal-500/85 rounded-l-full flex items-center justify-center">
+                      <Star className="w-3.5 h-3.5 fill-white text-white drop-shadow-xs" aria-hidden="true" />
                     </div>
-                    <div className="h-[96px] w-full" aria-hidden="true" />
+                    <div className="h-[118px] w-full" aria-hidden="true" />
                   </div>
                 ) : (
-                  <div aria-hidden="true" className="w-4 h-7 bg-slate-200/85 shrink-0 rounded-l-md" />
+                  <div
+                    aria-hidden="true"
+                    className="w-5 h-7 rounded-l-full bg-white/55 border border-r-0 border-white/80 shrink-0 shadow-xs"
+                  />
                 )}
 
                 {timelineStops.map((stop, idx) => {
@@ -3965,6 +3970,15 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
                             ? TrainFront
                             : Car;
 
+                  const moverAnimClass =
+                    leg?.kind === 'walk'
+                      ? 'fb-transit-mover-walk'
+                      : leg?.kind === 'boat'
+                        ? 'fb-transit-mover-boat'
+                        : leg?.kind === 'bus' || leg?.kind === 'train'
+                          ? 'fb-transit-mover-rail'
+                          : 'fb-transit-mover-cab';
+
                   const iconNode = (
                     <a
                       href={href}
@@ -3972,43 +3986,43 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
                       rel="noopener noreferrer nofollow"
                       title={`Explore ${stop.location}`}
                       style={{ backgroundColor: color }}
-                      className="w-9 h-9 rounded-full flex items-center justify-center text-white shadow-[0_6px_14px_-6px_rgba(15,23,42,0.35)] hover:scale-110 transition-transform shrink-0"
+                      className="fb-timeline-node-orb w-10 h-10 rounded-full flex items-center justify-center text-white shrink-0"
                     >
-                      <Icon className="w-4 h-4 stroke-[2]" aria-hidden="true" />
+                      <Icon className="w-[18px] h-[18px] stroke-[2]" aria-hidden="true" />
                     </a>
                   );
 
                   const textBlock = (
-                    <div className="flex flex-col items-center text-center px-1.5 max-w-[186px]">
-                      <div className="flex items-center justify-center gap-1 leading-none">
+                    <div className="fb-timeline-glass-stop rounded-2xl px-2.5 py-2 flex flex-col items-center text-center w-[184px] sm:w-[194px]">
+                      <div className="flex items-center justify-center gap-1.5 leading-none text-[10.5px] tabular-nums">
                         {dateInfo.dayShort && dateInfo.dayShort !== dateInfo.dateLabel && (
-                          <span className="text-[9px] font-bold uppercase tracking-wider text-slate-400">
+                          <span className="font-semibold text-slate-500">
                             {dateInfo.dayShort}
                           </span>
                         )}
-                        <span
-                          style={{ color }}
-                          className="text-[11px] font-extrabold tracking-tight tabular-nums"
-                        >
+                        {dateInfo.dayShort && dateInfo.dayShort !== dateInfo.dateLabel && (
+                          <span className="text-slate-300" aria-hidden="true">·</span>
+                        )}
+                        <span style={{ color }} className="font-extrabold tracking-tight">
                           {dateInfo.dateLabel}
                         </span>
                       </div>
                       {timeSlot && (
-                        <span className="inline-flex items-center gap-1 mt-0.5 px-1.5 py-0.5 rounded-full bg-slate-100 border border-slate-200/80 text-[9.5px] font-bold font-mono text-slate-800 tabular-nums whitespace-nowrap leading-none">
+                        <div className="mt-1 text-[10px] font-bold font-mono text-slate-800 tabular-nums whitespace-nowrap leading-none">
                           {timeSlot}
-                        </span>
+                        </div>
                       )}
                       <a
                         href={href}
                         target="_blank"
                         rel="noopener noreferrer nofollow"
-                        className="text-[11px] font-extrabold text-slate-900 hover:underline leading-tight mt-0.5 line-clamp-1"
+                        className="text-[11.5px] font-extrabold text-slate-900 hover:underline leading-snug mt-1 line-clamp-1 max-w-full"
                         title={stop.location}
                       >
                         {stop.location}
                       </a>
                       {stop.todo && (
-                        <p className="text-[9.5px] text-slate-500 leading-tight mt-0.5 line-clamp-2" title={stop.todo}>
+                        <p className="text-[9.5px] text-slate-600 leading-snug mt-0.5 line-clamp-2" title={stop.todo}>
                           {stop.todo}
                         </p>
                       )}
@@ -4017,84 +4031,81 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
 
                   return (
                     <React.Fragment key={`${plan.id}-${stop.location}-${idx}`}>
-                      <div className="w-[172px] sm:w-[188px] shrink-0 flex flex-col items-center">
+                      <div className="w-[192px] sm:w-[206px] shrink-0 flex flex-col items-center">
                         {/* Top Zone */}
-                        <div className="h-[96px] w-full flex flex-col items-center justify-end">
+                        <div className="h-[118px] w-full flex flex-col items-center justify-end">
                           {isEven ? (
                             <>
                               {iconNode}
-                              <div aria-hidden="true" style={{ backgroundColor: color }} className="w-[2px] h-5" />
+                              <div
+                                aria-hidden="true"
+                                style={{
+                                  background: `linear-gradient(180deg, ${color} 0%, rgba(255,255,255,0.75) 100%)`,
+                                }}
+                                className="w-[2.5px] h-6 rounded-full opacity-80"
+                              />
                             </>
                           ) : (
-                            <div className="pb-1.5">{textBlock}</div>
+                            <div className="pb-2">{textBlock}</div>
                           )}
                         </div>
 
-                        {/* Sleek Center Ribbon Bar */}
+                        {/* Luminous Glass Center Rail Segment */}
                         <div
-                          style={{ backgroundColor: color }}
-                          className="w-full h-7 flex items-center justify-center relative"
+                          style={{
+                            background: `linear-gradient(90deg, ${color}e6 0%, ${color}cc 100%)`,
+                          }}
+                          className="fb-timeline-rail-bar w-full h-7 flex items-center justify-center relative"
                         >
                           <a
                             href={href}
                             target="_blank"
                             rel="noopener noreferrer nofollow"
                             aria-label={`${dateInfo.dateLabel}${timeSlot ? `, ${timeSlot}` : ''}: ${stop.location}`}
-                            className="w-2.5 h-2.5 rounded-full bg-white shadow-[0_1px_3px_rgba(15,23,42,0.28)] hover:scale-125 transition-transform"
+                            className="w-3 h-3 rounded-full bg-white shadow-[0_0_0_3px_rgba(255,255,255,0.38),0_2px_6px_rgba(15,23,42,0.28)] hover:scale-125 transition-transform relative z-10"
                           />
                         </div>
 
                         {/* Bottom Zone */}
-                        <div className="h-[96px] w-full flex flex-col items-center justify-start">
+                        <div className="h-[118px] w-full flex flex-col items-center justify-start">
                           {isEven ? (
-                            <div className="pt-1.5">{textBlock}</div>
+                            <div className="pt-2">{textBlock}</div>
                           ) : (
                             <>
-                              <div aria-hidden="true" style={{ backgroundColor: color }} className="w-[2px] h-5" />
+                              <div
+                                aria-hidden="true"
+                                style={{
+                                  background: `linear-gradient(180deg, rgba(255,255,255,0.75) 0%, ${color} 100%)`,
+                                }}
+                                className="w-[2.5px] h-6 rounded-full opacity-80"
+                              />
                               {iconNode}
                             </>
                           )}
                         </div>
                       </div>
 
-                      {/* Sleek Connector Pill (Mode · Duration · km) */}
+                      {/* Animated Glass Transit Connector (Cab driving, Walking steps, Rail/Boat cruising) */}
                       {leg && (
-                        <div className="w-[144px] sm:w-[160px] shrink-0 flex flex-col items-center">
-                          <div className="h-[96px] w-full flex flex-col items-center justify-end pb-1">
+                        <div className="w-[158px] sm:w-[168px] shrink-0 flex flex-col items-center px-1">
+                          <div className="h-[118px] w-full flex flex-col items-center justify-end pb-1.5 gap-1">
                             {leg.durationMinutes !== undefined && leg.durationMinutes >= 45 && leg.kind !== 'next-day' && (
                               <span className="text-[9px] font-bold text-amber-800 whitespace-nowrap leading-none">
                                 Long leg · buffer
                               </span>
                             )}
-                          </div>
-                          <div
-                            style={{
-                              background:
-                                leg.kind === 'next-day'
-                                  ? 'linear-gradient(90deg, rgba(203,213,225,0.65) 0%, rgba(226,232,240,0.95) 50%, rgba(203,213,225,0.65) 100%)'
-                                  : `linear-gradient(90deg, ${color} 0%, ${nextColor} 100%)`,
-                            }}
-                            className="w-full h-7 flex items-center justify-center relative px-1"
-                          >
-                            {leg.kind === 'next-day' ? (
-                              <span
-                                className="inline-flex items-center px-2 py-0.5 rounded-full bg-white border border-slate-300 shadow-sm text-[9px] font-bold text-slate-600 leading-tight whitespace-nowrap tabular-nums"
-                                title={`Next day: ${leg.label}`}
-                              >
-                                {leg.detail || 'Next day'}
-                              </span>
-                            ) : (
+                            {leg.kind !== 'next-day' && (
                               <a
                                 href={leg.href || '#'}
                                 target="_blank"
                                 rel="noopener noreferrer nofollow"
                                 title={`${leg.label}${leg.detail ? ` (${leg.detail})` : ''} from ${stop.location} to ${nextStop?.location || ''} — open Google Maps directions`}
-                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border shadow-[0_3px_10px_-4px_rgba(15,23,42,0.45)] text-[9.5px] font-extrabold whitespace-nowrap tabular-nums transition-transform hover:scale-105 cursor-pointer ${
+                                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-xl border text-[10px] font-extrabold whitespace-nowrap tabular-nums transition-transform hover:scale-105 cursor-pointer backdrop-blur-md shadow-[0_6px_16px_-10px_rgba(15,23,42,0.45)] ${
                                   leg.durationMinutes !== undefined && leg.durationMinutes >= 45
-                                    ? 'bg-amber-50 hover:bg-amber-100 border-amber-400 text-amber-950'
+                                    ? 'bg-amber-50/85 hover:bg-amber-100/90 border-amber-300/90 text-amber-950'
                                     : leg.kind === 'walk'
-                                      ? 'bg-emerald-50 hover:bg-white border-emerald-300 text-emerald-900'
-                                      : 'bg-white hover:bg-slate-50 border-slate-300 text-slate-900'
+                                      ? 'bg-emerald-50/85 hover:bg-white/95 border-emerald-300/90 text-emerald-900'
+                                      : 'bg-white/80 hover:bg-white/95 border-white/90 text-slate-900'
                                 }`}
                               >
                                 <LegIcon
@@ -4114,9 +4125,60 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
                               </a>
                             )}
                           </div>
-                          <div className="h-[96px] w-full flex flex-col items-center justify-start pt-1">
+
+                          {/* Live Animated Track Strip */}
+                          <div className="w-full h-7 flex items-center justify-center relative">
+                            {leg.kind === 'next-day' ? (
+                              <div className="fb-transit-lane fb-transit-lane-nextday flex items-center justify-center px-2">
+                                <span
+                                  className="text-[9.5px] font-bold text-slate-600 leading-none whitespace-nowrap tabular-nums"
+                                  title={`Next day: ${leg.label}`}
+                                >
+                                  {leg.detail || 'Next day'}
+                                </span>
+                              </div>
+                            ) : (
+                              <a
+                                href={leg.href || '#'}
+                                target="_blank"
+                                rel="noopener noreferrer nofollow"
+                                aria-label={`Open directions: ${leg.label}${leg.detail ? ` · ${leg.detail}` : ''}`}
+                                className={`fb-transit-lane block cursor-pointer ${
+                                  leg.durationMinutes !== undefined && leg.durationMinutes >= 45
+                                    ? 'fb-transit-lane-long'
+                                    : leg.kind === 'walk'
+                                      ? 'fb-transit-lane-walk'
+                                      : ''
+                                }`}
+                                style={{
+                                  boxShadow: `inset 0 0 0 1px rgba(255,255,255,0.5), 0 4px 12px -6px ${nextColor}66`,
+                                }}
+                              >
+                                <span className="fb-transit-dash-track" aria-hidden="true" />
+                                <span
+                                  className={`fb-transit-mover ${moverAnimClass}`}
+                                  style={{
+                                    animationDelay: `${(idx * 0.45) % 2.4}s`,
+                                  }}
+                                  aria-hidden="true"
+                                >
+                                  <LegIcon
+                                    className={`w-3 h-3 shrink-0 ${
+                                      leg.durationMinutes !== undefined && leg.durationMinutes >= 45
+                                        ? 'text-amber-700'
+                                        : leg.kind === 'walk'
+                                          ? 'text-emerald-700'
+                                          : 'text-sky-700'
+                                    }`}
+                                  />
+                                </span>
+                              </a>
+                            )}
+                          </div>
+
+                          <div className="h-[118px] w-full flex flex-col items-center justify-start pt-1.5">
                             {leg.kind !== 'next-day' && !leg.durationLabel && !leg.distanceLabel && (
-                              <span className="text-[9px] text-slate-400 text-center leading-tight whitespace-nowrap">
+                              <span className="text-[9px] text-slate-500 text-center leading-tight whitespace-nowrap">
                                 Check Maps
                               </span>
                             )}
@@ -4129,30 +4191,35 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
 
                 {/* End Anchor */}
                 {activeHotelName ? (
-                  <div className="w-[112px] shrink-0 flex flex-col items-center">
-                    <div className="h-[96px] w-full" aria-hidden="true" />
-                    <div className="w-full h-7 bg-gradient-to-r from-slate-500 to-amber-500 rounded-r-full flex items-center justify-center">
-                      <ShieldCheck className="w-3.5 h-3.5 text-white" aria-hidden="true" />
+                  <div className="w-[126px] shrink-0 flex flex-col items-center">
+                    <div className="h-[118px] w-full" aria-hidden="true" />
+                    <div className="fb-timeline-rail-bar w-full h-7 bg-gradient-to-r from-slate-500/85 to-amber-500/90 rounded-r-full flex items-center justify-center">
+                      <ShieldCheck className="w-3.5 h-3.5 text-white drop-shadow-xs" aria-hidden="true" />
                     </div>
-                    <div className="h-[96px] w-full flex flex-col items-center justify-start pt-1.5 px-1 text-center">
-                      <div className="w-6 h-6 rounded-lg bg-amber-100 border border-amber-300 text-amber-800 flex items-center justify-center mb-0.5">
-                        <Home className="w-3 h-3" aria-hidden="true" />
-                      </div>
-                      <span className="text-[9px] font-bold uppercase tracking-wider text-amber-800 leading-none">
-                        Return Stay
-                      </span>
-                      <span className="text-[10px] font-bold text-slate-900 line-clamp-1 leading-tight mt-0.5">
-                        {activeHotelName}
-                      </span>
-                      {activeAnchoredCache?.insight?.returnCutoff && (
-                        <span className="text-[9px] font-semibold text-emerald-800 leading-tight mt-0.5">
-                          By {activeAnchoredCache.insight.returnCutoff}
+                    <div className="h-[118px] w-full flex flex-col items-center justify-start pt-2 px-1 text-center">
+                      <div className="fb-timeline-glass-stop rounded-2xl px-2.5 py-2 flex flex-col items-center w-full">
+                        <div className="w-6 h-6 rounded-lg bg-amber-100/90 border border-amber-300/80 text-amber-800 flex items-center justify-center mb-0.5">
+                          <Home className="w-3 h-3" aria-hidden="true" />
+                        </div>
+                        <span className="text-[9px] font-bold tracking-wide text-amber-800 leading-none">
+                          Return Stay
                         </span>
-                      )}
+                        <span className="text-[10px] font-bold text-slate-900 line-clamp-1 leading-tight mt-0.5">
+                          {activeHotelName}
+                        </span>
+                        {activeAnchoredCache?.insight?.returnCutoff && (
+                          <span className="text-[9px] font-semibold text-emerald-800 leading-tight mt-0.5 tabular-nums">
+                            By {activeAnchoredCache.insight.returnCutoff}
+                          </span>
+                        )}
+                      </div>
                     </div>
                   </div>
                 ) : (
-                  <div aria-hidden="true" className="w-4 h-7 bg-slate-200/85 shrink-0 rounded-r-md" />
+                  <div
+                    aria-hidden="true"
+                    className="w-5 h-7 rounded-r-full bg-white/55 border border-l-0 border-white/80 shrink-0 shadow-xs"
+                  />
                 )}
               </div>
             </section>
@@ -4161,7 +4228,7 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
 
         return (
           <div
-            className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-4 bg-slate-950/60 backdrop-blur-md"
+            className="fb-timeline-backdrop fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-4"
             onClick={(e) => {
               if (e.target === e.currentTarget) setShowTimelineModal(false);
             }}
@@ -4170,14 +4237,14 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
               role="dialog"
               aria-modal="true"
               aria-labelledby="trip-timeline-modal-title"
-              className="w-full max-w-[1400px] max-h-[94vh] rounded-3xl bg-white shadow-[0_32px_90px_-24px_rgba(15,23,42,0.6)] border border-slate-200/80 overflow-hidden flex flex-col"
+              className="fb-timeline-glass-shell w-full max-w-[1440px] max-h-[94vh] rounded-3xl overflow-hidden flex flex-col"
             >
-              {/* Sleek Compact Header */}
-              <div className="px-4 sm:px-6 py-3 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2.5 shrink-0">
-                <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 min-w-0">
+              {/* Frosted Glassy Header */}
+              <div className="fb-timeline-glass-header px-5 sm:px-6 py-3.5 flex flex-wrap items-center justify-between gap-3 shrink-0">
+                <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 min-w-0">
                   <h3
                     id="trip-timeline-modal-title"
-                    className="text-base sm:text-lg font-extrabold tracking-tight text-slate-900 whitespace-nowrap"
+                    className="text-lg sm:text-xl font-extrabold tracking-tight text-slate-900 whitespace-nowrap"
                   >
                     {record.provider === 'claude' ||
                     record.provider === 'fable' ||
@@ -4185,7 +4252,7 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
                       ? 'Timeline View of Claude'
                       : 'Timeline View of Gemini'}
                   </h3>
-                  <span className="text-xs text-slate-500 font-medium truncate">
+                  <span className="text-xs text-slate-600 font-medium truncate">
                     {parsed.plans.length > 1 && timelineCompareMode === 'all'
                       ? `Comparing all ${parsed.plans.length} plans on one screen`
                       : plansToDisplay[0]?.plan.name || ''}
@@ -4195,14 +4262,14 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
 
                 <div className="flex flex-wrap items-center gap-2 shrink-0">
                   {parsed.plans.length > 1 && (
-                    <div className="inline-flex items-center gap-0.5 p-0.5 rounded-xl bg-slate-100 border border-slate-200/80">
+                    <div className="inline-flex items-center gap-0.5 p-1 rounded-xl bg-white/55 border border-white/80 backdrop-blur-md">
                       <button
                         type="button"
                         onClick={() => setTimelineCompareMode('all')}
-                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer transition-colors whitespace-nowrap ${
+                        className={`px-3 py-1 rounded-lg text-[11px] font-bold cursor-pointer transition-colors whitespace-nowrap ${
                           timelineCompareMode === 'all'
-                            ? 'bg-slate-900 text-white'
-                            : 'text-slate-600 hover:text-slate-950'
+                            ? 'fb-theme-btn shadow-xs'
+                            : 'text-slate-700 hover:bg-white/60'
                         }`}
                       >
                         Compare All
@@ -4215,10 +4282,10 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
                             setTimelineCompareMode(idx);
                             setActivePlanIndex(idx);
                           }}
-                          className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer transition-colors whitespace-nowrap ${
+                          className={`px-3 py-1 rounded-lg text-[11px] font-bold cursor-pointer transition-colors whitespace-nowrap ${
                             timelineCompareMode === idx
-                              ? 'bg-slate-900 text-white'
-                              : 'text-slate-600 hover:text-slate-950'
+                              ? 'fb-theme-btn shadow-xs'
+                              : 'text-slate-700 hover:bg-white/60'
                           }`}
                         >
                           {getPlanShortLabel(pl, idx)}
@@ -4230,7 +4297,7 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
                     type="button"
                     aria-label="Close Timeline View"
                     onClick={() => setShowTimelineModal(false)}
-                    className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center justify-center cursor-pointer transition-colors"
+                    className="w-8 h-8 rounded-full bg-white/65 hover:bg-white/95 border border-white/85 text-slate-700 flex items-center justify-center cursor-pointer transition-colors shadow-xs"
                   >
                     <X className="w-4 h-4" aria-hidden="true" />
                   </button>
@@ -4238,18 +4305,18 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
               </div>
 
               {/* Single shared horizontal scroll container so Plan A & Plan B align and scroll together */}
-              <div className="flex-1 overflow-x-auto overflow-y-auto px-3 sm:px-5 py-3 bg-slate-50/60">
-                <div className="flex flex-col gap-3 w-max min-w-full">
+              <div className="fb-timeline-glass-canvas flex-1 overflow-x-auto overflow-y-auto px-4 sm:px-6 py-4">
+                <div className="flex flex-col gap-4 w-max min-w-full">
                   {plansToDisplay.map(({ plan, idx }) => renderPlanTrack(plan, idx))}
                 </div>
               </div>
 
-              {/* Compact Footer Hint */}
-              <div className="px-4 sm:px-6 py-2 border-t border-slate-100 bg-white flex flex-wrap items-center justify-between gap-2 text-[10.5px] text-slate-500 shrink-0">
+              {/* Compact Frosted Footer Hint */}
+              <div className="px-5 sm:px-6 py-2.5 border-t border-white/65 bg-white/35 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600 shrink-0">
                 <span>
-                  Tap any stop for details or any <strong className="text-slate-700">Mode · time · km</strong> pill for Google Maps directions.
+                  Tap any stop for details or any animated <strong className="text-slate-900">Mode · time · km</strong> connector for Google Maps directions.
                 </span>
-                <span className="font-semibold text-slate-600 whitespace-nowrap">
+                <span className="font-semibold text-slate-700 whitespace-nowrap">
                   Scroll right to compare full routes →
                 </span>
               </div>
