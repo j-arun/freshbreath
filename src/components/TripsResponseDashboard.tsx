@@ -20,6 +20,7 @@ import {
   Home,
   Hourglass,
   IndianRupee,
+  Landmark,
   MapPin,
   MessageCircle,
   Moon,
@@ -37,6 +38,7 @@ import {
   ShieldAlert,
   ShieldCheck,
   Ship,
+  ShoppingBag,
   Snowflake,
   Sparkles,
   Star,
@@ -47,7 +49,9 @@ import {
   ThumbsDown,
   ThumbsUp,
   TrainFront,
+  Trees,
   Utensils,
+  Waves,
   X,
 } from 'lucide-react';
 import { EscalationRecord } from '../types/planner';
@@ -3761,15 +3765,6 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
 
       {/* Sleek Side-by-Side Comparison Timeline Modal (shows Plan A & Plan B on the same screen!) */}
       {showTimelineModal && parsed.plans.length > 0 && (() => {
-        const timelinePalette = [
-          '#3B82F6', // Sky Blue
-          '#14B8A6', // Emerald Teal
-          '#84CC16', // Fresh Lime
-          '#F59E0B', // Warm Amber
-          '#F43F5E', // Coral Rose
-          '#475569', // Slate Navy
-        ];
-
         const planAccentClasses = [
           {
             badge: 'bg-teal-700 text-white',
@@ -3808,21 +3803,54 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
           return false;
         };
 
-        const pickTimelineIcon = (stop: TripTimelineStop) => {
-          const text = `${stop.location} ${stop.todo}`.toLowerCase();
-          if (/\b(hill|peak|mountain|valley|viewpoint|falls|waterfall|forest|trek|estate|lake|nature)\b/.test(text)) {
-            return Mountain;
+        const matchTimelineCategoryText = (text: string) => {
+          if (/\b(toy\s*train|railway|ropeway|cable\s*car|gondola|tram|funicular|heritage\s*train)\b/.test(text)) {
+            return { key: 'ride', label: 'Special Ride', color: '#4338ca', Icon: TrainFront };
           }
-          if (/\b(food|cafe|restaurant|dine|dinner|lunch|breakfast|street\s*food|coffee|market|bazaar)\b/.test(text)) {
-            return Utensils;
+          if (/\b(hotel|resort|homestay|hostel|villa|cottage|lodge|guest\s*house|check[- ]?in|check[- ]?out|stay)\b/.test(text)) {
+            return { key: 'stay', label: 'Stay', color: '#b45309', Icon: Home };
           }
-          if (/\b(sunset|dusk|evening)\b/.test(text)) return Sunset;
-          if (/\b(sunrise|dawn|morning)\b/.test(text)) return Sunrise;
-          if (/\b(temple|fort|palace|museum|park|garden|show|safari|boat|entry|ticket)\b/.test(text)) {
-            return Ticket;
+          if (/\b(temple|shrine|church|mosque|ashram|monastery|pilgrim|fort|palace|museum|memorial|heritage|stupa|cathedral)\b/.test(text)) {
+            return { key: 'temple', label: 'Temple & Heritage', color: '#9a3412', Icon: Landmark };
           }
-          if (/\b(beach|river|walk|drive|route|town|road|street)\b/.test(text)) return Compass;
-          return MapPin;
+          if (/\b(falls|waterfall|waterfalls|lake|river|beach|sea|shore|bay|island|cruise|boat|ferry|jetty|backwater|houseboat|kayak)\b/.test(text)) {
+            return { key: 'water', label: 'Water & Falls', color: '#0369a1', Icon: Waves };
+          }
+          if (/\b(valley|mountain|hill|peak|ridge|cliff|trek|trekking|trail|viewpoint|point|ghat|summit|pass)\b/.test(text)) {
+            return { key: 'valley', label: 'Valley & Trek', color: '#047857', Icon: Mountain };
+          }
+          if (/\b(park|garden|botanical|forest|woods|sanctuary|tea\s*estate|coffee\s*estate|plantation|reserve|meadow|orchard|pine)\b/.test(text)) {
+            return { key: 'nature', label: 'Garden & Forest', color: '#15803d', Icon: Trees };
+          }
+          if (/\b(market|bazaar|bazar|shopping|mall|souvenir|street\s*shop|flea|handloom|factory\s*outlet)\b/.test(text)) {
+            return { key: 'market', label: 'Market', color: '#6d28d9', Icon: ShoppingBag };
+          }
+          if (/\b(restaurant|cafe|bakery|bistro|eatery|dining|dine|food|biryani|dosa|thali|tiffin|street\s*food|dinner|lunch|breakfast|pub|bar|lounge|brewery)\b/.test(text)) {
+            return { key: 'food', label: 'Dining', color: '#be123c', Icon: Utensils };
+          }
+          if (/\b(sunset|dusk)\b/.test(text)) {
+            return { key: 'sunset', label: 'Sunset', color: '#c2410c', Icon: Sunset };
+          }
+          if (/\b(sunrise|dawn)\b/.test(text)) {
+            return { key: 'sunrise', label: 'Sunrise', color: '#c2410c', Icon: Sunrise };
+          }
+          if (/\b(show|safari|zoo|aquarium|theme\s*park|amusement|entry|ticket|theater|cinema|club|casino)\b/.test(text)) {
+            return { key: 'ticket', label: 'Attraction', color: '#5b21b6', Icon: Ticket };
+          }
+          return null;
+        };
+
+        const pickTimelineCategory = (stop: TripTimelineStop) => {
+          // Match the place name FIRST so a hotel/valley whose note mentions "coffee nearby" keeps its true pin!
+          return (
+            matchTimelineCategoryText(stop.location.toLowerCase()) ||
+            matchTimelineCategoryText(stop.todo.toLowerCase()) || {
+              key: 'place',
+              label: 'Place',
+              color: '#0f3d75',
+              Icon: MapPin,
+            }
+          );
         };
 
         const plansToDisplay =
@@ -3907,50 +3935,43 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
                 </button>
               </div>
 
-              {/* Glassy Alternating Horizontal Ribbon with Animated Transit Connectors */}
-              <div className="flex items-center w-max pt-3 pb-1">
+              {/* Compact Single-Row Glassy Route Track (one meaningful category pin per stop) */}
+              <div className="flex items-start w-max pt-3 pb-1">
                 {/* Start Anchor */}
                 {activeHotelName ? (
-                  <div className="w-[126px] shrink-0 flex flex-col items-center">
-                    <div className="h-[118px] w-full flex flex-col items-center justify-end pb-2 px-1 text-center">
-                      <div className="fb-timeline-glass-stop rounded-2xl px-2.5 py-2 flex flex-col items-center w-full">
-                        <div className="w-7 h-7 rounded-xl bg-amber-500 text-white flex items-center justify-center shadow-sm mb-1">
-                          <Home className="w-3.5 h-3.5" aria-hidden="true" />
-                        </div>
-                        <span className="text-[9px] font-bold tracking-wide text-amber-800 leading-none">
-                          Start Stay
-                        </span>
-                        <span className="text-[10.5px] font-bold text-slate-900 line-clamp-2 leading-tight mt-0.5">
-                          {activeHotelName}
-                        </span>
+                  <div className="w-[108px] shrink-0 flex flex-col items-center">
+                    <div className="h-10 w-full flex items-center relative">
+                      <div className="fb-timeline-rail-bar w-1/2 ml-auto h-1.5 bg-amber-500/70 rounded-l-full" />
+                      <div
+                        title={`Start Stay: ${activeHotelName}`}
+                        className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 fb-timeline-node-orb w-8 h-8 rounded-full bg-amber-600 text-white flex items-center justify-center"
+                      >
+                        <Home className="w-3.5 h-3.5" aria-hidden="true" />
                       </div>
                     </div>
-                    <div className="fb-timeline-rail-bar w-full h-7 bg-gradient-to-r from-amber-500/90 to-teal-500/85 rounded-l-full flex items-center justify-center">
-                      <Star className="w-3.5 h-3.5 fill-white text-white drop-shadow-xs" aria-hidden="true" />
+                    <div className="fb-timeline-glass-stop rounded-xl px-2 py-1.5 mt-1.5 w-[100px] text-center">
+                      <div className="text-[9px] font-bold text-amber-800 leading-none">Start Stay</div>
+                      <div className="text-[10px] font-bold text-slate-900 line-clamp-2 leading-tight mt-0.5">
+                        {activeHotelName}
+                      </div>
                     </div>
-                    <div className="h-[118px] w-full" aria-hidden="true" />
                   </div>
                 ) : (
-                  <div
-                    aria-hidden="true"
-                    className="w-5 h-7 rounded-l-full bg-white/55 border border-r-0 border-white/80 shrink-0 shadow-xs"
-                  />
+                  <div className="h-10 flex items-center shrink-0">
+                    <div aria-hidden="true" className="w-3 h-1.5 rounded-l-full bg-white/70" />
+                  </div>
                 )}
 
                 {timelineStops.map((stop, idx) => {
-                  const color = timelinePalette[idx % timelinePalette.length];
-                  const nextColor =
-                    idx < timelineStops.length - 1
-                      ? timelinePalette[(idx + 1) % timelinePalette.length]
-                      : color;
-                  const isEven = idx % 2 === 0;
-                  const Icon = pickTimelineIcon(stop);
+                  const category = pickTimelineCategory(stop);
+                  const Icon = category.Icon;
                   const dateInfo = resolveStopDateInfo(stop.day, tripStartDate, idx);
                   const timeSlot = formatTimeSlotDisplay(stop.time, stop.duration);
                   const nextStop = idx < timelineStops.length - 1 ? timelineStops[idx + 1] : null;
                   const nextDateInfo = nextStop
                     ? resolveStopDateInfo(nextStop.day, tripStartDate, idx + 1)
                     : null;
+                  const nextColor = nextStop ? pickTimelineCategory(nextStop).color : category.color;
                   const leg =
                     nextStop && nextDateInfo
                       ? buildLegCommute(stop, nextStop, dateInfo, nextDateInfo, tripDestHint)
@@ -3979,159 +4000,82 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
                           ? 'fb-transit-mover-rail'
                           : 'fb-transit-mover-cab';
 
-                  const iconNode = (
-                    <a
-                      href={href}
-                      target="_blank"
-                      rel="noopener noreferrer nofollow"
-                      title={`Explore ${stop.location}`}
-                      style={{ backgroundColor: color }}
-                      className="fb-timeline-node-orb w-10 h-10 rounded-full flex items-center justify-center text-white shrink-0"
-                    >
-                      <Icon className="w-[18px] h-[18px] stroke-[2]" aria-hidden="true" />
-                    </a>
-                  );
-
-                  const textBlock = (
-                    <div className="fb-timeline-glass-stop rounded-2xl px-2.5 py-2 flex flex-col items-center text-center w-[184px] sm:w-[194px]">
-                      <div className="flex items-center justify-center gap-1.5 leading-none text-[10.5px] tabular-nums">
-                        {dateInfo.dayShort && dateInfo.dayShort !== dateInfo.dateLabel && (
-                          <span className="font-semibold text-slate-500">
-                            {dateInfo.dayShort}
-                          </span>
-                        )}
-                        {dateInfo.dayShort && dateInfo.dayShort !== dateInfo.dateLabel && (
-                          <span className="text-slate-300" aria-hidden="true">·</span>
-                        )}
-                        <span style={{ color }} className="font-extrabold tracking-tight">
-                          {dateInfo.dateLabel}
-                        </span>
-                      </div>
-                      {timeSlot && (
-                        <div className="mt-1 text-[10px] font-bold font-mono text-slate-800 tabular-nums whitespace-nowrap leading-none">
-                          {timeSlot}
-                        </div>
-                      )}
-                      <a
-                        href={href}
-                        target="_blank"
-                        rel="noopener noreferrer nofollow"
-                        className="text-[11.5px] font-extrabold text-slate-900 hover:underline leading-snug mt-1 line-clamp-1 max-w-full"
-                        title={stop.location}
-                      >
-                        {stop.location}
-                      </a>
-                      {stop.todo && (
-                        <p className="text-[9.5px] text-slate-600 leading-snug mt-0.5 line-clamp-2" title={stop.todo}>
-                          {stop.todo}
-                        </p>
-                      )}
-                    </div>
-                  );
-
                   return (
                     <React.Fragment key={`${plan.id}-${stop.location}-${idx}`}>
-                      <div className="w-[192px] sm:w-[206px] shrink-0 flex flex-col items-center">
-                        {/* Top Zone */}
-                        <div className="h-[118px] w-full flex flex-col items-center justify-end">
-                          {isEven ? (
-                            <>
-                              {iconNode}
-                              <div
-                                aria-hidden="true"
-                                style={{
-                                  background: `linear-gradient(180deg, ${color} 0%, rgba(255,255,255,0.75) 100%)`,
-                                }}
-                                className="w-[2.5px] h-6 rounded-full opacity-80"
-                              />
-                            </>
-                          ) : (
-                            <div className="pb-2">{textBlock}</div>
-                          )}
-                        </div>
-
-                        {/* Luminous Glass Center Rail Segment */}
-                        <div
-                          style={{
-                            background: `linear-gradient(90deg, ${color}e6 0%, ${color}cc 100%)`,
-                          }}
-                          className="fb-timeline-rail-bar w-full h-7 flex items-center justify-center relative"
-                        >
+                      <div className="w-[156px] sm:w-[168px] shrink-0 flex flex-col items-center">
+                        {/* Single Category-Coded Pin sitting directly on the sleek glass route line */}
+                        <div className="h-10 w-full flex items-center relative">
+                          <div
+                            aria-hidden="true"
+                            style={{
+                              background: `linear-gradient(90deg, ${idx === 0 && !activeHotelName ? 'transparent' : `${category.color}66`} 0%, ${category.color}88 50%, ${nextStop ? `${nextColor}66` : 'transparent'} 100%)`,
+                            }}
+                            className="w-full h-1.5"
+                          />
                           <a
                             href={href}
                             target="_blank"
                             rel="noopener noreferrer nofollow"
-                            aria-label={`${dateInfo.dateLabel}${timeSlot ? `, ${timeSlot}` : ''}: ${stop.location}`}
-                            className="w-3 h-3 rounded-full bg-white shadow-[0_0_0_3px_rgba(255,255,255,0.38),0_2px_6px_rgba(15,23,42,0.28)] hover:scale-125 transition-transform relative z-10"
-                          />
+                            title={`${category.label}: ${stop.location}${timeSlot ? ` · ${timeSlot}` : ''}`}
+                            aria-label={`${category.label}: ${dateInfo.dateLabel}${timeSlot ? `, ${timeSlot}` : ''}: ${stop.location}`}
+                            style={{ backgroundColor: category.color }}
+                            className="fb-timeline-node-orb absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-9 h-9 rounded-full flex items-center justify-center text-white z-10"
+                          >
+                            <Icon className="w-4 h-4 stroke-[2]" aria-hidden="true" />
+                          </a>
                         </div>
 
-                        {/* Bottom Zone */}
-                        <div className="h-[118px] w-full flex flex-col items-center justify-start">
-                          {isEven ? (
-                            <div className="pt-2">{textBlock}</div>
-                          ) : (
-                            <>
-                              <div
-                                aria-hidden="true"
-                                style={{
-                                  background: `linear-gradient(180deg, rgba(255,255,255,0.75) 0%, ${color} 100%)`,
-                                }}
-                                className="w-[2.5px] h-6 rounded-full opacity-80"
-                              />
-                              {iconNode}
-                            </>
+                        {/* Compact Frosted Stop Card */}
+                        <div className="fb-timeline-glass-stop rounded-2xl px-2.5 py-2 mt-1.5 w-[148px] sm:w-[160px] flex flex-col items-center text-center">
+                          <div className="flex items-center justify-center gap-1 leading-none text-[10px] tabular-nums">
+                            {dateInfo.dayShort && dateInfo.dayShort !== dateInfo.dateLabel && (
+                              <span className="font-semibold text-slate-500">
+                                {dateInfo.dayShort}
+                              </span>
+                            )}
+                            {dateInfo.dayShort && dateInfo.dayShort !== dateInfo.dateLabel && (
+                              <span className="text-slate-300" aria-hidden="true">·</span>
+                            )}
+                            <span style={{ color: category.color }} className="font-extrabold">
+                              {dateInfo.dateLabel}
+                            </span>
+                          </div>
+                          {timeSlot && (
+                            <div className="mt-0.5 text-[9.5px] font-bold font-mono text-slate-800 tabular-nums whitespace-nowrap leading-none">
+                              {timeSlot}
+                            </div>
+                          )}
+                          <a
+                            href={href}
+                            target="_blank"
+                            rel="noopener noreferrer nofollow"
+                            className="text-[11px] font-extrabold text-slate-900 hover:underline leading-snug mt-1 line-clamp-2 max-w-full"
+                            title={stop.location}
+                          >
+                            {stop.location}
+                          </a>
+                          <span
+                            style={{ color: category.color }}
+                            className="text-[9px] font-semibold leading-none mt-0.5"
+                          >
+                            {category.label}
+                          </span>
+                          {stop.todo && (
+                            <p className="text-[9px] text-slate-600 leading-snug mt-1 line-clamp-2" title={stop.todo}>
+                              {stop.todo}
+                            </p>
                           )}
                         </div>
                       </div>
 
-                      {/* Animated Glass Transit Connector (Cab driving, Walking steps, Rail/Boat cruising) */}
+                      {/* Compact Animated Glass Transit Connector */}
                       {leg && (
-                        <div className="w-[158px] sm:w-[168px] shrink-0 flex flex-col items-center px-1">
-                          <div className="h-[118px] w-full flex flex-col items-center justify-end pb-1.5 gap-1">
-                            {leg.durationMinutes !== undefined && leg.durationMinutes >= 45 && leg.kind !== 'next-day' && (
-                              <span className="text-[9px] font-bold text-amber-800 whitespace-nowrap leading-none">
-                                Long leg · buffer
-                              </span>
-                            )}
-                            {leg.kind !== 'next-day' && (
-                              <a
-                                href={leg.href || '#'}
-                                target="_blank"
-                                rel="noopener noreferrer nofollow"
-                                title={`${leg.label}${leg.detail ? ` (${leg.detail})` : ''} from ${stop.location} to ${nextStop?.location || ''} — open Google Maps directions`}
-                                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-xl border text-[10px] font-extrabold whitespace-nowrap tabular-nums transition-transform hover:scale-105 cursor-pointer backdrop-blur-md shadow-[0_6px_16px_-10px_rgba(15,23,42,0.45)] ${
-                                  leg.durationMinutes !== undefined && leg.durationMinutes >= 45
-                                    ? 'bg-amber-50/85 hover:bg-amber-100/90 border-amber-300/90 text-amber-950'
-                                    : leg.kind === 'walk'
-                                      ? 'bg-emerald-50/85 hover:bg-white/95 border-emerald-300/90 text-emerald-900'
-                                      : 'bg-white/80 hover:bg-white/95 border-white/90 text-slate-900'
-                                }`}
-                              >
-                                <LegIcon
-                                  className={`w-3 h-3 shrink-0 ${
-                                    leg.durationMinutes !== undefined && leg.durationMinutes >= 45
-                                      ? 'text-amber-700'
-                                      : leg.kind === 'walk'
-                                        ? 'text-emerald-700'
-                                        : 'text-indigo-700'
-                                  }`}
-                                  aria-hidden="true"
-                                />
-                                <span>
-                                  {leg.label}
-                                  {leg.detail ? ` · ${leg.detail}` : ''}
-                                </span>
-                              </a>
-                            )}
-                          </div>
-
-                          {/* Live Animated Track Strip */}
-                          <div className="w-full h-7 flex items-center justify-center relative">
+                        <div className="w-[116px] sm:w-[126px] shrink-0 flex flex-col items-center px-0.5">
+                          <div className="h-10 w-full flex items-center justify-center">
                             {leg.kind === 'next-day' ? (
-                              <div className="fb-transit-lane fb-transit-lane-nextday flex items-center justify-center px-2">
+                              <div className="fb-transit-lane fb-transit-lane-nextday flex items-center justify-center px-1.5">
                                 <span
-                                  className="text-[9.5px] font-bold text-slate-600 leading-none whitespace-nowrap tabular-nums"
+                                  className="text-[9px] font-bold text-slate-600 leading-none whitespace-nowrap tabular-nums"
                                   title={`Next day: ${leg.label}`}
                                 >
                                   {leg.detail || 'Next day'}
@@ -4151,15 +4095,14 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
                                       : ''
                                 }`}
                                 style={{
-                                  boxShadow: `inset 0 0 0 1px rgba(255,255,255,0.5), 0 4px 12px -6px ${nextColor}66`,
+                                  ['--fb-lane-end' as string]: '116px',
+                                  boxShadow: `inset 0 0 0 1px rgba(255,255,255,0.5), 0 4px 12px -6px ${nextColor}55`,
                                 }}
                               >
                                 <span className="fb-transit-dash-track" aria-hidden="true" />
                                 <span
                                   className={`fb-transit-mover ${moverAnimClass}`}
-                                  style={{
-                                    animationDelay: `${(idx * 0.45) % 2.4}s`,
-                                  }}
+                                  style={{ animationDelay: `${(idx * 0.45) % 2.4}s` }}
                                   aria-hidden="true"
                                 >
                                   <LegIcon
@@ -4176,10 +4119,30 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
                             )}
                           </div>
 
-                          <div className="h-[118px] w-full flex flex-col items-center justify-start pt-1.5">
-                            {leg.kind !== 'next-day' && !leg.durationLabel && !leg.distanceLabel && (
-                              <span className="text-[9px] text-slate-500 text-center leading-tight whitespace-nowrap">
-                                Check Maps
+                          <div className="mt-1.5 flex flex-col items-center gap-0.5 text-center">
+                            {leg.kind !== 'next-day' && (
+                              <a
+                                href={leg.href || '#'}
+                                target="_blank"
+                                rel="noopener noreferrer nofollow"
+                                title={`${leg.label}${leg.detail ? ` (${leg.detail})` : ''} from ${stop.location} to ${nextStop?.location || ''} — open Google Maps directions`}
+                                className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-lg border text-[9px] font-bold whitespace-nowrap tabular-nums transition-colors cursor-pointer ${
+                                  leg.durationMinutes !== undefined && leg.durationMinutes >= 45
+                                    ? 'bg-amber-50/85 hover:bg-amber-100/90 border-amber-300/90 text-amber-950'
+                                    : leg.kind === 'walk'
+                                      ? 'bg-emerald-50/85 hover:bg-white/95 border-emerald-300/90 text-emerald-900'
+                                      : 'bg-white/75 hover:bg-white/95 border-white/90 text-slate-800'
+                                }`}
+                              >
+                                <span>
+                                  {leg.label}
+                                  {leg.detail ? ` · ${leg.detail}` : ''}
+                                </span>
+                              </a>
+                            )}
+                            {leg.durationMinutes !== undefined && leg.durationMinutes >= 45 && leg.kind !== 'next-day' && (
+                              <span className="text-[8.5px] font-semibold text-amber-800 whitespace-nowrap leading-none">
+                                Long leg
                               </span>
                             )}
                           </div>
@@ -4191,35 +4154,32 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
 
                 {/* End Anchor */}
                 {activeHotelName ? (
-                  <div className="w-[126px] shrink-0 flex flex-col items-center">
-                    <div className="h-[118px] w-full" aria-hidden="true" />
-                    <div className="fb-timeline-rail-bar w-full h-7 bg-gradient-to-r from-slate-500/85 to-amber-500/90 rounded-r-full flex items-center justify-center">
-                      <ShieldCheck className="w-3.5 h-3.5 text-white drop-shadow-xs" aria-hidden="true" />
-                    </div>
-                    <div className="h-[118px] w-full flex flex-col items-center justify-start pt-2 px-1 text-center">
-                      <div className="fb-timeline-glass-stop rounded-2xl px-2.5 py-2 flex flex-col items-center w-full">
-                        <div className="w-6 h-6 rounded-lg bg-amber-100/90 border border-amber-300/80 text-amber-800 flex items-center justify-center mb-0.5">
-                          <Home className="w-3 h-3" aria-hidden="true" />
-                        </div>
-                        <span className="text-[9px] font-bold tracking-wide text-amber-800 leading-none">
-                          Return Stay
-                        </span>
-                        <span className="text-[10px] font-bold text-slate-900 line-clamp-1 leading-tight mt-0.5">
-                          {activeHotelName}
-                        </span>
-                        {activeAnchoredCache?.insight?.returnCutoff && (
-                          <span className="text-[9px] font-semibold text-emerald-800 leading-tight mt-0.5 tabular-nums">
-                            By {activeAnchoredCache.insight.returnCutoff}
-                          </span>
-                        )}
+                  <div className="w-[108px] shrink-0 flex flex-col items-center">
+                    <div className="h-10 w-full flex items-center relative">
+                      <div className="fb-timeline-rail-bar w-1/2 h-1.5 bg-amber-500/70 rounded-r-full" />
+                      <div
+                        title={`Return Stay: ${activeHotelName}`}
+                        className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 fb-timeline-node-orb w-8 h-8 rounded-full bg-amber-600 text-white flex items-center justify-center"
+                      >
+                        <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
                       </div>
+                    </div>
+                    <div className="fb-timeline-glass-stop rounded-xl px-2 py-1.5 mt-1.5 w-[100px] text-center">
+                      <div className="text-[9px] font-bold text-amber-800 leading-none">Return Stay</div>
+                      <div className="text-[10px] font-bold text-slate-900 line-clamp-1 leading-tight mt-0.5">
+                        {activeHotelName}
+                      </div>
+                      {activeAnchoredCache?.insight?.returnCutoff && (
+                        <div className="text-[8.5px] font-semibold text-emerald-800 leading-tight mt-0.5 tabular-nums">
+                          By {activeAnchoredCache.insight.returnCutoff}
+                        </div>
+                      )}
                     </div>
                   </div>
                 ) : (
-                  <div
-                    aria-hidden="true"
-                    className="w-5 h-7 rounded-r-full bg-white/55 border border-l-0 border-white/80 shrink-0 shadow-xs"
-                  />
+                  <div className="h-10 flex items-center shrink-0">
+                    <div aria-hidden="true" className="w-3 h-1.5 rounded-r-full bg-white/70" />
+                  </div>
                 )}
               </div>
             </section>
@@ -4311,13 +4271,21 @@ export const TripsResponseDashboard: React.FC<TripsResponseDashboardProps> = ({
                 </div>
               </div>
 
-              {/* Compact Frosted Footer Hint */}
-              <div className="px-5 sm:px-6 py-2.5 border-t border-white/65 bg-white/35 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600 shrink-0">
-                <span>
-                  Tap any stop for details or any animated <strong className="text-slate-900">Mode · time · km</strong> connector for Google Maps directions.
-                </span>
+              {/* Compact Frosted Footer Legend & Hint */}
+              <div className="px-5 sm:px-6 py-2 border-t border-white/65 bg-white/35 flex flex-wrap items-center justify-between gap-2 text-[10.5px] text-slate-600 shrink-0">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                  <span className="font-semibold text-slate-700">Pin colors = stop type:</span>
+                  <span className="inline-flex items-center gap-1"><Mountain className="w-3 h-3 text-emerald-700" aria-hidden="true" />Valley/Trek</span>
+                  <span className="inline-flex items-center gap-1"><Waves className="w-3 h-3 text-sky-700" aria-hidden="true" />Water/Falls</span>
+                  <span className="inline-flex items-center gap-1"><Landmark className="w-3 h-3 text-orange-800" aria-hidden="true" />Temple/Heritage</span>
+                  <span className="inline-flex items-center gap-1"><Trees className="w-3 h-3 text-green-700" aria-hidden="true" />Garden/Forest</span>
+                  <span className="inline-flex items-center gap-1"><TrainFront className="w-3 h-3 text-indigo-700" aria-hidden="true" />Ride</span>
+                  <span className="inline-flex items-center gap-1"><Home className="w-3 h-3 text-amber-700" aria-hidden="true" />Stay</span>
+                  <span className="inline-flex items-center gap-1"><Utensils className="w-3 h-3 text-rose-700" aria-hidden="true" />Dining</span>
+                  <span className="inline-flex items-center gap-1"><ShoppingBag className="w-3 h-3 text-violet-700" aria-hidden="true" />Market</span>
+                </div>
                 <span className="font-semibold text-slate-700 whitespace-nowrap">
-                  Scroll right to compare full routes →
+                  Tap any pin or route for links →
                 </span>
               </div>
             </div>
